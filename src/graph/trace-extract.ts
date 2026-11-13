@@ -2,7 +2,7 @@
    Mirrors the tool → path-field knowledge in
    src/webview/react/lib/tool-presentation.ts (toolInputPreview). */
 
-import { normalizeGraphPath } from "./graph-model.js";
+import { normalizeGraphPath } from "@blacksite-agent/map-core";
 
 export type TraceKind = "read" | "write" | "edit" | "shell" | "nav";
 

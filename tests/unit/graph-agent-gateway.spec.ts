@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GraphAgentGateway } from "../../src/graph-agent-gateway.js";
-import { buildWorkspaceRoots } from "../../src/graph/workspace-roots.js";
+import { buildWorkspaceRoots, type GraphEdge, type GraphNode, type GraphSnapshot, type MapIndexReader, type ServiceRelationshipReader, type StructuralSnapshot } from "@blacksite-agent/map-core";
 import type { GraphAnnotationStore, GraphAnnotation } from "../../src/graph-annotation-store.js";
-import type { MapIndexReader, ServiceRelationshipReader } from "../../src/graph/index-reader.js";
-import type { StructuralSnapshot } from "../../src/graph/structural-snapshot.js";
-import type { GraphEdge, GraphNode, GraphSnapshot } from "../../src/graph/graph-model.js";
 
 const roots = buildWorkspaceRoots([{ name: "ws", path: "/repo" }]);
 

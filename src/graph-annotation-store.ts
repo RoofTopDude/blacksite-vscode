@@ -7,8 +7,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { NoteBook, defaultNoteDocument, type GraphAnnotationContext } from "./graph/notes.js";
-import type { WorkspaceRoot } from "./graph/workspace-roots.js";
+import { defaultNoteDocument, type GraphAnnotationContext, NoteBook, type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { atomicWriteJson, ensureDir, readJsonDocument } from "./shared/durable-file.js";
 
 export {
@@ -21,7 +20,7 @@ export {
   type GraphAnnotationRevision,
   type NoteCategory,
   type RelationKind,
-} from "./graph/notes.js";
+} from "@blacksite-agent/map-core";
 
 const GRAPH_FILE = "graph.json";
 const BLACKSITE_DIR = ".blacksite";

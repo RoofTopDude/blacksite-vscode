@@ -16,6 +16,19 @@ const LLM_NODE_BUILTINS = {
   message: "The core entry must stay runtime-neutral; put Node-only code under src/node.",
 };
 
+/* Boundaries for the Map SDK packages (packages/map-*). map-core runs anywhere, so it takes no
+   Node built-ins; map-node is the Node host. Neither may reach back into the extension. */
+const MAP_FORBIDDEN_PATHS = [{ name: "vscode", message: "The Map packages run outside VS Code; the extension passes what they need in through ports." }];
+const MAP_ESCAPES = [
+  { group: ["../../../*", "../../src/*", "../../tests/*"], message: "Import from inside the package, or from another Map package's public entry." },
+  { group: ["@blacksite/*"], message: "The Map packages cannot depend on the extension's private packages." },
+  { group: ["@blacksite-agent/map-*/src/*", "@blacksite-agent/map-*/dist/*"], message: "Import a Map package's public entry, not its files." },
+];
+const MAP_CORE_NODE_BUILTINS = {
+  group: LLM_NODE_BUILTINS.group,
+  message: "@blacksite-agent/map-core must stay runtime-neutral; Node-only code belongs in @blacksite-agent/map-node.",
+};
+
 export default tseslint.config(
   {
     ignores: [
@@ -119,11 +132,26 @@ export default tseslint.config(
     },
   },
   {
-    // The extension consumes the package through its public entry points only.
+    files: ["packages/map-core/src/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { paths: MAP_FORBIDDEN_PATHS, patterns: [...MAP_ESCAPES, MAP_CORE_NODE_BUILTINS] }],
+    },
+  },
+  {
+    files: ["packages/map-core/test/**/*.ts", "packages/map-node/**/*.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { paths: MAP_FORBIDDEN_PATHS, patterns: MAP_ESCAPES }],
+    },
+  },
+  {
+    // The extension consumes the packages through their public entry points only.
     files: ["src/**/*.ts", "tests/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", {
-        patterns: [{ group: ["**/packages/llm/src/**", "@blacksite-agent/llm/src/*", "@blacksite-agent/llm/dist/*"], message: "Import \"@blacksite-agent/llm\", \"/node\" or \"/testing\" instead of the package's files." }],
+        patterns: [
+          { group: ["**/packages/llm/src/**", "@blacksite-agent/llm/src/*", "@blacksite-agent/llm/dist/*"], message: "Import \"@blacksite-agent/llm\", \"/node\" or \"/testing\" instead of the package's files." },
+          { group: ["**/packages/map-*/src/**", "@blacksite-agent/map-*/src/*", "@blacksite-agent/map-*/dist/*"], message: "Import \"@blacksite-agent/map-core\", \"/testing\" or \"@blacksite-agent/map-node\" instead of the package's files." },
+        ],
       }],
     },
   },

@@ -80,12 +80,12 @@ const buildOptions = {
    nonce'd <script> tags in every Markdown preview, so this is a small IIFE of its own rather
    than a Vite entry; it loads Mermaid's standalone build (copied below) only once it finds a
    diagram to draw. */
-/* The Codebase Map's background worker (src/graph/worker/graph-worker.ts). A
+/* The Codebase Map's background worker (packages/map-node/src/worker/graph-worker.ts). A
    separate bundle because a worker_threads Worker is started from a file path;
    it contains only the pure graph pipeline, never `vscode`. */
 const graphWorkerBuildOptions = {
   absWorkingDir: __dirname,
-  entryPoints: [resolve(__dirname, "src/graph/worker/graph-worker.ts")],
+  entryPoints: [resolve(__dirname, "packages/map-node/src/worker/graph-worker.ts")],
   bundle: true,
   outfile: resolve(__dirname, "out/graph-worker.js"),
   tsconfig: resolve(__dirname, "tsconfig.json"),
@@ -94,6 +94,9 @@ const graphWorkerBuildOptions = {
   platform: "node",
   target: "node24",
   sourcemap: true,
+  // The worker lives in @blacksite-agent/map-node and imports @blacksite-agent/map-core; bundle
+  // both from their TypeScript, as the extension bundle does.
+  conditions: ["source"],
   logLevel: "info",
 };
 

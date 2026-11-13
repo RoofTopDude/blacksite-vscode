@@ -6,21 +6,15 @@ import { bindWorkspaceUi } from "./workspace-ui-host.js";
 
 import * as vscode from "vscode";
 import { renderWebviewHtml } from "./webview-html.js";
-import type { GraphIndexer } from "./graph/graph-indexer.js";
-import type { GraphEdge, GraphNode, GraphSnapshot } from "./graph/graph-model.js";
-import type { HierarchySnapshot } from "./graph/hierarchy-snapshot.js";
+import { buildBasenameIndex, fromNodeId, type GraphEdge, type GraphIndexer, type GraphNode, type GraphSnapshot, type HierarchySnapshot, type RelationshipSnapshot, type StructuralSnapshot, toNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { runsTouching, type RunFootprintIndex } from "./graph/run-footprints.js";
 import type { ChangeLog } from "./graph/change-log.js";
 import { routeProvidersFromEdges, type ReferenceLinkIndex } from "./graph/reference-links.js";
-import { buildBasenameIndex } from "./graph/resolve-imports.js";
 import { activityIntent, activityToTraces, type TraceKind } from "./graph/trace-extract.js";
 import { LiveActivityTracker } from "./graph/live-activity.js";
-import { fromNodeId, toNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
 import type { AgentActivityBus, ToolActivity } from "./agent-activity-bus.js";
 import type { GraphAnnotationStore } from "./graph-annotation-store.js";
 import { readGraphConfig } from "./graph/vscode-config.js";
-import type { RelationshipSnapshot } from "./graph/relationship-snapshot.js";
-import type { StructuralSnapshot } from "./graph/structural-snapshot.js";
 import { inspectLanguageSupport, type LanguageSupportStatus } from "./graph/language-support.js";
 import {
   documentSymbols,

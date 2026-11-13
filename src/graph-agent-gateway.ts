@@ -9,21 +9,7 @@
    not change. */
 
 import type { GraphAnnotationContext, GraphAnnotationProvider, GraphAnnotationStore } from "./graph-annotation-store.js";
-import type { MapIndexReader, ServiceRelationshipReader } from "./graph/index-reader.js";
-import type { StructuralSnapshot } from "./graph/structural-snapshot.js";
-import type { HierarchySnapshot } from "./graph/hierarchy-snapshot.js";
-import type { GraphEdge } from "./graph/graph-model.js";
-import type { WorkspaceRoot } from "./graph/workspace-roots.js";
-import {
-  formatWorkspaceOverview,
-  MapQueryService,
-  type FindQuery,
-  type ImpactQuery,
-  type OverviewQuery,
-  type PathsQuery,
-  type QueryFailure,
-  type RoutesQuery,
-} from "./graph/map-query-service.js";
+import { type FindQuery, formatWorkspaceOverview, type GraphEdge, type HierarchySnapshot, type ImpactQuery, type MapIndexReader, MapQueryService, type OverviewQuery, type PathsQuery, type QueryFailure, type RoutesQuery, type ServiceRelationshipReader, type StructuralSnapshot, type WorkspaceRoot } from "@blacksite-agent/map-core";
 
 const OVERVIEW_NOT_READY = "The Codebase Map has not finished indexing yet. Continue with code intelligence and call map_overview again once the index is ready.";
 const QUERY_NOT_READY = "The Codebase Map has not finished indexing yet — try again shortly.";

@@ -9,7 +9,7 @@ import {
   resolveNeighborhoodMode,
   resolveTraceFadeSeconds,
   type GraphConfig,
-} from "./config.js";
+} from "@blacksite-agent/map-core";
 
 /** Where the extension keeps the Map's derived state under the first workspace root. Never
     indexed (it is the policy's neverIndex). */

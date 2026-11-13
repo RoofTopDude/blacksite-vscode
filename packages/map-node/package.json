@@ -1,0 +1,41 @@
+{
+  "name": "@blacksite-agent/map-node",
+  "version": "0.1.0",
+  "description": "Node.js host for @blacksite-agent/map-core: the filesystem, git, a background worker, on-disk caches and notes.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "api": "api-extractor run -c api-extractor.json",
+    "check:api": "npm run build && npm run api",
+    "update:api": "npm run build && api-extractor run --local -c api-extractor.json"
+  },
+  "dependencies": {
+    "@blacksite-agent/map-core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@microsoft/api-extractor": "^7.59.4"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RoofTopDude/blacksite-vscode.git",
+    "directory": "packages/map-node"
+  }
+}

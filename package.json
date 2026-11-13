@@ -18,7 +18,9 @@
   "private": true,
   "workspaces": [
     "packages/llm",
-    "packages/llm-cli"
+    "packages/llm-cli",
+    "packages/map-core",
+    "packages/map-node"
   ],
   "engines": {
     "vscode": "^1.139.0"
@@ -1526,12 +1528,14 @@
     "build:webview": "vite build --config vite.webview.config.mjs",
     "watch": "node esbuild.mjs --watch",
     "watch:webview": "vite build --watch --config vite.webview.config.mjs",
-    "compile": "tsc -p tsconfig.json --noEmit && npm run compile:llm",
+    "compile": "tsc -p tsconfig.json --noEmit && npm run compile:llm && npm run compile:map",
     "compile:llm": "tsc -p packages/llm/tsconfig.json && tsc -p packages/llm/tsconfig.node.json && tsc -p packages/llm-cli/tsconfig.json",
     "build:llm": "npm run build -w @blacksite-agent/llm && npm run build -w @blacksite-agent/llm-cli",
+    "compile:map": "tsc -p packages/map-core/tsconfig.json && tsc -p packages/map-node/tsconfig.json",
+    "build:map": "npm run build -w @blacksite-agent/map-core && npm run build -w @blacksite-agent/map-node",
     "check:api": "npm run check:api -w @blacksite-agent/llm",
     "typecheck:webview": "tsc -p src/webview/react/tsconfig.json",
-    "lint:host": "eslint src tests scripts packages/llm packages/llm-cli --ignore-pattern src/webview/react/**",
+    "lint:host": "eslint src tests scripts packages/llm packages/llm-cli packages/map-core packages/map-node --ignore-pattern src/webview/react/**",
     "lint:webview": "eslint src/webview/react",
     "lint": "npm run lint:host && npm run lint:webview",
     "lint:fix": "npm run lint:host -- --fix && npm run lint:webview -- --fix",

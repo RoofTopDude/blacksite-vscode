@@ -15,8 +15,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
-import { extractDocLinks, resolveDocByName } from "./doc-links.js";
-import { normalizeGraphPath, type GraphEdge } from "./graph-model.js";
+import { extractDocLinks, type GraphEdge, normalizeGraphPath, resolveDocByName } from "@blacksite-agent/map-core";
 
 export interface ReferenceTarget {
   path: string;

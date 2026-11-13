@@ -11,7 +11,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { renderWebviewHtml } from "./webview-html.js";
 import type { GraphAnnotationStore } from "./graph-annotation-store.js";
-import { fromNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
+import { fromNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 
 const MAX_HISTORY_COMMITS = 40;
 const GIT_TIMEOUT_MS = 8000;

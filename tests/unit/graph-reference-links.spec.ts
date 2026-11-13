@@ -8,8 +8,7 @@ import {
   ReferenceLinkIndex,
   routeProvidersFromEdges,
 } from "../../src/graph/reference-links.js";
-import { buildBasenameIndex } from "../../src/graph/resolve-imports.js";
-import type { GraphEdge } from "../../src/graph/graph-model.js";
+import { buildBasenameIndex, type GraphEdge } from "@blacksite-agent/map-core";
 
 const files = new Set(["src/orders/handler.ts", "src/orders/model.ts", "src/users/model.ts", "web/api.ts"]);
 const byBasename = buildBasenameIndex(files);

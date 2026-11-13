@@ -2,8 +2,7 @@
    enumerating files git doesn't cover, watching the workspace, and workspace-folder changes. */
 
 import * as vscode from "vscode";
-import type { Event } from "./events.js";
-import type { FileEnumerator, FileWatcher } from "./indexer-ports.js";
+import type { Event, FileEnumerator, FileWatcher } from "@blacksite-agent/map-core";
 
 export const vscodeFileEnumerator: FileEnumerator = async (rootPath, excludeGlob, maxResults) => {
   const uris = await vscode.workspace.findFiles(new vscode.RelativePattern(rootPath, "**/*"), excludeGlob, maxResults);

@@ -13,17 +13,11 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { GraphIndexer } from "../../../src/graph/graph-indexer.js";
-import { nodeIndexerPorts } from "../../../src/graph/node-ports.js";
-import { RelationshipSnapshot } from "../../../src/graph/relationship-snapshot.js";
-import { StructuralSnapshot } from "../../../src/graph/structural-snapshot.js";
-import { HierarchySnapshot } from "../../../src/graph/hierarchy-snapshot.js";
+import { buildWorkspaceRoots, fromNodeId, type GraphConfig, type GraphEdge, GraphIndexer, type GraphNode, HierarchySnapshot, RelationshipSnapshot, StructuralSnapshot, type WorkspaceRoot } from "@blacksite-agent/map-core";
+import { nodeIndexerPorts } from "@blacksite-agent/map-node";
 import { GraphAnnotationStore } from "../../../src/graph-annotation-store.js";
 import { GraphAgentGateway } from "../../../src/graph-agent-gateway.js";
-import { buildWorkspaceRoots, fromNodeId, type WorkspaceRoot } from "../../../src/graph/workspace-roots.js";
-import type { GraphConfig } from "../../../src/graph/config.js";
 import { BLACKSITE_STATE_DIR, readGraphConfig } from "../../../src/graph/vscode-config.js";
-import type { GraphEdge, GraphNode } from "../../../src/graph/graph-model.js";
 
 /** 2026-01-01T00:00:00Z. Fixture commits are dated from here, a day apart. */
 export const FIXTURE_EPOCH = 1_767_225_600;

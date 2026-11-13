@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { PlanningStore, normalizePlanStatus } from "./planning-store.js";
-import { fromNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
+import { fromNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { renderWebviewHtml } from "./webview-html.js";
 
 export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disposable {
