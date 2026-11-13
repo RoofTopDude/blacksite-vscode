@@ -143,7 +143,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["packages/map-core/test/**/*.ts", "packages/map-node/**/*.ts"],
+    files: ["packages/map-core/test/**/*.ts", "packages/map-node/**/*.ts", "packages/map-mcp/**/*.ts", "packages/map-cli/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", { paths: MAP_FORBIDDEN_PATHS, patterns: MAP_ESCAPES }],
     },

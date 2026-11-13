@@ -16,6 +16,7 @@ export default defineConfig({
       "@blacksite-agent/map-core/testing": fileURLToPath(new URL("./packages/map-core/src/testing/index.ts", import.meta.url)),
       "@blacksite-agent/map-core": fileURLToPath(new URL("./packages/map-core/src/index.ts", import.meta.url)),
       "@blacksite-agent/map-node": fileURLToPath(new URL("./packages/map-node/src/index.ts", import.meta.url)),
+      "@blacksite-agent/map-mcp": fileURLToPath(new URL("./packages/map-mcp/src/index.ts", import.meta.url)),
     },
   },
   test: {

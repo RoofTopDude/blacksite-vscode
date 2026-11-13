@@ -70,6 +70,14 @@ jobs:
           npm run build -w @blacksite-agent/llm-cli
           node packages/llm-cli/dist/cli.js probe --fixture
 
+      # The Codebase Map packages as a consumer gets them: built (check:api above already checked
+      # map-core and map-node against their reports), then the blacksite-map CLI driven end to end:
+      # its commands, a JSON-RPC session over stdio, and an MCP session with the official client.
+      - name: Map packages
+        run: |
+          npm run build:map
+          node scripts/map-cli-smoke.mjs
+
       - name: Browser policy integration
         run: |
           npx --no-install playwright-core install --with-deps chromium

@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "map-graph-v1.schema.json",
+  "title": "map-graph/v1",
+  "description": "The Codebase Map as one JSON document. See export-format.md.",
+  "type": "object",
+  "required": ["format", "generatedAt", "indexedAt", "roots", "coverage", "nodes", "edges", "topology", "hierarchy", "notes"],
+  "properties": {
+    "format": { "const": "map-graph/v1" },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "indexedAt": { "type": ["string", "null"], "format": "date-time" },
+    "roots": {
+      "type": "array",
+      "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } }
+    },
+    "coverage": {
+      "type": "object",
+      "required": ["indexedFiles", "importEdges", "serviceEdges", "cochangeEdges", "truncated"],
+      "properties": {
+        "indexedFiles": { "type": "integer", "minimum": 0 },
+        "importEdges": { "type": "integer", "minimum": 0 },
+        "serviceEdges": { "type": "integer", "minimum": 0 },
+        "cochangeEdges": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } },
+    "topology": { "type": ["object", "null"] },
+    "hierarchy": { "type": "object" },
+    "notes": { "type": "array", "items": { "$ref": "#/$defs/note" } }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "required": ["id", "area", "lang", "sizeBytes", "inDegree", "outDegree"],
+      "properties": {
+        "id": { "type": "string" },
+        "area": { "type": "string" },
+        "codebase": { "type": "string" },
+        "lang": { "type": "string" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "inDegree": { "type": "integer", "minimum": 0 },
+        "outDegree": { "type": "integer", "minimum": 0 },
+        "churn": { "type": "integer", "minimum": 0 },
+        "lastCommitAt": { "type": "integer", "minimum": 0 },
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["id", "from", "to", "kind", "provenance"],
+      "properties": {
+        "id": { "type": "string" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "kind": { "type": "string" },
+        "provenance": { "enum": ["import", "service", "symbol", "topology", "history"] },
+        "label": { "type": "string" },
+        "detail": { "type": "string" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "evidence": { "type": "array", "items": { "type": "string" } },
+        "occurrenceCount": { "type": "integer", "minimum": 0 },
+        "sourcePath": { "type": "string" },
+        "targetPath": { "type": "string" },
+        "serviceFrom": { "type": "string" },
+        "serviceTo": { "type": "string" }
+      }
+    },
+    "note": {
+      "type": "object",
+      "required": ["id", "from", "note", "updatedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "from": { "type": "string" },
+        "to": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "enum": ["architecture", "gotcha", "todo", "risk", "question"] },
+        "relationKind": { "type": "string" },
+        "note": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

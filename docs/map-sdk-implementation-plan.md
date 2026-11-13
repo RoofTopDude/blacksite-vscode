@@ -1,6 +1,6 @@
 # Map SDK — the Codebase Map as an open-source, headless SDK
 
-Status: **Phases 0–2 done** · Written 2026-11-12 · The packages live in this repository as `@blacksite-agent/map-*` until there are outside users (§0.1)
+Status: **Phases 0–5 done** · Written 2026-11-12 · The packages live in this repository as `@blacksite-agent/map-*` until there are outside users (§0.1)
 
 The goal is to extract the indexing, analysis and query engine behind Blacksite's Codebase Map
 into an open-source SDK. Agents will reach it through MCP, other products will embed it
@@ -19,7 +19,7 @@ settled (§5, Phase 7).
 | 2 — Cut seams in place | done 2026-11-13, except the Extension Development Host pass | Eight commits on `map-sdk/phase-1-2`; record below |
 | 3 — Incubate packages | done 2026-11-13 | `packages/map-core`, `packages/map-node`; record below |
 | 4 — Node defaults | done 2026-11-13 | `createMapEngine`, `openMapEngine`, walker, watcher, notes file; record below |
-| 5 — Protocol, MCP, CLI | not started | First release candidate |
+| 5 — Protocol, MCP, CLI | done 2026-11-13, except a live check in Claude Code | 0.1.0 candidate built in-repo; record below |
 | 6 — Publish | deferred until there are outside users | Claim the name, rename, separate repository, npm 0.1.0 |
 
 ### Phase 1 record (2026-11-12)
@@ -57,6 +57,57 @@ or `/` specifiers that did not resolve, the true misses; the rest are external p
 | json | 97 | 398 | 22 | 5.5 | 15 |
 | mjs | 20 | 82 | 4 | 4.9 | 0 |
 | html | 5 | 26 | 5 | 19.2 | 0 |
+
+### Phase 5 record (2026-11-13)
+
+**What was built:**
+
+- **map-core:**
+  - `MAP_TOOLS` and `callMapTool`: the agent tool catalog, nine tools with JSON Schemas;
+  - `protocol.ts`: the JSON-RPC methods, notifications, error codes and `handleMapRequest`;
+  - `exportGraph`: the map-graph/v1 document.
+- **map-node:** `serveStdio`, JSON-RPC 2.0 with `Content-Length` framing, the
+  initialize/shutdown/exit lifecycle, and notifications for index changes, progress and notes.
+- **`@blacksite-agent/map-mcp`:** `createMapMcpServer` / `runMapMcpStdio` on the official MCP SDK
+  (1.32.2, low-level `Server`).
+  - Roots come from the host, then the client's `roots/list`, then the working directory.
+  - The engine opens lazily; a call during a cold index waits up to a bound, then answers
+    `not_indexed`.
+  - `map://overview` is served as a resource.
+- **`@blacksite-agent/map-cli`:** `blacksite-map` with `index`, `status`, `query <kind>`,
+  `export`, `serve --stdio` and `mcp`; `--json`; exit codes 0, 1 and 2.
+- **Docs:** `docs/map-sdk/protocol.md`, `export-format.md` with `map-graph-v1.schema.json`,
+  `languages.md`, and a README for each of the four packages.
+- **Scripts:** `scripts/map-cli-smoke.mjs` (16 end-to-end checks of the built CLI) and
+  `scripts/map-pack-check.mjs` (pack, install into a clean project, run the smoke test against the
+  installed copy).
+- **CI:** a "Map packages" step builds them and runs the smoke test on ubuntu.
+
+**Exit criteria:**
+
+- **`npx` from packed tarballs in a clean temporary directory: met on Windows.**
+  `map-pack-check.mjs` installs real copies (no links), `npx blacksite-map` works, the installed
+  CLI finds its own worker, and 16 of 16 checks pass. Linux runs the same smoke test in CI against
+  the built packages, though not from tarballs.
+- **JSON-RPC conformance: met.** `packages/map-node/test/stdio-server.spec.ts` covers framing,
+  split and coalesced messages, every error code, the lifecycle and the notifications.
+- **MCP verified with a real client: met with the official SDK client.** It ran in process
+  (`packages/map-mcp/test/mcp-server.spec.ts`) and over stdio against the built CLI and the
+  tarball-installed CLI.
+- **Not done: a live session in Claude Code and one more MCP client.** It needs someone to add the
+  server (`claude mcp add map -- node <repo>/packages/map-cli/dist/cli.js mcp`) and use it.
+
+**Gate:** 5,450 unit tests (1,677 suites), the repo golden, 86 browser tests, compile, lint
+(0 errors), build, `check:api`, the CLI smoke test, and `package:vsix`. The `.vsix` is unchanged at
+373 files and 18.29 MB, so the MCP SDK stays out of the extension.
+
+**Found along the way:**
+
+- A request sent right behind `initialize` used to be refused. It now waits for initialization.
+- `exportGraph` returns its document after a JSON round trip: the hierarchy carried `-0` and
+  `undefined` fields that a JSON reader never sees.
+- The smoke test's first version wrote its export into the workspace it was indexing. Test
+  output now goes outside the workspace.
 
 ### Phase 4 record (2026-11-13)
 

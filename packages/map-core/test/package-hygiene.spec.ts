@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
    blacksite-map command and cache folder. All of them are renamed when the packages publish. */
 
 const packagesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const SOURCE_DIRS = ["map-core/src", "map-node/src"].map((dir) => path.join(packagesDir, dir));
+const SOURCE_DIRS = ["map-core/src", "map-node/src", "map-mcp/src", "map-cli/src"].map((dir) => path.join(packagesDir, dir));
 const PRODUCT_NAME = /blacksite(?!-agent\/map-|-map\b)/i;
 
 function sourceFiles(dir: string): string[] {

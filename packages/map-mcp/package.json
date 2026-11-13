@@ -1,0 +1,37 @@
+{
+  "name": "@blacksite-agent/map-mcp",
+  "version": "0.1.0",
+  "description": "The Codebase Map as an MCP server: workspace overview, file search, relationships, change impact, connection paths and durable notes for any MCP client.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@blacksite-agent/map-core": "^0.1.0",
+    "@blacksite-agent/map-node": "^0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RoofTopDude/blacksite-vscode.git",
+    "directory": "packages/map-mcp"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "@blacksite-agent/map-cli",
+  "version": "0.1.0",
+  "description": "blacksite-map: index a workspace and ask the Codebase Map questions from a terminal, a script, an editor (JSON-RPC over stdio) or an MCP client.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "blacksite-map": "./dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@blacksite-agent/map-core": "^0.1.0",
+    "@blacksite-agent/map-mcp": "^0.1.0",
+    "@blacksite-agent/map-node": "^0.1.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RoofTopDude/blacksite-vscode.git",
+    "directory": "packages/map-cli"
+  }
+}

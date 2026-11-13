@@ -20,7 +20,9 @@
     "packages/llm",
     "packages/llm-cli",
     "packages/map-core",
-    "packages/map-node"
+    "packages/map-node",
+    "packages/map-mcp",
+    "packages/map-cli"
   ],
   "engines": {
     "vscode": "^1.139.0"
@@ -1531,11 +1533,11 @@
     "compile": "tsc -p tsconfig.json --noEmit && npm run compile:llm && npm run compile:map",
     "compile:llm": "tsc -p packages/llm/tsconfig.json && tsc -p packages/llm/tsconfig.node.json && tsc -p packages/llm-cli/tsconfig.json",
     "build:llm": "npm run build -w @blacksite-agent/llm && npm run build -w @blacksite-agent/llm-cli",
-    "compile:map": "tsc -p packages/map-core/tsconfig.json && tsc -p packages/map-node/tsconfig.json",
-    "build:map": "npm run build -w @blacksite-agent/map-core && npm run build -w @blacksite-agent/map-node",
+    "compile:map": "tsc -p packages/map-core/tsconfig.json && tsc -p packages/map-node/tsconfig.json && tsc -p packages/map-mcp/tsconfig.json && tsc -p packages/map-cli/tsconfig.json",
+    "build:map": "npm run build -w @blacksite-agent/map-core && npm run build -w @blacksite-agent/map-node && npm run build -w @blacksite-agent/map-mcp && npm run build -w @blacksite-agent/map-cli",
     "check:api": "npm run check:api -w @blacksite-agent/llm && npm run check:api -w @blacksite-agent/map-core && npm run check:api -w @blacksite-agent/map-node",
     "typecheck:webview": "tsc -p src/webview/react/tsconfig.json",
-    "lint:host": "eslint src tests scripts packages/llm packages/llm-cli packages/map-core packages/map-node --ignore-pattern src/webview/react/**",
+    "lint:host": "eslint src tests scripts packages/llm packages/llm-cli packages/map-core packages/map-node packages/map-mcp packages/map-cli --ignore-pattern src/webview/react/**",
     "lint:webview": "eslint src/webview/react",
     "lint": "npm run lint:host && npm run lint:webview",
     "lint:fix": "npm run lint:host -- --fix && npm run lint:webview -- --fix",
