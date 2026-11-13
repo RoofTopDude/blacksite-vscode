@@ -132,6 +132,11 @@ export default tseslint.config(
     },
   },
   {
+    // Runnable examples for the Map packages are plain Node scripts.
+    files: ["packages/*/examples/**/*.mjs"],
+    languageOptions: { globals: globals.node },
+  },
+  {
     files: ["packages/map-core/src/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", { paths: MAP_FORBIDDEN_PATHS, patterns: [...MAP_ESCAPES, MAP_CORE_NODE_BUILTINS] }],

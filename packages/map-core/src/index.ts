@@ -62,3 +62,4 @@ export * from "./hierarchy-snapshot.js";
 export * from "./map-queries.js";
 export * from "./map-query-service.js";
 export * from "./notes.js";
+export * from "./engine.js";

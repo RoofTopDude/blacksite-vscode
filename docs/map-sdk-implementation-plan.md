@@ -18,7 +18,7 @@ settled (§5, Phase 7).
 | 1 — Characterize | done 2026-11-12 | Goldens and baselines below; branch `map-sdk/phase-1-2` |
 | 2 — Cut seams in place | done 2026-11-13, except the Extension Development Host pass | Eight commits on `map-sdk/phase-1-2`; record below |
 | 3 — Incubate packages | done 2026-11-13 | `packages/map-core`, `packages/map-node`; record below |
-| 4 — Node defaults | not started | |
+| 4 — Node defaults | done 2026-11-13 | `createMapEngine`, `openMapEngine`, walker, watcher, notes file; record below |
 | 5 — Protocol, MCP, CLI | not started | First release candidate |
 | 6 — Publish | deferred until there are outside users | Claim the name, rename, separate repository, npm 0.1.0 |
 
@@ -57,6 +57,38 @@ or `/` specifiers that did not resolve, the true misses; the rest are external p
 | json | 97 | 398 | 22 | 5.5 | 15 |
 | mjs | 20 | 82 | 4 | 4.9 | 0 |
 | html | 5 | 26 | 5 | 19.2 | 0 |
+
+### Phase 4 record (2026-11-13)
+
+**What was built:**
+- **`createMapEngine(options)` in map-core.** It wires the indexer, the three snapshots, notes and
+  the query service the way the extension does, and adds `start()`, `ready()`, `rebuild()`,
+  `flush()` and `status()`.
+- **`openMapEngine(dirs, options)` in map-node.** Its Node ports:
+  - git-aware discovery, plus a zero-dependency walker for other roots;
+  - a recursive `fs.watch` watcher;
+  - the worker, which `defaultWorkerScript()` locates in the built package;
+  - caches and an atomic `notes.json` under `.blacksite-map/` (never indexed).
+- **`packages/map-node/examples/embed.mjs`** and **`scripts/map-engine-measure.mjs`**, both run
+  against the built packages.
+
+**Equivalence:** `tests/unit/map-engine-equivalence.spec.ts` indexes the polyglot fixture both
+ways, through the extension's wiring and through `openMapEngine`. The index (positions included),
+relationships, structure and hierarchy are identical, and so are the answers to impact, routes and
+find. It runs in the unit suite, so CI checks it on Linux too.
+
+**Exit measurements** (built packages, outside VS Code, Windows; the plan's targets in brackets):
+
+| Workspace | Cold | Warm | Edit → index (watcher) |
+| --- | --- | --- | --- |
+| 20k fixture, inline | 4,642 ms | 2,441 / 2,411 ms (Phase 1: 2,319 ms, so +4–5%) [within 10%] | — |
+| 20k fixture, worker | 4,881 ms | 2,717 ms | 2,124 ms [under 3 s] |
+| This repository, worker | 2,426 ms | 1,972 ms | — |
+| facebook/react, shallow (7,275 files; 6,966 indexed), worker | 3,070 ms | 1,238 ms | 2,049 ms |
+
+Edit-to-index includes the indexer's 2 s debounce. React's checkout needs `core.longpaths` on
+Windows, and the walker and reads handled its long paths. On Linux the engine runs in CI through
+the equivalence spec and `map-node`'s tests; I didn't measure it there by hand.
 
 ### Phase 3 record (2026-11-13)
 

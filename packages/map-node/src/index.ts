@@ -7,3 +7,7 @@ export * from "./git-discovery.js";
 export * from "./graph-worker-client.js";
 export * from "./node-ports.js";
 export * from "./worker/job-io.js";
+export * from "./walker.js";
+export * from "./watcher.js";
+export * from "./notes-storage.js";
+export * from "./open-engine.js";

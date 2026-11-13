@@ -5,12 +5,13 @@ import { describe, expect, it } from "vitest";
 
 /* The Map packages are meant to be published on their own one day, so nothing in their sources may
    be specific to the extension. Lint already keeps out imports of the extension and of vscode; this
-   catches what lint cannot see: the product's name in code, messages and comments. The package scope
-   (@blacksite-agent/map-*) is the one allowed mention, and it is renamed when the packages publish. */
+   catches what lint cannot see: the product's name in code, messages and comments. The in-repo
+   placeholder names are the allowed mentions: the package scope (@blacksite-agent/map-*) and the
+   blacksite-map command and cache folder. All of them are renamed when the packages publish. */
 
 const packagesDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SOURCE_DIRS = ["map-core/src", "map-node/src"].map((dir) => path.join(packagesDir, dir));
-const PRODUCT_NAME = /blacksite(?!-agent\/map-)/i;
+const PRODUCT_NAME = /blacksite(?!-agent\/map-|-map\b)/i;
 
 function sourceFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];

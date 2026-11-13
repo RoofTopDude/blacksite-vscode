@@ -241,6 +241,9 @@ export function couplingKey(a: string, b: string): string;
 // @public (undocumented)
 export function createLayout(nodes: readonly GraphNode[], edges: readonly GraphEdge[], opts: LayoutOptions): LayoutHandle;
 
+// @public (undocumented)
+export function createMapEngine(options: MapEngineOptions): MapEngine;
+
 // @public
 export const CSHARP_MAX_EDGES_PER_FILE = 64;
 
@@ -1394,6 +1397,69 @@ export interface MapAdjacency {
     dependedOnBy: ReadonlyMap<string, MapLink[]>;
     dependsOn: ReadonlyMap<string, MapLink[]>;
     ids: ReadonlySet<string>;
+}
+
+// @public (undocumented)
+export interface MapEngine extends Disposable {
+    flush(): Promise<number>;
+    // (undocumented)
+    readonly hierarchy: HierarchySnapshot;
+    // (undocumented)
+    readonly index: GraphIndexer;
+    // (undocumented)
+    readonly notes: NoteBook;
+    readonly onDidChange: Event_2<GraphSnapshot>;
+    // (undocumented)
+    readonly onIndexingChanged: Event_2<boolean>;
+    // (undocumented)
+    readonly onProgress: Event_2<IndexingProgress>;
+    // (undocumented)
+    readonly query: MapQueryService;
+    ready(): Promise<void>;
+    rebuild(): Promise<void>;
+    // (undocumented)
+    readonly relationships: RelationshipSnapshot;
+    // (undocumented)
+    readonly roots: () => WorkspaceRoot[];
+    start(): void;
+    // (undocumented)
+    status(): MapEngineStatus;
+    // (undocumented)
+    readonly structure: StructuralSnapshot;
+}
+
+// @public (undocumented)
+export interface MapEngineOptions {
+    config?: () => GraphConfig;
+    fileExists?(absolutePath: string): boolean;
+    notes?: NoteStorage;
+    // (undocumented)
+    ports: GraphIndexerPorts;
+    // (undocumented)
+    roots: () => WorkspaceRoot[];
+    symbolEdges?: () => readonly GraphEdge[];
+    wording?: Partial<QueryWording>;
+}
+
+// @public (undocumented)
+export interface MapEngineStatus {
+    // (undocumented)
+    gitignoreApplied: boolean;
+    // (undocumented)
+    importEdges: number;
+    // (undocumented)
+    indexedAt: string | null;
+    // (undocumented)
+    indexedFiles: number;
+    // (undocumented)
+    indexing: boolean;
+    // (undocumented)
+    renderedNodes: number;
+    seq: number | null;
+    // (undocumented)
+    truncated: boolean;
+    // (undocumented)
+    usesWorker: boolean;
 }
 
 // @public (undocumented)

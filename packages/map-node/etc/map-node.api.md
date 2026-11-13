@@ -5,10 +5,13 @@
 ```ts
 
 import { absoluteFromRepo } from '@blacksite-agent/map-core';
+import type { FileEnumerator } from '@blacksite-agent/map-core';
 import type { FileReader } from '@blacksite-agent/map-core';
+import type { FileWatcher } from '@blacksite-agent/map-core';
 import { GitFileStat } from '@blacksite-agent/map-core';
 import { GitHistory } from '@blacksite-agent/map-core';
 import type { GitPort } from '@blacksite-agent/map-core';
+import { GraphConfig } from '@blacksite-agent/map-core';
 import type { GraphIndexerPorts } from '@blacksite-agent/map-core';
 import { groupRootsByRepo } from '@blacksite-agent/map-core';
 import { IndexPhase } from '@blacksite-agent/map-core';
@@ -16,10 +19,13 @@ import { JobCancelledError } from '@blacksite-agent/map-core';
 import { JobIO } from '@blacksite-agent/map-core';
 import { JobKinds } from '@blacksite-agent/map-core';
 import { JobRunner } from '@blacksite-agent/map-core';
+import { MapEngine } from '@blacksite-agent/map-core';
 import type { MapStorage } from '@blacksite-agent/map-core';
+import type { NoteStorage } from '@blacksite-agent/map-core';
 import { parseGitCommits } from '@blacksite-agent/map-core';
 import { parseGitLog } from '@blacksite-agent/map-core';
 import { parseNulList } from '@blacksite-agent/map-core';
+import { QueryWording } from '@blacksite-agent/map-core';
 import { RepoGroup } from '@blacksite-agent/map-core';
 import { rootPathspec } from '@blacksite-agent/map-core';
 import { RunJobOptions } from '@blacksite-agent/map-core';
@@ -38,7 +44,16 @@ export function collectGitStats(rootPath: string, maxCommits?: number, timeoutMs
 export function createFsJobIO(options: FsJobIOOptions): JobIO;
 
 // @public
+export const DEFAULT_CACHE_DIR = ".blacksite-map";
+
+// @public
+export function defaultWorkerScript(): string | null;
+
+// @public
 export function directoryStorage(roots: () => readonly WorkspaceRoot[], dirName: string): MapStorage;
+
+// @public (undocumented)
+export function fileNoteStorage(filePath: () => string | null): NoteStorage;
 
 // @public (undocumented)
 export interface FsJobIOOptions {
@@ -79,7 +94,13 @@ export { JobCancelledError }
 export function listRepoFiles(group: RepoGroup): Promise<string[] | null>;
 
 // @public (undocumented)
+export const nodeFileEnumerator: FileEnumerator;
+
+// @public (undocumented)
 export const nodeFileReader: FileReader;
+
+// @public (undocumented)
+export function nodeFileWatcher(roots: () => readonly WorkspaceRoot[]): FileWatcher;
 
 // @public (undocumented)
 export const nodeGit: GitPort;
@@ -98,11 +119,29 @@ export function nodeIndexerPorts(options: NodeIndexerPortOptions): GraphIndexerP
 // @public
 export function normalizeAbsPath(p: string): string;
 
+// @public (undocumented)
+export const NOTES_FILE = "notes.json";
+
+// @public (undocumented)
+export function openMapEngine(dirs: string | readonly string[], options?: OpenMapEngineOptions): Promise<MapEngine>;
+
+// @public (undocumented)
+export interface OpenMapEngineOptions {
+    cacheDir?: string;
+    config?: Partial<GraphConfig>;
+    watch?: boolean;
+    wording?: Partial<QueryWording>;
+    workerScript?: string | null;
+}
+
 export { parseGitCommits }
 
 export { parseGitLog }
 
 export { parseNulList }
+
+// @public
+export function prunedDirectoryNames(excludeGlob: string): Set<string>;
 
 export { RepoGroup }
 
