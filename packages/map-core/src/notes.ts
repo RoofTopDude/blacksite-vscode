@@ -71,6 +71,13 @@ export interface GraphAnnotationContext {
   sessionId: string;
 }
 
+/* Neutral names for the note types. The GraphAnnotation* names stay for the extension, which
+   used them first; new code should prefer these. */
+export type MapNote = GraphAnnotation;
+export type MapNoteRevision = GraphAnnotationRevision;
+export type MapNoteDocument = GraphAnnotationDocument;
+export type MapNoteContext = GraphAnnotationContext;
+
 /** Where notes persist. read() returns whatever was stored (null or anything unparseable reads
     as an empty document); write() receives an already-normalized document. */
 export interface NoteStorage {
@@ -84,6 +91,8 @@ export interface NoteBookOptions {
   /** Whether a file exists on disk, for endpoints the index has not seen yet. Absent: only
       indexed files can carry a note once a node lookup is set. */
   exists?(absolutePath: string): boolean;
+  /** The error for an endpoint the index does not know. Default: "Not a file in the index: <id>". */
+  unknownFileMessage?(id: string): string;
 }
 
 function nowIso(): string {
@@ -397,7 +406,7 @@ export class NoteBook implements Disposable {
       /* Fall back to disk existence so links still work before first index. */
       const absolute = fromNodeId(roots, id);
       if (!absolute || !this._options.exists?.(absolute)) {
-        throw new Error(`Not a file on the Codebase Map: ${id}`);
+        throw new Error(this._options.unknownFileMessage?.(id) ?? `Not a file in the index: ${id}`);
       }
     }
     return id;

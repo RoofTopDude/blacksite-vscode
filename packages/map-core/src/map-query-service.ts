@@ -55,6 +55,23 @@ const LOCAL_CONTEXT_PEERS = 5;
 
 const NOT_INDEXED = "The index has not finished building yet — try again shortly.";
 
+/** The sentences a result may carry. Hosts that need their own terms (tool names, a product name)
+    pass replacements; everything else uses these. */
+export interface QueryWording {
+  /** relationships(): the file is indexed but outside the rendered projection. */
+  indexedOffProjection: string;
+  /** relationships(): the file is not in the index at all. */
+  notIndexed: string;
+  /** overview(): orphans and pockets were computed over a projection smaller than the index. */
+  partialStructure: string;
+}
+
+export const DEFAULT_QUERY_WORDING: QueryWording = {
+  indexedOffProjection: "This file is indexed but outside the rendered map sample; its import and service facts above are complete.",
+  notIndexed: "This file isn't in the index. Full indexed import and service facts are still queried when available; the file may be beyond the index cap or excluded by the indexing profile.",
+  partialStructure: "Computed over the rendered map projection, which is smaller than the indexed corpus — verify an 'orphan' with a relationships query before treating it as unreferenced.",
+};
+
 /* ── Results ────────────────────────────────────────────────────────────────────────────── */
 
 export type QueryErrorCode =
@@ -243,6 +260,8 @@ export interface MapQueryServiceOptions {
   structure?: { get(): StructuralSnapshotResult } | null;
   /** Codebase-level relationships and dependency findings. Without it the overview has neither. */
   hierarchy?: { get(): WorkspaceHierarchy } | null;
+  /** Replacements for the sentences results carry (see QueryWording). */
+  wording?: Partial<QueryWording>;
 }
 
 function fail(code: QueryErrorCode, message: string, indexing?: boolean): QueryFailure {
@@ -257,6 +276,7 @@ export class MapQueryService {
   private readonly _symbolEdges: () => readonly GraphEdge[];
   private readonly _structure: { get(): StructuralSnapshotResult } | null;
   private readonly _hierarchy: { get(): WorkspaceHierarchy } | null;
+  private readonly _wording: QueryWording;
   private _fileSet: { source: GraphNode[]; ids: Set<string> } | undefined;
 
   constructor(options: MapQueryServiceOptions) {
@@ -267,6 +287,7 @@ export class MapQueryService {
     this._symbolEdges = options.symbolEdges ?? (() => []);
     this._structure = options.structure ?? null;
     this._hierarchy = options.hierarchy ?? null;
+    this._wording = { ...DEFAULT_QUERY_WORDING, ...options.wording };
   }
 
   /** Every indexed file as a node — a superset of the rendered projection
@@ -500,7 +521,7 @@ export class MapQueryService {
     for (const raw of requested) {
       const id = resolveToNodeId(roots, raw);
       if (!id) { unresolved.push(raw); continue; }
-      const entry = buildFileRelationships(id, nodesById.get(id), importEdges, serviceEdges, symbolEdges, notes, limit, symbolLayerActive, renderedIds.has(id));
+      const entry = buildFileRelationships(id, nodesById.get(id), importEdges, serviceEdges, symbolEdges, notes, limit, symbolLayerActive, this._wording, renderedIds.has(id));
       const changedWith = cochange
         .filter((edge) => edge.from === id || edge.to === id)
         .sort((a, b) => (b.occurrenceCount ?? 0) - (a.occurrenceCount ?? 0))
@@ -736,7 +757,7 @@ export class MapQueryService {
        find() flags the same limit and relationships() flags an inactive
        symbol layer. */
     if (partialProjection && (summary.orphans || summary.pockets)) {
-      summary.scopeNote = "Computed over the rendered map projection, which is smaller than the indexed corpus — verify an 'orphan' with map_relationships before treating it as unreferenced.";
+      summary.scopeNote = this._wording.partialStructure;
     }
     return Object.keys(summary).length > 0 ? summary : undefined;
   }
@@ -921,6 +942,7 @@ function buildFileRelationships(
   notes: readonly GraphAnnotation[],
   limit: number,
   symbolLayerActive: boolean,
+  wording: QueryWording,
   rendered = node !== undefined,
 ): FileRelationships {
   const onMap = rendered;
@@ -986,9 +1008,7 @@ function buildFileRelationships(
     symbolRelations: symbolRelations.slice(0, limit),
     ...(symbolLayerActive ? {} : { symbolRelationsUnavailable: true as const }),
     notes: fileNotes,
-    ...(onMap ? {} : { warning: node
-      ? "This file is indexed but outside the rendered Codebase Map sample; its import and service facts above are complete."
-      : "This file isn't on the Codebase Map index. Full indexed import and service facts are still queried when available; the file may be beyond the index cap or excluded by the indexing profile." }),
+    ...(onMap ? {} : { warning: node ? wording.indexedOffProjection : wording.notIndexed }),
   };
 }
 

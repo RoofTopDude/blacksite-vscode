@@ -75,6 +75,7 @@ export class GraphAnnotationStore extends NoteBook implements GraphAnnotationPro
         write: (document) => atomicWriteJson(annotationFile(roots), document),
       },
       exists: (absolutePath) => fs.existsSync(absolutePath),
+      unknownFileMessage: (id) => `Not a file on the Codebase Map: ${id}`,
     });
     this._fileRoots = roots;
   }

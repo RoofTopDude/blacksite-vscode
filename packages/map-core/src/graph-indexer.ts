@@ -451,7 +451,7 @@ export class GraphIndexer implements Disposable, MapIndexReader {
       await this._rebuildOnce();
     } catch (error) {
       if (!(error instanceof JobCancelledError) && !this._disposed) {
-        console.error("Codebase Map: rebuild failed", error);
+        console.error("Map index rebuild failed", error);
       }
     } finally {
       this._rebuilding = false;

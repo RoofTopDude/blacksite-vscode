@@ -14,6 +14,13 @@ import { type FindQuery, formatWorkspaceOverview, type GraphEdge, type Hierarchy
 const OVERVIEW_NOT_READY = "The Codebase Map has not finished indexing yet. Continue with code intelligence and call map_overview again once the index is ready.";
 const QUERY_NOT_READY = "The Codebase Map has not finished indexing yet — try again shortly.";
 
+/** The sentences the map_* tools have always used in their results. */
+const TOOL_WORDING = {
+  indexedOffProjection: "This file is indexed but outside the rendered Codebase Map sample; its import and service facts above are complete.",
+  notIndexed: "This file isn't on the Codebase Map index. Full indexed import and service facts are still queried when available; the file may be beyond the index cap or excluded by the indexing profile.",
+  partialStructure: "Computed over the rendered map projection, which is smaller than the indexed corpus — verify an 'orphan' with map_relationships before treating it as unreferenced.",
+};
+
 /** A query result in the shape the map_* tools return. */
 function toolResult(op: string, result: { ok: true } | QueryFailure): Record<string, unknown> {
   if (result.ok) return result as unknown as Record<string, unknown>;
@@ -44,7 +51,7 @@ export class GraphAgentGateway implements GraphAnnotationProvider {
         same reason as `structure`. */
     hierarchy: HierarchySnapshot | null = null,
   ) {
-    this._queries = new MapQueryService({ index: indexer, relationships, roots, notes: _annotations, symbolEdges, structure, hierarchy });
+    this._queries = new MapQueryService({ index: indexer, relationships, roots, notes: _annotations, symbolEdges, structure, hierarchy, wording: TOOL_WORDING });
   }
 
   async dispatch(op: string, payload: Record<string, unknown>, ctx: GraphAnnotationContext): Promise<Record<string, unknown>> {

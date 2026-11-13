@@ -40,7 +40,7 @@ export class Emitter<T> implements Disposable {
       try {
         listener(value);
       } catch (error) {
-        console.error("Codebase Map: an event listener failed", error);
+        console.error("Map event listener failed", error);
       }
     }
   }
