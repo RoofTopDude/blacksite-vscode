@@ -94,6 +94,8 @@ Blacksite is **source-available, not open source**. The source is public so you 
 
 **Commercial use requires a separate written license.** That includes work for a for-profit company, client work, internal business operations, and CI or unattended agent workflows for a business — whether or not Blacksite ships in the resulting product.
 
+**One exception:** the Codebase Map's packages, [`packages/map-core`](packages/map-core) and [`packages/map-node`](packages/map-node), are open source under the Apache License 2.0. Their own LICENSE and NOTICE files cover them; the rest of this repository is under the license above.
+
 | Document | What it covers |
 | --- | --- |
 | [LICENSE.md](LICENSE.md) | PolyForm Noncommercial 1.0.0 — the canonical noncommercial grant |

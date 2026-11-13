@@ -17,7 +17,7 @@ settled (§5, Phase 7).
 | 0 — Decide | done 2026-11-13 | License, registry and home decided. The public name is chosen; claiming it is part of Phase 6 |
 | 1 — Characterize | done 2026-11-12 | Goldens and baselines below; branch `map-sdk/phase-1-2` |
 | 2 — Cut seams in place | done 2026-11-13, except the Extension Development Host pass | Eight commits on `map-sdk/phase-1-2`; record below |
-| 3 — Incubate packages | not started | |
+| 3 — Incubate packages | done 2026-11-13 | `packages/map-core`, `packages/map-node`; record below |
 | 4 — Node defaults | not started | |
 | 5 — Protocol, MCP, CLI | not started | First release candidate |
 | 6 — Publish | deferred until there are outside users | Claim the name, rename, separate repository, npm 0.1.0 |
@@ -57,6 +57,30 @@ or `/` specifiers that did not resolve, the true misses; the rest are external p
 | json | 97 | 398 | 22 | 5.5 | 15 |
 | mjs | 20 | 82 | 4 | 4.9 | 0 |
 | html | 5 | 26 | 5 | 19.2 | 0 |
+
+### Phase 3 record (2026-11-13)
+
+| Commit | What changed |
+| --- | --- |
+| `0b72cd4` | The move into packages. 44 core modules go to `packages/map-core/src` and 6 Node modules to `packages/map-node/src`; the in-memory ports become `map-core/testing`. 31 specs move to `map-core/test` and 5 to `map-node/test`. Imports are rewritten to the public entries, with no stubs. Lint boundaries and a hygiene spec (no product name in package sources) are added. |
+| `17c72ba` | Neutral result wording (`QueryWording`, `unknownFileMessage`). The extension passes its exact old sentences, so agents see no change. Neutral aliases for the note types (`MapNote`, …). |
+| `f3ebb5b` | `tests/browser/map-core-browser.spec.ts`: the real engine indexes, lays out, queries and keeps notes in Chromium with no Node. The webview's graph types now extend map-core's. |
+| (this commit) | Apache-2.0 `LICENSE` and `NOTICE` per package, the repository license note, READMEs, and API reports (`packages/map-*/etc`, checked by `npm run check:api`). |
+
+**Exit criteria:**
+
+- Both packages build standalone (`npm run build:map`).
+- `check:api` passes, and so do the goldens, 389 spec files with 5,424 tests, the browser smoke
+  test, lint, `compile` and both builds.
+- Not done: an Extension Development Host session. That gap is carried over from Phase 2.
+
+**Notes:**
+
+- `map-node`'s build and API report resolve `map-core` through its built types. The `source`
+  condition is turned off in `map-node/tsconfig.build.json`, so `map-core` must build first;
+  `build:map` and `check:api` do that.
+- Two query result types were renamed to avoid a clash with the symbol layer's `SymbolRelation`:
+  `FileSymbolRelation` and `FileServiceRelation`.
 
 ### Phase 2 record (2026-11-13)
 

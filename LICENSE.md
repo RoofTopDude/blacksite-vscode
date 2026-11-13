@@ -1,5 +1,8 @@
 Required Notice: Copyright Morgan Griffith (https://github.com/RoofTopDude/blacksite-vscode)
 
+This license does not cover `packages/map-core` or `packages/map-node`. Those two packages are
+licensed under the Apache License 2.0; see the LICENSE and NOTICE files in each package directory.
+
 Commercial use requires a separate written license. Start with the plain-language
 [commercial licensing overview](COMMERCIAL-LICENSING.md).
 

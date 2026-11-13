@@ -1533,7 +1533,7 @@
     "build:llm": "npm run build -w @blacksite-agent/llm && npm run build -w @blacksite-agent/llm-cli",
     "compile:map": "tsc -p packages/map-core/tsconfig.json && tsc -p packages/map-node/tsconfig.json",
     "build:map": "npm run build -w @blacksite-agent/map-core && npm run build -w @blacksite-agent/map-node",
-    "check:api": "npm run check:api -w @blacksite-agent/llm",
+    "check:api": "npm run check:api -w @blacksite-agent/llm && npm run check:api -w @blacksite-agent/map-core && npm run check:api -w @blacksite-agent/map-node",
     "typecheck:webview": "tsc -p src/webview/react/tsconfig.json",
     "lint:host": "eslint src tests scripts packages/llm packages/llm-cli packages/map-core packages/map-node --ignore-pattern src/webview/react/**",
     "lint:webview": "eslint src/webview/react",
