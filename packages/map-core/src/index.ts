@@ -63,3 +63,8 @@ export * from "./map-queries.js";
 export * from "./map-query-service.js";
 export * from "./notes.js";
 export * from "./engine.js";
+
+// Agent tools, the wire protocol and the export format
+export * from "./tools.js";
+export * from "./protocol.js";
+export * from "./export.js";

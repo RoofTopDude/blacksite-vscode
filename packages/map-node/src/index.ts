@@ -11,3 +11,4 @@ export * from "./walker.js";
 export * from "./watcher.js";
 export * from "./notes-storage.js";
 export * from "./open-engine.js";
+export * from "./stdio-server.js";

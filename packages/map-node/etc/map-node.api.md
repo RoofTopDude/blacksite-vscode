@@ -15,6 +15,7 @@ import { GraphConfig } from '@blacksite-agent/map-core';
 import type { GraphIndexerPorts } from '@blacksite-agent/map-core';
 import { groupRootsByRepo } from '@blacksite-agent/map-core';
 import { IndexPhase } from '@blacksite-agent/map-core';
+import { InitializeParams } from '@blacksite-agent/map-core';
 import { JobCancelledError } from '@blacksite-agent/map-core';
 import { JobIO } from '@blacksite-agent/map-core';
 import { JobKinds } from '@blacksite-agent/map-core';
@@ -26,11 +27,13 @@ import { parseGitCommits } from '@blacksite-agent/map-core';
 import { parseGitLog } from '@blacksite-agent/map-core';
 import { parseNulList } from '@blacksite-agent/map-core';
 import { QueryWording } from '@blacksite-agent/map-core';
+import type { Readable } from 'stream';
 import { RepoGroup } from '@blacksite-agent/map-core';
 import { rootPathspec } from '@blacksite-agent/map-core';
 import { RunJobOptions } from '@blacksite-agent/map-core';
 import { RunningJob } from '@blacksite-agent/map-core';
 import { WorkspaceRoot } from '@blacksite-agent/map-core';
+import type { Writable } from 'stream';
 
 export { absoluteFromRepo }
 
@@ -152,7 +155,31 @@ export { RunJobOptions }
 export { RunningJob }
 
 // @public (undocumented)
+export function serveStdio(options: StdioServerOptions): StdioServer;
+
+// @public (undocumented)
 export function setImmediateYield(): Promise<void>;
+
+// @public (undocumented)
+export interface StdioServer {
+    // (undocumented)
+    close(): void;
+    readonly closed: Promise<void>;
+}
+
+// @public (undocumented)
+export interface StdioServerOptions {
+    createEngine(params: InitializeParams): Promise<MapEngine>;
+    // (undocumented)
+    input?: Readable;
+    // (undocumented)
+    output?: Writable;
+    // (undocumented)
+    serverInfo?: {
+        name: string;
+        version: string;
+    };
+}
 
 // (No @packageDocumentation comment for this package)
 

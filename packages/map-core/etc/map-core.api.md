@@ -139,6 +139,9 @@ export function buildWorkspaceRoots(folders: readonly {
 }[]): WorkspaceRoot[];
 
 // @public
+export function callMapTool(engine: MapEngine, name: string, args?: Record<string, unknown>, context?: GraphAnnotationContext): Promise<Record<string, unknown>>;
+
+// @public
 export function classifyStructuralRoles(nodes: readonly GraphNode[], edges: readonly GraphEdge[], minPocketSize?: number): StructuralRoles;
 
 // @public (undocumented)
@@ -308,6 +311,17 @@ export function depthFromDegree(inDegree: number, outDegree: number, maxDegree: 
 // @public (undocumented)
 export function detectServices(files: readonly string[], topology?: ProjectTopology | null): ServiceInfo[];
 
+// @public (undocumented)
+export interface DidChangeParams {
+    // (undocumented)
+    changedEdges?: number;
+    changedNodes?: number;
+    // (undocumented)
+    indexedAt: string;
+    // (undocumented)
+    seq: number | null;
+}
+
 // @public
 export function diffSnapshots(base: {
     nodes: readonly GraphNode[];
@@ -396,6 +410,11 @@ export function exclusionPolicy(config: {
 
 // @public
 export function exclusionPolicyKey(policy: ExclusionPolicy): string;
+
+// @public
+export function exportGraph(engine: MapEngine, options?: {
+    layout?: boolean;
+}): Promise<MapGraphExport>;
 
 // @public
 export function extractDocLinks(content: string): string[];
@@ -999,6 +1018,9 @@ export function groupRootsByRepo(roots: readonly string[], toplevels: ReadonlyMa
 };
 
 // @public
+export function handleMapRequest(engine: MapEngine, method: string, params: unknown): Promise<unknown>;
+
+// @public
 export function hasExcludedSegment(relPath: string, policy: ExclusionPolicy): boolean;
 
 // @public (undocumented)
@@ -1252,6 +1274,29 @@ export interface IndexJobResult {
 // @public (undocumented)
 export type IndexPhase = "scan" | "resolve" | "layout";
 
+// @public (undocumented)
+export interface InitializeParams {
+    // (undocumented)
+    protocolVersion?: string;
+    roots?: string[];
+}
+
+// @public (undocumented)
+export interface InitializeResult {
+    // (undocumented)
+    capabilities: {
+        methods: string[];
+        notifications: string[];
+    };
+    // (undocumented)
+    protocolVersion: string;
+    // (undocumented)
+    serverInfo: {
+        name: string;
+        version: string;
+    };
+}
+
 // @public
 export const INVARIANTS_ONLY_POLICY: ExclusionPolicy;
 
@@ -1390,7 +1435,59 @@ export function lookupHostRoot(index: ClientConfigIndex, host: string | undefine
 export function lookupTargetRoot(index: ClientConfigIndex, hostWithPort: string | undefined): string | undefined;
 
 // @public (undocumented)
+export const MAP_ERRORS: {
+    readonly parseError: -32700;
+    readonly invalidRequest: -32600;
+    readonly methodNotFound: -32601;
+    readonly invalidParams: -32602;
+    readonly internalError: -32603;
+    readonly serverNotInitialized: -32002;
+};
+
+// @public (undocumented)
+export const MAP_GRAPH_FORMAT = "map-graph/v1";
+
+// @public (undocumented)
 export const MAP_LAYERS: readonly MapLayer[];
+
+// @public (undocumented)
+export const MAP_METHODS: {
+    readonly initialize: "initialize";
+    readonly shutdown: "shutdown";
+    readonly status: "index/status";
+    readonly rebuild: "index/rebuild";
+    readonly flush: "index/flush";
+    readonly overview: "query/overview";
+    readonly find: "query/find";
+    readonly relationships: "query/relationships";
+    readonly impact: "query/impact";
+    readonly routes: "query/routes";
+    readonly notesList: "notes/list";
+    readonly notesAdd: "notes/add";
+    readonly notesUpdate: "notes/update";
+    readonly notesRemove: "notes/remove";
+    readonly contextWorkspace: "context/workspace";
+    readonly contextLocal: "context/local";
+    readonly exportGraph: "graph/export";
+};
+
+// @public (undocumented)
+export const MAP_NOTIFICATIONS: {
+    readonly initialized: "initialized";
+    readonly exit: "exit";
+    readonly didChange: "index/didChange";
+    readonly progress: "index/progress";
+    readonly notesDidChange: "notes/didChange";
+};
+
+// @public (undocumented)
+export const MAP_PROTOCOL_VERSION = "1";
+
+// @public
+export const MAP_REQUEST_METHODS: readonly string[];
+
+// @public (undocumented)
+export const MAP_TOOLS: readonly MapToolDefinition[];
 
 // @public (undocumented)
 export interface MapAdjacency {
@@ -1463,6 +1560,102 @@ export interface MapEngineStatus {
 }
 
 // @public (undocumented)
+export interface MapGraphEdge {
+    // (undocumented)
+    confidence?: number;
+    // (undocumented)
+    detail?: string;
+    // (undocumented)
+    evidence?: string[];
+    // (undocumented)
+    from: string;
+    // (undocumented)
+    id: string;
+    // (undocumented)
+    kind: EdgeKind;
+    // (undocumented)
+    label?: string;
+    // (undocumented)
+    occurrenceCount?: number;
+    // (undocumented)
+    provenance: EdgeProvenance;
+    // (undocumented)
+    serviceFrom?: string;
+    // (undocumented)
+    serviceTo?: string;
+    // (undocumented)
+    sourcePath?: string;
+    // (undocumented)
+    targetPath?: string;
+    // (undocumented)
+    to: string;
+}
+
+// @public (undocumented)
+export interface MapGraphExport {
+    // (undocumented)
+    coverage: {
+        indexedFiles: number;
+        importEdges: number;
+        serviceEdges: number;
+        cochangeEdges: number;
+        truncated: boolean;
+    };
+    // (undocumented)
+    edges: MapGraphEdge[];
+    // (undocumented)
+    format: typeof MAP_GRAPH_FORMAT;
+    // (undocumented)
+    generatedAt: string;
+    // (undocumented)
+    hierarchy: WorkspaceHierarchy;
+    // (undocumented)
+    indexedAt: string | null;
+    // (undocumented)
+    nodes: MapGraphNode[];
+    // (undocumented)
+    notes: Array<{
+        id: string;
+        from: string;
+        to?: string;
+        title?: string;
+        category?: string;
+        relationKind?: string;
+        note: string;
+        updatedAt: string;
+    }>;
+    // (undocumented)
+    roots: Array<{
+        name: string;
+    }>;
+    // (undocumented)
+    topology: ProjectTopology | null;
+}
+
+// @public (undocumented)
+export interface MapGraphNode {
+    area: string;
+    churn?: number;
+    // (undocumented)
+    codebase?: string;
+    // (undocumented)
+    id: string;
+    // (undocumented)
+    inDegree: number;
+    // (undocumented)
+    lang: string;
+    lastCommitAt?: number;
+    // (undocumented)
+    outDegree: number;
+    // (undocumented)
+    sizeBytes: number;
+    // (undocumented)
+    x?: number;
+    // (undocumented)
+    y?: number;
+}
+
+// @public (undocumented)
 export interface MapIndexReader {
     cochangeEdges(): GraphEdge[];
     corpusFiles(): string[];
@@ -1506,6 +1699,13 @@ export type MapNoteDocument = GraphAnnotationDocument;
 
 // @public (undocumented)
 export type MapNoteRevision = GraphAnnotationRevision;
+
+// @public (undocumented)
+export class MapProtocolError extends Error {
+    constructor(code: number, message: string);
+    // (undocumented)
+    readonly code: number;
+}
 
 // @public (undocumented)
 export class MapQueryService {
@@ -1558,6 +1758,23 @@ export interface MapStorage {
     read(name: string): string | null;
     // (undocumented)
     write(name: string, text: string): void;
+}
+
+// @public (undocumented)
+export interface MapToolDefinition {
+    // (undocumented)
+    description: string;
+    // (undocumented)
+    inputSchema: {
+        type: "object";
+        properties: Record<string, unknown>;
+        required?: string[];
+    };
+    // (undocumented)
+    name: string;
+    readOnly: boolean;
+    // (undocumented)
+    title: string;
 }
 
 // @public
