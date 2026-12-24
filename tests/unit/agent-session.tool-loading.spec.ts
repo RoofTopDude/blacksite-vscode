@@ -260,3 +260,31 @@ describe("PAU measures what on-demand loading saves", () => {
     expect(plain.skipped === false && plain.deferredToolSchemaTokens).toBeFalsy();
   });
 });
+
+describe("on-demand loading over ChatGPT sign-in", () => {
+  function chatGptSession(deferredToolName?: (model: string, tool: string) => string | undefined) {
+    const stream = Object.assign(async function* () { /* not driven here */ }, deferredToolName ? { deferredToolName } : {});
+    return createSession({ provider: "openai", model: "gpt-6.1-terra", subscriptionStream: stream });
+  }
+  type Loader = Internals & { _handleToolSearch(id: string, payload: Record<string, unknown>): { loaded: Array<Record<string, unknown>> } };
+
+  it("sends the same tool list before and after a load, so Codex keeps its thread and its cache", () => {
+    const session = chatGptSession((_model, tool) => `blacksite_more__${tool}`) as unknown as Loader;
+    const before = session._buildModelRequest().tools;
+    expect(before.deferred.has("plan_update")).toBe(true);
+    const loaded = session._handleToolSearch("load", { names: ["plan_update"] }).loaded[0]!;
+    const definition = PLANNING_TOOLS.find((tool) => tool.name === "plan_update")!;
+    // The prompt never gains the definition, so the result has to carry all of it.
+    expect(loaded).toEqual({ name: "plan_update", callAs: "blacksite_more__plan_update", description: definition.description, parameters: definition.input_schema });
+    const after = session._buildModelRequest().tools;
+    expect(after.wire).toEqual(before.wire);
+    expect(after.deferred).toEqual(before.deferred);
+  });
+
+  it("adds a loaded tool to the list where Codex cannot hold tools back", () => {
+    const session = chatGptSession() as unknown as Loader;
+    expect(session._toolPlan().wire.some((tool) => tool.name === "plan_update")).toBe(false);
+    expect(session._handleToolSearch("load", { names: ["plan_update"] }).loaded[0]).not.toHaveProperty("callAs");
+    expect(session._toolPlan().wire.some((tool) => tool.name === "plan_update")).toBe(true);
+  });
+});

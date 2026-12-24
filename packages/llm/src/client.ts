@@ -20,6 +20,12 @@ export interface ModelTransport {
   stream(req: ModelRequest, signal?: AbortSignal): AsyncGenerator<ProviderTurnStreamEvent>;
   /** The route's own web search, when it has one; absent means requests never declare one. */
   readonly hostedSearchRoute?: HostedSearchRoute;
+  /**
+   * For a route that accepts calls to tools it was told about but keeps out of the prompt: the name
+   * the model calls `tool` by. Undefined when this model or endpoint cannot do that, in which case
+   * a tool has to be added to the request before it can be called.
+   */
+  deferredToolName?(model: string, tool: string): string | undefined;
 }
 
 /** Which route a request for `model` takes under `config`. */

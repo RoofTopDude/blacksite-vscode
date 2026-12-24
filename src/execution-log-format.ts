@@ -168,6 +168,8 @@ function sanitizeEvent(event: AgentEvent): unknown {
     // ContextReport and none holds a secret, while the default key filter would blank every
     // `*Tokens` figure and the `session` totals. String values are still redacted, since a path
     // can name a home directory.
+    // Same reason: every field is a count, a price or a model name.
+    case "usage_update":
     case "context_report":
       return sanitizeUnknown(event, {
         maxDepth: 8,

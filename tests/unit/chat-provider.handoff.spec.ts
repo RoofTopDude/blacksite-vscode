@@ -12,7 +12,7 @@ function makeChat(stored?: { sessionId: string; messages: unknown[] }) {
   const badges: unknown[] = [];
   Object.assign(chat, {
     _viewSubscriptions: [], _viewReady: false, _beforeFirstPage: [], _finishedUnseen: false,
-    _liveGates: new Map(), _sessionSpend: new Map(), _sessionTokens: new Map(),
+    _liveGates: new Map(), _sessionSpend: new Map(), _sessionTokens: new Map(), _sessionChatGpt: new Map(),
     _context: { extensionUri: vscode.Uri.file("/ext"), workspaceState: { get: (_key: string, fallback: unknown) => fallback } },
     _loadHtml: () => "<html>",
     _renderGuardStore: undefined,

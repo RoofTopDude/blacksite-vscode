@@ -9,6 +9,8 @@ import { responsesStreamError } from "../stop-reasons.js";
 import type { ProviderTurnStreamEvent } from "../types.js";
 import {
   appendResponsesWorkspaceContextTail,
+  openAISupportsExplicitPromptCache,
+  responsesInstructionsBelongInInput,
   applyOpenAICacheParams,
   hasResponsesCacheBreakpoint,
   looksLikePromptCacheRejection,
@@ -52,6 +54,8 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
     ? `${instructionsBase}\n\n---\n[COMPRESSED CONVERSATION HISTORY]\n${req.systemSummary}\n---`
     : instructionsBase;
 
+  const inputInstructions = responsesInstructionsBelongInInput(req.model);
+
   const plan = req.thinking;
   const maxTok = plan.maxTokens;
   const reasoningEffort = resolveReasoningEffort(req.model, ctx.config.reasoningEffort);
@@ -60,11 +64,15 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
 
   const makeBody = (): Record<string, unknown> => {
     // Breakpoints go on before the volatile tail is appended — see withResponsesCacheBreakpoints.
-    const anchored = withResponsesCacheBreakpoints(toResponsesInputItems(normalizeForProvider(req.messages)));
+    const history = toResponsesInputItems(normalizeForProvider(req.messages));
+    const items = inputInstructions && effectiveInstructions
+      ? [{ type: "message", role: "developer", content: effectiveInstructions }, ...history]
+      : history;
+    const anchored = openAISupportsExplicitPromptCache(req.model) ? withResponsesCacheBreakpoints(items) : items;
     const body: Record<string, unknown> = {
       model: req.model,
       input: appendResponsesWorkspaceContextTail(anchored, req.contextTail),
-      instructions: effectiveInstructions,
+      ...(inputInstructions ? {} : { instructions: effectiveInstructions }),
       tools,
       tool_choice: "auto",
       stream: true,

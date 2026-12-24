@@ -8,6 +8,7 @@ import { callPhrase, thoughtLine } from "@/lib/activity";
 import { footprintOf, whereNow, type Footprint, type FootprintFile, type FootprintFolder } from "@/lib/footprint";
 import { actions, contextMeter, useStore, type Store } from "@/lib/store";
 import { terminalTail } from "@/lib/terminal-output";
+import { chatCredits, planLeft } from "@/lib/chatgpt-usage";
 import { cacheHitRatePct, usageTotal } from "@/lib/tokens";
 import { useLiveClock } from "@/lib/use-live-clock";
 import { Ticker } from "@/lib/use-tween";
@@ -168,6 +169,8 @@ function SessionFacts({ store }: { store: Store }) {
   const filled = runtime?.lastInputTokens || chat.lastInputTokens || 0;
   const room = runtime?.contextLength || chat.sessionContextLength || 0;
   const budget = runtime?.costBudget;
+  const plan = runtime?.chatgptUsage;
+  const left = plan ? planLeft(store.chatgpt.limits) : "";
   const cached = cacheHitRatePct(usage);
   const total = usageTotal(usage);
   const canCompact = !!runtime && !runtime.isCompacting && !chat.running && (runtime.compressibleMessageCount ?? 0) > 0;
@@ -191,6 +194,9 @@ function SessionFacts({ store }: { store: Store }) {
         {(cost.usd > 0 || cost.partial || budget?.maxUsd) && row("Cost",
           `${cost.usd > 0 ? `${cost.partial ? "at least " : ""}${formatCostUsd(cost.usd)}` : cost.partial ? "no price known" : formatCostUsd(0)}${budget?.maxUsd ? ` of ${formatCostUsd(budget.maxUsd)}` : ""}`,
           cost.partial ? "Some of this session's usage has no known price and isn't counted." : "Estimated from the provider's current prices.")}
+        {plan && row("ChatGPT usage", chatCredits(plan),
+          `Estimated from this chat's tokens and OpenAI's published credit rates, including subagents and helper calls. OpenAI does not report usage per chat.${plan.partial ? " Some calls used a model or speed with no published rate and aren't counted." : ""}`)}
+        {left && row("Plan left", left, "What is left of your ChatGPT plan's Codex allowance, shared with everything else that uses it.")}
         {total > 0 && row("Tokens", joinParts([formatTokenCount(total), cached !== null ? `${cached}% from cache` : ""]), `${formatTokenCount(usage.output)} generated.`)}
         {row("Steps", joinParts([String(stats.toolCalls), stats.approvals ? countLabel(stats.approvals, "approval") : "", stats.failures ? `${stats.failures} failed` : ""]))}
       </dl>

@@ -105,6 +105,20 @@ export interface PersistedSessionState {
   /** Tokens billed so far, by category. Kept beside the spend so a reopened conversation shows
    *  the tokens its cost was for, instead of a cost next to a count of zero. */
   tokenTotals?: SessionTokenTotals;
+  chatgptUsage?: ChatGptChatUsage;
+}
+
+/** What a conversation has used of a ChatGPT plan, estimated from its tokens. */
+export interface ChatGptChatUsage {
+  credits: number;
+  /** Some calls used a model or speed with no published rate, so `credits` is a lower bound. */
+  partial: boolean;
+}
+
+export function readChatGptChatUsage(value: unknown): ChatGptChatUsage | undefined {
+  const record = value as Partial<ChatGptChatUsage> | null | undefined;
+  if (typeof record?.credits !== "number" || !Number.isFinite(record.credits) || record.credits < 0) return undefined;
+  return { credits: record.credits, partial: record.partial === true };
 }
 
 /** A conversation's billed tokens: its own turns and the lanes it delegated to. */
@@ -165,5 +179,6 @@ export interface SessionRuntimeState {
   spentUsd?: number;
   spendPartial?: boolean;
   tokenTotals?: SessionTokenTotals;
+  chatgptUsage?: ChatGptChatUsage;
   costBudget?: { maxUsd?: number; warningPct: number; hardStop: boolean; warned?: boolean; exceeded?: boolean };
 }

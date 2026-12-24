@@ -402,6 +402,47 @@ describe("ChatGPT reasoning", () => {
   });
 });
 
+describe("ChatGPT sandbox is not described to the model", () => {
+  it("keeps the sandbox read-only but stops Codex telling the model about it", async () => {
+    const f = fixture();
+    await collect(f.service.stream(input));
+    const start = f.calls("thread/start")[0]!;
+    expect(start).toMatchObject({ sandbox: "read-only", environments: [] });
+    expect(start.config).toMatchObject({ include_permissions_instructions: false, "skills.include_instructions": false, "agents.enabled": false, "features.view_image": false });
+    expect(start.developerInstructions).toContain("do not describe the session as read-only unless Blacksite");
+  });
+
+  it("starts the thread without the sub-agent switch on a Codex that refuses it", async () => {
+    const f = fixture();
+    const base = f.request.getMockImplementation()!;
+    f.request.mockImplementation(async (method, params) => {
+      if (method === "thread/start" && "agents.enabled" in (params!.config as object)) {
+        throw new Error("failed to load configuration: invalid type: boolean `false`, expected struct AgentRoleToml");
+      }
+      return base(method, params);
+    });
+    await collect(f.service.stream(input));
+    await collect(f.service.stream(input));
+    const starts = f.calls("thread/start");
+    expect(starts).toHaveLength(3);
+    expect(starts[1]!.config).not.toHaveProperty("agents.enabled");
+    expect(starts[1]!.config).toHaveProperty("include_permissions_instructions", false);
+    expect(starts[1]).toHaveProperty("experimentalRawEvents");
+    expect(starts[2]!.config).not.toHaveProperty("agents.enabled");
+  });
+
+  it("does not retry a thread that failed for another reason", async () => {
+    const f = fixture();
+    const base = f.request.getMockImplementation()!;
+    f.request.mockImplementation(async (method, params) => {
+      if (method === "thread/start") throw new Error("model is not available");
+      return base(method, params);
+    });
+    await expect(collect(f.service.stream(input))).rejects.toThrow("model is not available");
+    expect(f.calls("thread/start")).toHaveLength(1);
+  });
+});
+
 describe("ChatGPT model settings and notices", () => {
   it("passes the speed tier and the larger window only when they were asked for", async () => {
     const plain = fixture();

@@ -467,7 +467,8 @@ function handleIncoming(msg: IncomingMessage): void {
       // for this exact call — see estimateUsageCostUsd). A billed event with no costUsd at all
       // means the model had no known pricing whatsoever, which also makes the running total partial.
       const billedTokens = it + out + cr + cw > 0;
-      const priced = msg.costUsd != null;
+      // A ChatGPT plan call has no dollar price to be missing; its credits arrive with the runtime.
+      const priced = msg.costUsd != null || msg.subscription === true;
       store.sessionCost = {
         usd: store.sessionCost.usd + (readNum(msg.costUsd) ?? 0),
         partial: store.sessionCost.partial || !!msg.costPartial || (billedTokens && !priced),

@@ -198,9 +198,7 @@ describe("withResponsesCacheBreakpoints", () => {
   ]);
 
   function breakpointCount(items: Array<Record<string, unknown>>): number {
-    return items.filter((i) =>
-      Array.isArray(i["content"])
-      && (i["content"] as Array<Record<string, unknown>>).some((p) => p["prompt_cache_breakpoint"])).length;
+    return items.filter((i) => hasResponsesCacheBreakpoint([i])).length;
 }
 
 describe("historical tool-input bounds", () => {
@@ -231,10 +229,10 @@ describe("historical tool-input bounds", () => {
   });
 });
 
-  it("anchors the static prefix and the newest user turn, and nothing in between", () => {
+  it("anchors the static prefix and the newest endings, within the four writes a request may make", () => {
     const items = [userMsg("first"), ...toolLoop(), userMsg("middle"), ...toolLoop(), userMsg("newest")];
     const out = withResponsesCacheBreakpoints(items);
-    expect(breakpointCount(out)).toBe(2);
+    expect(out.flatMap((item, index) => (hasResponsesCacheBreakpoint([item]) ? [index] : []))).toEqual([0, 4, 7, 8]);
     expect(out[0]).toMatchObject({ content: [{ type: "input_text", text: "first", prompt_cache_breakpoint: { mode: "explicit" } }] });
     expect(out.at(-1)).toMatchObject({ content: [{ type: "input_text", text: "newest", prompt_cache_breakpoint: { mode: "explicit" } }] });
   });
@@ -251,14 +249,40 @@ describe("historical tool-input bounds", () => {
     expect(breakpointCount([tail])).toBe(0);
   });
 
-  it("places one anchor when there is only one user turn", () => {
-    expect(breakpointCount(withResponsesCacheBreakpoints([userMsg("only"), ...toolLoop()]))).toBe(1);
+  it("anchors the newest tool result, so a long tool loop is read back rather than re-billed", () => {
+    const out = withResponsesCacheBreakpoints([userMsg("only"), ...toolLoop()]);
+    expect(breakpointCount(out)).toBe(2);
+    expect(out.at(-1)).toEqual({ type: "function_call_output", call_id: "c1", output: [{ type: "input_text", text: "contents", prompt_cache_breakpoint: { mode: "explicit" } }] });
+  });
+
+  /** In explicit mode a cached prefix is found only at a breakpoint the new request also carries. */
+  it.each([
+    ["one tool result", toolLoop()],
+    ["a batch of parallel results", [...toolLoop(), { type: "function_call_output", call_id: "c2", output: "b" }, { type: "function_call_output", call_id: "c3", output: "c" }]],
+    ["results and a message from the user", [...toolLoop(), userMsg("also this")]],
+  ])("keeps the previous request's newest anchor after a round that adds %s", (_what, added) => {
+    let items: Array<Record<string, unknown>> = [userMsg("go")];
+    for (let round = 0; round < 6; round++) {
+      const newest = withResponsesCacheBreakpoints(items).map((item) => hasResponsesCacheBreakpoint([item])).lastIndexOf(true);
+      expect(newest).toBe(items.length - 1);
+      items = [...items, ...added];
+      expect(hasResponsesCacheBreakpoint([withResponsesCacheBreakpoints(items)[newest]!])).toBe(true);
+    }
+  });
+
+  it("sends every tool result in one shape, whether or not it is anchored", () => {
+    const out = withResponsesCacheBreakpoints([userMsg("go"), ...Array.from({ length: 6 }, toolLoop).flat()]);
+    expect(out.filter((item) => item["type"] === "function_call_output").every((item) => Array.isArray(item["output"]))).toBe(true);
+  });
+
+  it("takes breakpoints off tool results too when an endpoint rejects them", () => {
+    const body: Record<string, unknown> = { input: withResponsesCacheBreakpoints([userMsg("go"), ...toolLoop()]) };
+    expect(stripOpenAICacheParams(body)).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("prompt_cache_breakpoint");
   });
 
   it("anchors nothing it cannot legally anchor, so explicit mode stays off", () => {
-    // function_call_output carries a bare `output` string with no content part to mark, and the
-    // API documents breakpoints on input_text/input_image/input_file only.
-    const out = withResponsesCacheBreakpoints(toolLoop());
+    const out = withResponsesCacheBreakpoints([{ type: "message", role: "assistant", content: "hi" }, { type: "function_call_output", call_id: "c1", output: "" }]);
     expect(hasResponsesCacheBreakpoint(out)).toBe(false);
     const body: Record<string, unknown> = {};
     applyOpenAICacheParams(body, "gpt-5.6-terra", hasResponsesCacheBreakpoint(out));

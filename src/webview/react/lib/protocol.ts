@@ -312,6 +312,8 @@ export interface SessionRuntime {
   spendPartial?: boolean;
   /** Tokens billed to this conversation so far, as the host counted them. */
   tokenTotals?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  /** Estimated share of a ChatGPT plan this conversation has used, in OpenAI's credits. */
+  chatgptUsage?: { credits: number; partial: boolean };
   costBudget?: { maxUsd?: number; warningPct: number; hardStop: boolean; warned?: boolean; exceeded?: boolean };
 }
 
@@ -409,6 +411,8 @@ export type IncomingMessage =
       costUsd?: number;
       /** True when some billed token category had no known price — costUsd is a lower bound. */
       costPartial?: boolean;
+      /** Paid for by a ChatGPT plan, so there is no dollar price to expect. */
+      subscription?: boolean;
     }
   | { type: "session_runtime"; runtime?: SessionRuntime | null }
   | { type: "stream_diagnostic"; id: string; level?: string; message?: string; laneId?: string }

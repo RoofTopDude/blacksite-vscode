@@ -144,11 +144,23 @@ export function appendOpenAIWorkspaceContextTail(messages: OAIMessage[], workspa
  * `streamOpenAIChat` retries once without the cache parameters if the endpoint rejects them.
  */
 export function openAISupportsExplicitPromptCache(model: string): boolean {
+  return gptAtLeast(model, 5, 6); // o-series and anything unrecognised: legacy caching only
+}
+
+function gptAtLeast(model: string, major: number, minor: number): boolean {
   const gpt = /^gpt-(\d+)(?:\.(\d+))?/.exec(model.trim().toLowerCase());
-  if (!gpt) return false; // o-series and anything unrecognised: legacy caching only
-  const major = Number(gpt[1]);
-  const minor = gpt[2] ? Number(gpt[2]) : 0;
-  return major > 5 || (major === 5 && minor >= 6);
+  if (!gpt) return false;
+  const [actualMajor, actualMinor] = [Number(gpt[1]), Number(gpt[2] ?? 0)];
+  return actualMajor > major || (actualMajor === major && actualMinor >= minor);
+}
+
+/**
+ * From GPT-6.2 the Responses API places top-level `instructions` *after* the input, past every cache
+ * breakpoint, and bills them at the uncached rate on each request. Lasting instructions have to be
+ * the first developer message instead, where they are cached with the rest of the prefix.
+ */
+export function responsesInstructionsBelongInInput(model: string): boolean {
+  return gptAtLeast(model, 6, 2);
 }
 
 /**
@@ -209,21 +221,21 @@ export function stripOpenAICacheParams(body: Record<string, unknown>): boolean {
   }
   const input = body["input"];
   if (Array.isArray(input)) {
-    body["input"] = (input as Array<Record<string, unknown>>).map((item) => {
-      const content = item["content"];
-      if (!Array.isArray(content)) return item;
-      const parts = content as Array<Record<string, unknown>>;
-      if (!parts.some((part) => part["prompt_cache_breakpoint"])) return item;
+    const clean = (value: unknown): unknown => {
+      if (!Array.isArray(value)) return value;
+      const parts = value as Array<Record<string, unknown>>;
+      if (!parts.some((part) => part["prompt_cache_breakpoint"])) return value;
       changed = true;
-      return {
-        ...item,
-        content: parts.map((part) => {
-          if (!part["prompt_cache_breakpoint"]) return part;
-          const { prompt_cache_breakpoint: _dropped, ...rest } = part;
-          return rest;
-        }),
-      };
-    });
+      return parts.map((part) => {
+        const { prompt_cache_breakpoint: _dropped, ...rest } = part;
+        return rest;
+      });
+    };
+    body["input"] = (input as Array<Record<string, unknown>>).map((item) => ({
+      ...item,
+      ...("content" in item ? { content: clean(item["content"]) } : {}),
+      ...("output" in item ? { output: clean(item["output"]) } : {}),
+    }));
   }
   return changed;
 }
@@ -236,6 +248,15 @@ export function looksLikePromptCacheRejection(status: number, text: string): boo
 }
 
 /**
+ * How many of the newest message endings are anchored. In explicit mode OpenAI looks for a cached
+ * prefix only at breakpoints present in the *new* request, so the ending the previous request was
+ * anchored on has to be marked again or its cache entry is never found. One round adds at most a
+ * batch of tool results and a message from the user, so three endings always include it; with the
+ * anchor on the static prefix that makes the four writes a request may create.
+ */
+const ROLLING_ANCHORS = 3;
+
+/**
  * Mark the reusable prompt prefix for OpenAI's explicit prompt caching (GPT-5.6+).
  *
  * GPT-5.6 changed the economics enough that the previous "send `prompt_cache_key` and let
@@ -246,15 +267,15 @@ export function looksLikePromptCacheRejection(status: number, text: string): boo
  * stable conversation prefix never got a breakpoint of its own to be re-read from. The result
  * was the observed near-zero hit rate on Sol/Terra/Luna alongside a write charge on every turn.
  *
- * Two breakpoints, mirroring the direct Anthropic path's economics exactly (see
+ * Two kinds of breakpoint, mirroring the direct Anthropic path's economics (see
  * {@link withOpenRouterCacheControl}, which does the same job in OpenRouter's dialect):
  *  - the system message — the large static system+tools prefix, stable for the whole session, and
- *  - the last message of the real conversation (rolling) — so everything up to this turn is a
- *    cache read on the next one.
+ *  - the newest endings of the real conversation (rolling, see {@link ROLLING_ANCHORS}) — so
+ *    everything up to this turn is a cache read on the next one.
  *
  * MUST be called before {@link appendOpenAIWorkspaceContextTail}: a breakpoint on the volatile
  * tail is precisely the failure this exists to avoid. OpenAI allows up to four new cache writes
- * per request, so two leaves headroom. Never mutates the input array or its messages.
+ * per request, which these fill. Never mutates the input array or its messages.
  */
 export function withOpenAICacheBreakpoints(messages: OAIMessage[]): OAIMessage[] {
   const markLastTextPart = (msg: OAIMessage): OAIMessage => {
@@ -281,14 +302,17 @@ export function withOpenAICacheBreakpoints(messages: OAIMessage[]): OAIMessage[]
   const out = messages.slice();
   const systemIdx = out.findIndex((m) => m.role === "system");
   if (systemIdx >= 0) out[systemIdx] = markLastTextPart(out[systemIdx]!);
-  // Rolling breakpoint on the final message of the conversation proper. Deliberately not
+  // Rolling breakpoints on the newest message endings (see ROLLING_ANCHORS). Deliberately not
   // restricted to user messages (unlike the OpenRouter twin, where the provider only documents
   // breakpoints on system/user): an agent turn usually ends on a tool result, and anchoring
   // further back would leave the whole tool round-trip re-billed as fresh input every iteration.
-  for (let i = out.length - 1; i >= 0; i--) {
-    if (i === systemIdx) break; // system-only prompt — one breakpoint is already enough
+  let placed = 0;
+  for (let i = out.length - 1; i > systemIdx && placed < ROLLING_ANCHORS; i--) {
+    if (messages[i]!.role === "assistant") continue;
+    // Results of one parallel batch arrive together, so only the last of them ends a request.
+    if (messages[i]!.role === "tool" && messages[i + 1]?.role === "tool") continue;
     const marked = markLastTextPart(out[i]!);
-    if (marked !== out[i]) { out[i] = marked; break; }
+    if (marked !== out[i]) { out[i] = marked; placed++; }
   }
   return out;
 }
@@ -313,60 +337,52 @@ export function hasOpenAICacheBreakpoint(messages: OAIMessage[]): boolean {
  * never recurs can only ever be written. The reads that did land were the one cold prefix cached
  * before any tail existed, which is why cacheR sat flat near 30k while cacheW climbed all session.
  *
- * Anchors go on `message` items with `role: "user"` only. Tool results ride in
- * `function_call_output` items, whose `output` is a bare string with no content part to hang a
- * marker on, and the API documents breakpoints on `input_text`/`input_image`/`input_file`. Being
- * conservative here costs the trailing tool round-trips of the current turn — real, but small
- * against a prefix that is the whole conversation — and mirrors {@link withOpenRouterCacheControl},
- * which is narrow for the same "only anchor what the provider documents" reason.
+ * Anchors go on user and developer messages and on tool results, which take a breakpoint once their
+ * `output` is a list of `input_text` parts rather than a bare string. Every result is sent in that
+ * form, anchored or not, so a result does not change shape when its anchor moves on.
  *
  * MUST be called before {@link appendResponsesWorkspaceContextTail}, for the same reason its Chat
  * Completions twin must: anchoring the volatile tail is the failure being fixed, not the fix.
  * Never mutates the input array or its items.
  */
 export function withResponsesCacheBreakpoints(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  const anchored = (item: Record<string, unknown>): Record<string, unknown> | null => {
-    if (item["type"] !== "message" || item["role"] !== "user") return null;
-    const breakpoint = { mode: "explicit" };
-    const content = item["content"];
-    if (typeof content === "string") {
-      // An empty string is not a valid anchor — same rule as the Chat Completions twin.
-      return content ? { ...item, content: [{ type: "input_text", text: content, prompt_cache_breakpoint: breakpoint }] } : null;
-    }
-    if (!Array.isArray(content)) return null;
-    const parts = (content as Array<Record<string, unknown>>).slice();
-    for (let i = parts.length - 1; i >= 0; i--) {
-      if (parts[i]?.["type"] === "input_text") {
-        parts[i] = { ...parts[i], prompt_cache_breakpoint: breakpoint };
-        return { ...item, content: parts };
-      }
-    }
-    return null;
+  const isResult = (item: Record<string, unknown> | undefined): boolean => item?.["type"] === "function_call_output";
+  const out = items.map((item) => (isResult(item) && typeof item["output"] === "string" && item["output"]
+    ? { ...item, output: [{ type: "input_text", text: item["output"] }] }
+    : item));
+  const anchor = (index: number): boolean => {
+    const item = out[index]!;
+    const field = isResult(item) ? "output" : item["type"] === "message" && item["role"] !== "assistant" ? "content" : undefined;
+    if (!field) return false;
+    const value = item[field];
+    // An empty string is not a valid anchor — same rule as the Chat Completions twin.
+    const parts: Array<Record<string, unknown>> = typeof value === "string" ? (value ? [{ type: "input_text", text: value }] : [])
+      : Array.isArray(value) ? (value as Array<Record<string, unknown>>).slice() : [];
+    const last = parts.map((part) => part["type"] === "input_text").lastIndexOf(true);
+    if (last < 0) return false;
+    parts[last] = { ...parts[last], prompt_cache_breakpoint: { mode: "explicit" } };
+    out[index] = { ...item, [field]: parts };
+    return true;
   };
 
-  const out = items.slice();
-  // First anchorable item: caches the static prefix ahead of it — `instructions` and the tool
+  // First anchorable item: caches the static prefix ahead of it — the instructions and the tool
   // schemas, which on this harness is the single largest stable block in the request.
-  // Last anchorable item: rolling, so everything through the newest user turn reads back next time.
-  let first = -1;
-  for (let i = 0; i < out.length; i++) {
-    const marked = anchored(out[i]!);
-    if (marked) { out[i] = marked; first = i; break; }
+  let first = 0;
+  while (first < out.length && !anchor(first)) first++;
+  let placed = 0;
+  for (let i = out.length - 1; i > first && placed < ROLLING_ANCHORS; i--) {
+    // Results of one parallel batch arrive together, so only the last of them ends a request.
+    if (isResult(out[i]) && isResult(out[i + 1])) continue;
+    if (anchor(i)) placed++;
   }
-  if (first === -1) return items;
-  for (let i = out.length - 1; i > first; i--) {
-    const marked = anchored(out[i]!);
-    if (marked) { out[i] = marked; break; }
-  }
-  return out;
+  return placed || first < out.length ? out : items;
 }
 
 /** Responses twin of {@link hasOpenAICacheBreakpoint} — gates `mode: "explicit"`, which caches
  *  nothing at all if the payload turned out to have no anchor. */
 export function hasResponsesCacheBreakpoint(items: Array<Record<string, unknown>>): boolean {
-  return items.some((item) =>
-    Array.isArray(item["content"])
-    && (item["content"] as Array<Record<string, unknown>>).some((part) => part["prompt_cache_breakpoint"]));
+  return items.some((item) => [item["content"], item["output"]].some((value) =>
+    Array.isArray(value) && (value as Array<Record<string, unknown>>).some((part) => part["prompt_cache_breakpoint"])));
 }
 
 /**

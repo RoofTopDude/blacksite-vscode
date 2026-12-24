@@ -5,22 +5,14 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "634bfa03efaeaba3",
+    "bodySha256": "9c440a59e672abd8",
     "body": {
       "model": "o4-mini",
       "input": [
         {
           "type": "message",
           "role": "user",
-          "content": [
-            {
-              "type": "input_text",
-              "text": "What is the current Node LTS?",
-              "prompt_cache_breakpoint": {
-                "mode": "explicit"
-              }
-            }
-          ]
+          "content": "What is the current Node LTS?"
         }
       ],
       "instructions": "You are the snapshot agent.",

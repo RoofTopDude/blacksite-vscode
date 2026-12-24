@@ -5,22 +5,14 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "acd0280db9c9f6a3",
+    "bodySha256": "e97c24b998d0790e",
     "body": {
       "model": "o4-mini",
       "input": [
         {
           "type": "message",
           "role": "user",
-          "content": [
-            {
-              "type": "input_text",
-              "text": "Read the readme and summarise it.",
-              "prompt_cache_breakpoint": {
-                "mode": "explicit"
-              }
-            }
-          ]
+          "content": "Read the readme and summarise it."
         }
       ],
       "instructions": "You are the snapshot agent.",
@@ -112,22 +104,14 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "3e6f8f243018635b",
+    "bodySha256": "9bd13f35dccd7b7a",
     "body": {
       "model": "o4-mini",
       "input": [
         {
           "type": "message",
           "role": "user",
-          "content": [
-            {
-              "type": "input_text",
-              "text": "Read the readme and summarise it.",
-              "prompt_cache_breakpoint": {
-                "mode": "explicit"
-              }
-            }
-          ]
+          "content": "Read the readme and summarise it."
         },
         {
           "type": "reasoning",

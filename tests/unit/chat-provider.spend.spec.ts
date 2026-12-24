@@ -17,6 +17,10 @@ interface Host {
   _buildCompressionProvider(key: string, settings: ExtendedSettings, main: ProviderSettings): CompressionProvider;
   _session?: { sessionId: string };
   _sessionTokens: Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>;
+  _sessionChatGpt: Map<string, { credits: number; partial: boolean }>;
+  _planning: { recordSpendForSession: ReturnType<typeof vi.fn> };
+  runs: { service?: { noteSpend: ReturnType<typeof vi.fn> } };
+  _postSessionRuntimeState(): void;
   _recordSessionTokens(usage: Omit<Usage, "provider" | "model">): void;
 }
 
@@ -26,6 +30,10 @@ function host(settings: ExtendedSettings): Host & { spend: Array<{ turnId: strin
   instance._readSettings = () => settings;
   instance._modelCache = new Map();
   instance._sessionTokens = new Map();
+  instance._sessionChatGpt = new Map();
+  instance._planning = { recordSpendForSession: vi.fn() };
+  Object.defineProperty(instance, "runs", { value: { service: { noteSpend: vi.fn() } } });
+  instance._postSessionRuntimeState = () => {};
   instance._secrets = { getApiKey: async () => "key", getBedrockConfig: async () => undefined };
   instance._recordSessionSpend = (turnId, cost) => { instance.spend.push({ turnId, cost }); };
   return instance;
@@ -83,6 +91,21 @@ describe("calls outside a turn's stream", () => {
   it("does not bill a ChatGPT subscription call per token", () => {
     const chat = host(settings({ provider: "openai", providerSettings: { openai: { model: "gpt-5.6-sol", authMode: "chatgpt" } } }));
     chat._recordAuxiliaryUsage("openai", "gpt-5.6-sol", { inputTokens: 1000, outputTokens: 1000, cacheReadTokens: 0, cacheWriteTokens: 0 });
+    expect(chat.spend).toEqual([]);
+  });
+
+  it("adds ChatGPT helper calls to the chat's credits, and says when a rate is missing", () => {
+    const chat = host(settings({ provider: "openai", providerSettings: { openai: { model: "gpt-6.1-terra", authMode: "chatgpt" } } }));
+    chat._session = { sessionId: "s1" };
+    // 25 credits per million new tokens, 1.25 cached, 125 generated.
+    chat._recordAuxiliaryUsage("openai", "gpt-6.1-terra", { inputTokens: 900_000, cacheWriteTokens: 100_000, cacheReadTokens: 2_000_000, outputTokens: 100_000 });
+    expect(chat._sessionChatGpt.get("s1")!.credits).toBeCloseTo(25 + 2.5 + 12.5, 10);
+    expect(chat._sessionChatGpt.get("s1")!.partial).toBe(false);
+    chat._recordAuxiliaryUsage("openai", "gpt-9-unknown", million);
+    expect(chat._sessionChatGpt.get("s1")!.credits).toBeCloseTo(40, 10);
+    expect(chat._sessionChatGpt.get("s1")!.partial).toBe(true);
+    // Dollar ceilings still hear that something without a price was spent.
+    expect(chat._planning.recordSpendForSession).toHaveBeenCalledWith("s1", undefined, true);
     expect(chat.spend).toEqual([]);
   });
 

@@ -53,9 +53,11 @@ describe("withOpenAICacheBreakpoints", () => {
 
   it("anchors the static system prefix and the rolling end of the conversation", () => {
     const out = withOpenAICacheBreakpoints(toOpenAIMessages(history, "system prompt"));
-    expect(breakpointRoles(out)).toEqual(["system", "user"]);
-    // Two breakpoints, well inside OpenAI's limit of four new cache writes per request.
-    expect(breakpointRoles(out)).toHaveLength(2);
+    // The earlier user message stays anchored: it is where the previous request's cache entry ends.
+    expect(breakpointRoles(out)).toEqual(["system", "user", "user"]);
+    // And however long the conversation, never more than OpenAI's four cache writes per request.
+    const long = Array.from({ length: 8 }, () => history).flat();
+    expect(breakpointRoles(withOpenAICacheBreakpoints(toOpenAIMessages(long, "SYSTEM")))).toHaveLength(4);
     expect(partsOf(out[0]!.content)[0]).toMatchObject({
       type: "text", text: "system prompt", prompt_cache_breakpoint: { mode: "explicit" },
     });

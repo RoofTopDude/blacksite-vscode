@@ -19,6 +19,7 @@ export class ChatGptService {
     constructor(rpc: CodexAppServer, home: string, changed: (state: ChatGptState) => void, openExternal: (url: string) => Promise<boolean>, options?: () => ChatGptOptions);
     // (undocumented)
     cancelLogin(): Promise<void>;
+    deferredToolName(model: string, tool: string): string | undefined;
     // (undocumented)
     dispose(): void;
     // (undocumented)
@@ -39,10 +40,12 @@ export class ChatGptService {
     state: ChatGptState;
     // Warning: (ae-forgotten-export) The symbol "ProviderTurnStreamEvent" needs to be exported by the entry point index.d.ts
     stream(request: SubscriptionRequest): AsyncGenerator<ProviderTurnStreamEvent>;
+    subscriptionStream(): SubscriptionStream;
     // Warning: (ae-forgotten-export) The symbol "AgentMessage" needs to be exported by the entry point index.d.ts
+    // Warning: (ae-forgotten-export) The symbol "CompletionUsage" needs to be exported by the entry point index.d.ts
     //
     // (undocumented)
-    text(model: string, systemPrompt: string, messages: AgentMessage[], signal?: AbortSignal): Promise<string>;
+    text(model: string, systemPrompt: string, messages: AgentMessage[], signal?: AbortSignal, onUsage?: (usage: CompletionUsage) => void): Promise<string>;
 }
 
 // @public
@@ -60,6 +63,7 @@ export class CodexAppServer {
     start(): Promise<void>;
     // (undocumented)
     subscribe(listener: (message: CodexMessage) => void, failure?: (error: Error) => void): () => void;
+    version?: readonly [number, number];
 }
 
 // @public (undocumented)
@@ -109,8 +113,11 @@ export function subscriptionLimits(result: Record<string, unknown>): ChatGptLimi
 
 // @public (undocumented)
 export interface SubscriptionRequest {
+    // Warning: (ae-forgotten-export) The symbol "ContextSection" needs to be exported by the entry point index.d.ts
+    contextSections?: readonly ContextSection[];
     contextTail?: string;
     conversationId?: string;
+    deferredTools?: readonly string[];
     // Warning: (ae-forgotten-export) The symbol "HostedSearchPolicy" needs to be exported by the entry point index.d.ts
     hostedSearch?: HostedSearchPolicy;
     // (undocumented)
@@ -134,10 +141,16 @@ export interface SubscriptionRequest {
 }
 
 // @public (undocumented)
-export type SubscriptionStream = (request: SubscriptionRequest) => AsyncGenerator<ProviderTurnStreamEvent>;
+export interface SubscriptionStream {
+    // (undocumented)
+    (request: SubscriptionRequest): AsyncGenerator<ProviderTurnStreamEvent>;
+    deferredToolName?(model: string, tool: string): string | undefined;
+}
 
+// Warning: (ae-forgotten-export) The symbol "ToolNamer" needs to be exported by the entry point index.d.ts
+//
 // @public
-export function toCodexInputItems(messages: AgentMessage[], continuity: boolean): Array<Record<string, unknown>>;
+export function toCodexInputItems(messages: AgentMessage[], continuity: boolean, toolName?: ToolNamer): Array<Record<string, unknown>>;
 
 // (No @packageDocumentation comment for this package)
 

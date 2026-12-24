@@ -3,6 +3,7 @@
   turn). The request is plain data: everything a provider route needs to build its wire body, so
   a route never reaches back into the agent that built it.
 */
+import type { ContextSection } from "../context-update.js";
 import type { BedrockCredentials } from "../bedrock-types.js";
 import type { OpenAIReasoningEffort } from "../model-limits.js";
 import type { RetryPolicy } from "../provider-retry.js";
@@ -66,7 +67,8 @@ export interface ModelClientConfig {
 export interface ModelToolPlan {
   /** The definitions to send, in order. */
   wire: ToolSchema[];
-  /** Names sent with `defer_loading: true` (Anthropic native tool search only). */
+  /** Names the provider holds back from the prompt: `defer_loading` on the Anthropic API, a deferred
+   *  namespace on the ChatGPT route. Empty on every other route. */
   deferred: ReadonlySet<string>;
   /** tool_search results to expand into `tool_reference` blocks, by tool_use id. */
   references?: ReadonlyMap<string, readonly string[]>;
@@ -88,6 +90,9 @@ export interface ModelRequest {
    *  without a system cache (ChatGPT sign-in) send it ahead of the tail instead. Empty or absent:
    *  none, and every route builds exactly the request it built before this field existed. */
   contextStable?: string;
+  /** The same attached state as `contextStable` and `contextTail` together, as named parts. Read
+   *  only by a route that keeps every copy it is sent (ChatGPT sign-in), to send what changed. */
+  contextSections?: readonly ContextSection[];
   /** The conversation. Each route normalizes it for its own wire format. */
   messages: AgentMessage[];
   tools: ModelToolPlan;

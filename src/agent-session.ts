@@ -42,6 +42,7 @@ import {
   safeRecentStart,
   sanitizeOversizedToolInputs,
   stripUnsignedThinking,
+  type ContextSection,
   subscriptionTransport,
   supportsNativeToolSearch,
   type ThinkingPlan,
@@ -76,7 +77,7 @@ export { summarizeResult } from "./agent/tool-results.js";
 import { ContextArchive } from "./context/archive.js";
 import { ContextLedger, type RequestShape } from "./context/ledger.js";
 import { ContextReportAccumulator, toolResultStats } from "./context/report.js";
-import { layoutAttachedContext, type WorkspaceContextParts } from "./context/layout.js";
+import { attachedContextSections, layoutAttachedContext, type AttachedContextPieces, type WorkspaceContextParts } from "./context/layout.js";
 import { BASELINE_CONTEXT_FLAGS, contextLedgerActive, type ContextFlags } from "./context/flags.js";
 import { AGING_TARGET_FRACTION, AGING_TURN_START_FRACTION, planAging, tokensFrom, type AgingCache } from "./context/policy.js";
 import { buildSetAsideStub, isSetAside, type SetAsideWhy } from "./context/stubs.js";
@@ -1016,16 +1017,21 @@ export class AgentSession {
    * and `live` is the single block every request has always carried. With it on, the parts that
    * change rarely move into `stable`, which the wire sends behind a cache boundary.
    */
-  private _attachedContext(): { stable: string; live: string } {
-    const { stable, live } = layoutAttachedContext({
+  private _attachedContext(): { stable: string; live: string; sections?: ContextSection[] } {
+    const pieces: AttachedContextPieces = {
       requestProfile: this._requestModePrompt,
       skills: this._skillContext(),
       workspace: this._workspaceContext,
       runNotice: this._activeRunNotice ?? "",
       contextStatus: this._contextStatusLine(),
       checklist: this._completionChecklist(),
-    }, this._contextFlags().stableCaching);
-    return { stable: wrapStableAttachedContext(stable), live: wrapAttachedContext(live) };
+    };
+    const { stable, live } = layoutAttachedContext(pieces, this._contextFlags().stableCaching);
+    return {
+      stable: wrapStableAttachedContext(stable),
+      live: wrapAttachedContext(live),
+      ...(this.opts.subscriptionStream ? { sections: attachedContextSections(pieces) } : {}),
+    };
   }
 
   /** The tail block: everything attached, or with stable caching on, the live part only. Not used
@@ -2065,6 +2071,7 @@ export class AgentSession {
       systemSummary: this._compressedSummary,
       contextTail: attached.live,
       ...(attached.stable ? { contextStable: attached.stable } : {}),
+      ...(attached.sections ? { contextSections: attached.sections } : {}),
       messages: this.messages,
       tools: { wire: toolPlan.wire, deferred: toolPlan.deferred, references: this._toolReferenceResults },
       thinking: this._planThinking(),
@@ -2459,7 +2466,8 @@ export class AgentSession {
     const loaded = rest.filter((tool) => this._loadedTools.has(tool.name));
     // The roster lists what is left to load. Natively the API keeps loaded tools deferred too, so
     // the roster (and with it the cached prefix) stays fixed for the whole session there.
-    const native = this._nativeToolSearch();
+    // The ChatGPT route takes hidden tools up front too; loading one there only adds a tool result.
+    const native = this._nativeToolSearch() || rest.some((tool) => this._deferredToolName(tool.name));
     const roster = buildToolRoster(native ? rest : unloaded);
     const withRoster = core.map((tool) => tool.name === TOOL_SEARCH_NAME
       ? { ...tool, description: toolSearchDescription(roster) }
@@ -2474,6 +2482,11 @@ export class AgentSession {
     }
     const wire = [...withRoster, ...loaded];
     return { wire, deferred: new Set(), inContext: wire, outOfContext: unloaded };
+  }
+
+  /** What the model calls `name` on a route that accepts tools it was not shown; undefined elsewhere. */
+  private _deferredToolName(name: string): string | undefined {
+    return this._modelTransport.deferredToolName?.(this.opts.model, name);
   }
 
   /**
@@ -2528,10 +2541,16 @@ export class AgentSession {
     }
     return {
       ok: true,
-      loaded: found.map((tool) => ({ name: tool.name, summary: firstSentence(tool.description) })),
+      // Where the prompt never gains the definition, this result is the only place it appears.
+      loaded: found.map((tool) => {
+        const callAs = this._deferredToolName(tool.name);
+        return callAs
+          ? { name: tool.name, callAs, description: tool.description, parameters: tool.input_schema }
+          : { name: tool.name, summary: firstSentence(tool.description) };
+      }),
       ...(alreadyLoaded.length ? { alreadyLoaded } : {}),
       ...(notFound.length ? { notFound } : {}),
-      message: `Loaded ${loadedNames.length} tool${loadedNames.length === 1 ? "" : "s"}; call ${loadedNames.length === 1 ? "it" : "them"} directly from now on.`,
+      message: `Loaded ${loadedNames.length} tool${loadedNames.length === 1 ? "" : "s"}; call ${loadedNames.length === 1 ? "it" : "them"} ${this._deferredToolName(loadedNames[0]!) ? "by the `callAs` name" : "directly"} from now on.`,
     };
   }
 

@@ -5,22 +5,14 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "3664fbac73e3eab8",
+    "bodySha256": "759dfed16ebe029d",
     "body": {
       "model": "o4-mini",
       "input": [
         {
           "type": "message",
           "role": "user",
-          "content": [
-            {
-              "type": "input_text",
-              "text": "Read the readme and summarise it.",
-              "prompt_cache_breakpoint": {
-                "mode": "explicit"
-              }
-            }
-          ]
+          "content": "Read the readme and summarise it."
         },
         {
           "type": "message",
@@ -117,22 +109,14 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "b0b122e56880e8f6",
+    "bodySha256": "181a72db1c932aab",
     "body": {
       "model": "o4-mini",
       "input": [
         {
           "type": "message",
           "role": "user",
-          "content": [
-            {
-              "type": "input_text",
-              "text": "Read the readme and summarise it.",
-              "prompt_cache_breakpoint": {
-                "mode": "explicit"
-              }
-            }
-          ]
+          "content": "Read the readme and summarise it."
         },
         {
           "type": "reasoning",
