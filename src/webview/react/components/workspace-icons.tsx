@@ -1,5 +1,5 @@
 import {
-  Blocks, BookOpenText, Database, GitBranchPlus, Gauge, Library, ListChecks, MessageSquare, Network, PlugZap, Repeat, Webhook,
+  Blocks, BookOpenText, Database, GitBranchPlus, Gauge, Library, ListChecks, MessageSquare, Network, PlugZap, Repeat, Shapes, Webhook,
   type LucideIcon,
 } from "lucide-react";
 import type { WorkspaceDestination } from "../../../shared/workspace-navigation";
@@ -17,6 +17,7 @@ export const WORKSPACE_ICONS: Record<WorkspaceDestination, LucideIcon> = {
   context: Library,
   pau: Gauge,
   skills: BookOpenText,
+  assets: Shapes,
   mcp: PlugZap,
   hooks: Webhook,
 };

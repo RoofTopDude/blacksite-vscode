@@ -36,6 +36,8 @@ export interface ModelInfo {
   supportsVision?: boolean;
   /** The provider catalog reports that this model accepts audio input directly. */
   supportsAudio?: boolean;
+  /** The provider catalog reports that this model accepts video input directly. */
+  supportsVideo?: boolean;
   supportsTools?: boolean;
   /** Request parameters the routed model accepts, verbatim from the provider catalog
    *  (OpenRouter's `supported_parameters`). Gates which sampling controls the settings UI
@@ -296,6 +298,31 @@ export function sonnet5Pricing(_now: number = Date.now()): Pick<ModelInfo, "inpu
 // said 200K for Opus 4.8, a 1M-window model, so compaction fired at roughly 12% of its real
 // capacity and long runs shed history they had ample room for.
 
+/**
+ * One OpenAI price row as catalog fields.
+ *
+ * GPT-5.6 and GPT-6 charge more for a whole request once its prompt passes 272,000 tokens: twice
+ * the input rates and half as much again for output, on every model of both families. They are also
+ * the models that charge for cache writes, which is how a row is known to have the higher rate.
+ */
+function openAIRates(rates: Omit<OpenAIModelMeta, "ctx">): ModelPricing {
+  return {
+    inputPricePerM: rates.inp,
+    outputPricePerM: rates.out,
+    cacheReadPricePerM: rates.cacheRead,
+    cacheWritePricePerM: rates.cacheWrite,
+    ...(rates.cacheWrite ? {
+      longContextPricing: {
+        aboveInputTokens: 272_000,
+        inputPricePerM: rates.inp * 2,
+        outputPricePerM: rates.out * 1.5,
+        cacheReadPricePerM: rates.cacheRead * 2,
+        cacheWritePricePerM: rates.cacheWrite * 2,
+      },
+    } : {}),
+  };
+}
+
 const FALLBACK_MODELS: Record<ProviderName, ModelInfo[]> = {
   // Prices come from CLAUDE_PRICES, the one table every route reads, so a row here can never
   // disagree with what a session on another route is billed.
@@ -338,9 +365,13 @@ const FALLBACK_MODELS: Record<ProviderName, ModelInfo[]> = {
   // getModelPricing, so omitting them here would silently drop cache tokens from every cost
   // estimate for a model that appears in both.
   openai: [
-    { id: "gpt-5.6-sol",   name: "GPT-5.6 Sol",    contextLength: 1050000, maxOutputTokens: 128000, inputPricePerM: 5,    outputPricePerM: 30,  cacheReadPricePerM: 0.50,  cacheWritePricePerM: 6.25, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
-    { id: "gpt-5.6-terra", name: "GPT-5.6 Terra",  contextLength: 1050000, maxOutputTokens: 128000, inputPricePerM: 2,    outputPricePerM: 12,  cacheReadPricePerM: 0.20,  cacheWritePricePerM: 2.50, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
-    { id: "gpt-5.6-luna",  name: "GPT-5.6 Luna",   contextLength: 1050000, maxOutputTokens: 128000, inputPricePerM: 0.20, outputPricePerM: 1.20, cacheReadPricePerM: 0.02, cacheWritePricePerM: 0.25, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
+    { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", contextLength: 1050000, maxOutputTokens: 128000, ...openAIRates({ inp: 8, out: 40, cacheRead: 0.4, cacheWrite: 10 }), supportsThinking: true, supportsVision: true, supportsAudio: true, supportsTools: true, source: "fallback" },
+    { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", contextLength: 1050000, maxOutputTokens: 128000, ...openAIRates({ inp: 2, out: 10, cacheRead: 0.1, cacheWrite: 2.5 }), supportsThinking: true, supportsVision: true, supportsTools: true, source: "fallback" },
+    { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", contextLength: 1050000, maxOutputTokens: 128000, ...openAIRates({ inp: 1, out: 5, cacheRead: 0.05, cacheWrite: 1.25 }), supportsThinking: true, supportsVision: true, supportsTools: true, source: "fallback" },
+    { id: "gpt-6-luna", name: "GPT-6 Luna", contextLength: 1050000, maxOutputTokens: 128000, ...openAIRates({ inp: 0.1, out: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }), supportsThinking: true, supportsVision: true, supportsTools: true, source: "fallback" },
+    { id: "gpt-5.6-sol",   name: "GPT-5.6 Sol",    contextLength: 1050000, maxOutputTokens: 128000, ...openAIRates({ inp: 5, out: 30, cacheRead: 0.50, cacheWrite: 6.25 }), supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
+    { id: "gpt-5.6-terra", name: "GPT-5.6 Terra",  contextLength: 1050000, maxOutputTokens: 128000, ...openAIRates({ inp: 2, out: 12, cacheRead: 0.20, cacheWrite: 2.50 }), supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
+    { id: "gpt-5.6-luna",  name: "GPT-5.6 Luna",   contextLength: 1050000, maxOutputTokens: 128000, ...openAIRates({ inp: 0.20, out: 1.20, cacheRead: 0.02, cacheWrite: 0.25 }), supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
     { id: "gpt-5.1",       name: "GPT-5.1",        contextLength: 400000, inputPricePerM: 1.25, outputPricePerM: 10,  cacheReadPricePerM: 0.125, cacheWritePricePerM: 0, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
     { id: "gpt-5",         name: "GPT-5",          contextLength: 400000, inputPricePerM: 1.25, outputPricePerM: 10,  cacheReadPricePerM: 0.125, cacheWritePricePerM: 0, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
     { id: "gpt-5-mini",    name: "GPT-5 mini",     contextLength: 400000, inputPricePerM: 0.25, outputPricePerM: 2,   cacheReadPricePerM: 0.025, cacheWritePricePerM: 0, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
@@ -458,7 +489,7 @@ function detectsThinking(modelId: string): boolean {
   if (supportsThinking(id)) return true;
   // OpenAI reasoning models (o-series + GPT-5 family)
   if (/^(anthropic\/)?o[13]/.test(id) || id.startsWith("o1") || id.startsWith("o3")) return true;
-  if (id.startsWith("gpt-5") || id.startsWith("openai/gpt-5")) return true;
+  if (/^(?:openai\/)?gpt-[5-9]/.test(id)) return true;
   // OpenRouter-prefixed
   if (id.startsWith("openai/o")) return true;
   return false;
@@ -474,13 +505,14 @@ const TEXT_ONLY_FAMILIES = [
   /^gpt-3\.5/,
   /^gpt-4(?:-32k)?(?:-\d{4})?$/, // the original GPT-4; gpt-4-turbo and later are matched below
   /\bgpt-oss\b/,
+  /^gpt-6\.2-cyber\b/,
   /\bnova-micro\b/,
   /\bclaude-(?:instant|2)\b/,
 ];
 
 const VISION_FAMILIES = [
   /\bclaude\b/, // every Claude from the 3 family on
-  /^(?:chatgpt-)?gpt-4o\b/, /^gpt-4\.1\b/, /^gpt-4\.5\b/, /^gpt-4-turbo\b/, /^gpt-5/,
+  /^(?:chatgpt-)?gpt-4o\b/, /^gpt-4\.1\b/, /^gpt-4\.5\b/, /^gpt-4-turbo\b/, /^gpt-[5-9]/,
   /^o[134]\b/,
   /\bgemini\b/,
   /\bgrok-4\b/,
@@ -524,6 +556,26 @@ export function getVisionSupport(provider: ProviderName, modelId: string): boole
     if (typeof row?.supportsVision === "boolean") return row.supportsVision;
   }
   return modelFamilySupportsVision(modelId);
+}
+
+const AUDIO_FAMILIES = [/\bgemini\b/, /^gpt-6\.3-astra\b/, /\bvoxtral\b/];
+const VIDEO_FAMILIES = [/\bgemini\b/, /\bnova-(?:\d+-)?(?:pro|lite|premier)\b/];
+
+/**
+ * Whether a model family takes sound and video, judged from its id alone. Consulted only until a
+ * live catalog row answers, so it lists just the families every member of which is known to: a
+ * wrong yes fails the whole request, while a wrong no costs the clip its place in it and says so.
+ */
+export function modelFamilyMedia(modelId: string): { audio: boolean; video: boolean } {
+  const id = normalizeModelIdForFallbackLookup(modelId);
+  return { audio: AUDIO_FAMILIES.some((pattern) => pattern.test(id)), video: VIDEO_FAMILIES.some((pattern) => pattern.test(id)) };
+}
+
+/** Sound and video support from what this build ships with, for when no live catalog row answers. */
+export function getMediaSupport(provider: ProviderName, modelId: string): { audio: boolean; video: boolean } {
+  const family = modelFamilyMedia(modelId);
+  // Anthropic's API and OpenAI's have no way to carry a video, whatever a model could make of one.
+  return { audio: provider !== "anthropic" && family.audio, video: provider !== "anthropic" && provider !== "openai" && family.video };
 }
 
 // ── Anthropic ─────────────────────────────────────────────────────────────────
@@ -618,7 +670,8 @@ export function mapOpenRouterModelEntry(m: RawOpenRouterModelEntry): ModelInfo {
     cacheWritePricePerM: perM(m.pricing?.input_cache_write),
     supportsThinking: detectsThinking(m.id) || (params?.includes("reasoning") ?? false),
     supportsVision: modalities ? modalities.includes("image") : modelFamilySupportsVision(m.id) ?? true,
-    supportsAudio: modalities?.includes("audio") ?? false,
+    supportsAudio: modalities ? modalities.includes("audio") : modelFamilyMedia(m.id).audio,
+    supportsVideo: modalities ? modalities.includes("video") : modelFamilyMedia(m.id).video,
     supportsTools: params ? params.includes("tools") : true,
     // Carried through verbatim: this is the only authority on which sampling controls the
     // routed model accepts, and models differ widely (a Kimi/DeepSeek/GLM row lists several
@@ -667,6 +720,16 @@ interface OpenAIModelMeta {
 }
 
 const OPENAI_META: Record<string, OpenAIModelMeta> = {
+  // GPT-6 family. Like 5.6 it charges for cache writes at 1.25x, and like 5.6 its rates rise for a
+  // request whose prompt passes 272,000 tokens (openAIRates).
+  "gpt-6.3-astra":          { ctx: 1050000, inp: 8.00, out: 40.00, cacheRead: 0.40, cacheWrite: 10 },
+  "gpt-6.2-astra":          { ctx: 1050000, inp: 8.00, out: 40.00, cacheRead: 0.40, cacheWrite: 10 },
+  "gpt-6.2-sol":            { ctx: 1050000, inp: 2.00, out: 10.00, cacheRead: 0.10, cacheWrite: 2.5 },
+  "gpt-6.1-sol":            { ctx: 1050000, inp: 2.00, out: 10.00, cacheRead: 0.10, cacheWrite: 2.5 },
+  "gpt-6.1-terra":          { ctx: 1050000, inp: 1.00, out: 5.00, cacheRead: 0.05, cacheWrite: 1.25 },
+  "gpt-6-astra":            { ctx: 1050000, inp: 10.00, out: 50.00, cacheRead: 1.00, cacheWrite: 12.5 },
+  "gpt-6-sol":              { ctx: 1050000, inp: 2.00, out: 10.00, cacheRead: 0.20, cacheWrite: 2.5 },
+  "gpt-6-luna":             { ctx: 1050000, inp: 0.10, out: 0.50, cacheRead: 0.01, cacheWrite: 0.125 },
   // GPT-5.6 family (GA 2026-07-09). Sol/Terra/Luna are capability tiers of one generation;
   // the bare "gpt-5.6" alias routes to Sol. Terra and Luna were repriced down on 2026-07-30.
   // These are the first OpenAI models to charge for cache writes (1.25x uncached input).
@@ -698,7 +761,7 @@ const OPENAI_META: Record<string, OpenAIModelMeta> = {
   "o4-mini":                { ctx: 200000,  inp: 1.10,  out: 4.40,  cacheRead: 0.275, cacheWrite: 0     },
 };
 
-const CHAT_MODEL_RE = /^(gpt-[45]|gpt-3\.5-turbo|o[134])/;
+const CHAT_MODEL_RE = /^(gpt-[4-9]|gpt-3\.5-turbo|o[134])/;
 
 async function fetchOpenAI(apiKey: string): Promise<ModelInfo[]> {
   const { status, body } = await get("https://api.openai.com/v1/models", {
@@ -717,15 +780,14 @@ async function fetchOpenAI(apiKey: string): Promise<ModelInfo[]> {
         name: m.id,
         contextLength:    meta?.ctx,
         maxOutputTokens:  resolveOutputCeiling(m.id, "openai") ?? undefined,
-        inputPricePerM:   meta?.inp,
-        outputPricePerM:  meta?.out,
-        cacheReadPricePerM:  meta?.cacheRead,
-        cacheWritePricePerM: meta?.cacheWrite,
+        ...(meta ? openAIRates(meta) : {}),
         supportsThinking: detectsThinking(m.id),
         // The listing carries no modalities. The old substring rule missed gpt-4.1 and passed
         // o1-mini and o3-mini, which reject images.
         supportsVision:   modelFamilySupportsVision(m.id) ?? false,
-        supportsAudio:    m.id.includes("audio") || m.id.startsWith("gpt-4o") || m.id.startsWith("gpt-5"),
+        // One model hears. The rule here used to name every GPT-4o and GPT-5, none of which does:
+        // OpenAI's older audio models are separate ids, and those are filtered out above.
+        supportsAudio:    modelFamilyMedia(m.id).audio,
         supportsTools:    true,
         source: "api" as const,
       };
@@ -784,12 +846,7 @@ export function getModelPricing(provider: ProviderName, modelId: string): ModelP
   if (provider === "openai") {
     const meta = OPENAI_META[modelId] ?? OPENAI_META[normalizeModelIdForFallbackLookup(modelId)];
     if (meta) {
-      return {
-        inputPricePerM: meta.inp,
-        outputPricePerM: meta.out,
-        cacheReadPricePerM: meta.cacheRead,
-        cacheWritePricePerM: meta.cacheWrite,
-      };
+      return openAIRates(meta);
     }
   }
 

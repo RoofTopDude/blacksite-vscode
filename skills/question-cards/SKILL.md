@@ -5,7 +5,7 @@ description: >
   are different directions, and showing them so the choice can be made by looking. Use before
   creating a plan, at a material product, architecture or art-direction fork, or whenever a visual
   or structural choice is unverified.
-version: 2
+version: 3
 mode: plan
 ---
 
@@ -44,7 +44,11 @@ against if it were picked.
 | an API, a schema, a migration | `code`: the call site as the caller would write it, or a diff |
 | cost, speed, size | `chart`, with the same axes on every option |
 | palette or mood | `colors`, or `html` with the palette applied to something real |
-| motion, interaction, 2D or 3D | `script`, running |
+| motion, interaction, a scene, a camera move | `script`, running; on a `stage` it can be scrubbed and commented on at a moment |
+| a 3D model | `model`: one file, or several beside each other and to scale |
+| a sound | `audio` for files, or `script` with `sound`; one plays at a time, so they can be compared |
+| footage or an animation that already exists | `video` |
+| something shown before | `library`, by name, next to what is new |
 | how much of something | a `scale`, with a preview that follows the slider |
 | what comes first | `rank` |
 | words, a name, an open wish | `text` |
@@ -55,10 +59,11 @@ names, real numbers, the longest title. Leave out whatever does not help the cho
 
 Previews can go as far as the decision needs. A page transition can play, a scene can be lit and
 move, a game can take input. A 3D or motion proposal that cannot be judged from a sketch deserves
-the working thing. A question about where filters go does not.
+the working thing. A question about where filters go does not. The `scenes-and-sound` skill covers
+scenes, cinematics, models and audio.
 
 Before a visual question, look at what the project already has: its screens, components, tokens,
-fonts and images, and any preference saved earlier. Keep an established visual language. When there
+fonts and images, any preference saved earlier, and `library_find` for what has been shown before. Keep an established visual language. When there
 is none, take one from the product's subject and audience instead of the editor's theme.
 
 For a script, a real component or a design you mean to stand behind, draw it with
@@ -68,6 +73,10 @@ For a script, a real component or a design you mean to stand behind, draw it wit
 
 Visual answers are saved to `.blacksite/ui-preferences.json` and come back in later sessions. Read
 them before asking again, and reuse the same `preferenceKey` when a new answer replaces an old one.
+
+Every preview on the card is kept in the project's library, marked as chosen or passed over, under
+the name the answer reports. Build on the chosen one from there instead of writing it again, and
+put it in a plan by naming it in a block's `library`.
 
 An answer in the user's own words outranks your options. If they skip a question, go with your
 recommendation and say that you did.

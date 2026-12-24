@@ -5,9 +5,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
-import type { BrowserRunner } from "../../src/chromium-runner.js";
+import type { BrowserRunner, DocumentRequest } from "../../src/chromium-runner.js";
 import { describePreviewProblems, prepareQuestionPreviews } from "../../src/question-previews.js";
 import { readQuestions } from "../../src/shared/questions.js";
+import { fakeWithDocument } from "./helpers/fake-document.js";
 
 const workspace = path.join(path.resolve(__dirname, "..", ".."), ".tmp-question-previews-test");
 beforeAll(() => {
@@ -17,15 +18,11 @@ beforeAll(() => {
 afterAll(() => fs.rmSync(workspace, { recursive: true, force: true }));
 
 /** Draws nothing; reports whatever the given document should have reported. */
-function runner(report: (html: string) => Record<string, unknown> = () => ({ blank: false }), seen: Array<Record<string, unknown>> = []): BrowserRunner {
+function runner(report: (html: string) => Record<string, unknown> = () => ({ blank: false }), seen: DocumentRequest[] = []): BrowserRunner {
   return {
     dispatch: async () => { throw new Error("must not touch the agent's own page"); },
     dispose: async () => undefined,
-    renderDocument: async (request) => {
-      const html = await fetch(request.url).then((response) => response.text());
-      seen.push({ width: request.width, height: request.height });
-      return { ok: true, dataUrl: "data:image/png;base64,AA==", inspected: JSON.stringify({ errors: [], warnings: [], blank: false, ...report(html) }) };
-    },
+    withDocument: fakeWithDocument(report, seen),
   };
 }
 
@@ -60,21 +57,21 @@ describe("prepareQuestionPreviews", () => {
   });
 
   it("draws a preview at the width the card will give it", async () => {
-    const seen: Array<Record<string, unknown>> = [];
+    const seen: DocumentRequest[] = [];
     await prepareQuestionPreviews(options("<p>a</p>", { type: "html", content: "<p>b</p>", width: 1200, height: 700 }), { workspaceRoot: workspace, runner: runner(undefined, seen) });
-    expect(seen).toEqual(expect.arrayContaining([expect.objectContaining({ width: 380 }), { width: 1200, height: 700 }]));
+    expect(seen).toEqual(expect.arrayContaining([expect.objectContaining({ width: 380 }), expect.objectContaining({ width: 1200, height: 700 })]));
   });
 
   it("reports a script that cannot be built without opening a browser", async () => {
-    const renderDocument = vi.fn();
-    const problems = await prepareQuestionPreviews(options({ type: "script", content: "const = ;" }), { workspaceRoot: workspace, runner: { ...runner(), renderDocument } });
+    const withDocument = vi.fn();
+    const problems = await prepareQuestionPreviews(options({ type: "script", content: "const = ;" }), { workspaceRoot: workspace, runner: { ...runner(), withDocument } });
     expect(problems).toHaveLength(1);
-    expect(renderDocument).not.toHaveBeenCalled();
+    expect(withDocument).not.toHaveBeenCalled();
   });
 
   /* Only a preview known to be broken is a problem; the frame speaks for itself if it fails later. */
   it("shows a preview unchecked when there is no browser or the check itself fails", async () => {
-    const broken: BrowserRunner = { ...runner(), renderDocument: async () => ({ ok: false, error: "No Chrome" }) };
+    const broken: BrowserRunner = { ...runner(), withDocument: async () => { throw new Error("No Chrome"); } };
     for (const browser of [undefined, broken]) {
       const questions = options("<p>One</p>");
       expect(await prepareQuestionPreviews(questions, { workspaceRoot: workspace, runner: browser })).toEqual([]);
@@ -96,6 +93,14 @@ describe("prepareQuestionPreviews", () => {
     expect(problems.map((found) => found.problem)).toEqual([
       expect.stringMatching(/does not exist/), expect.stringMatching(/outside the workspace/), expect.stringMatching(/no network/), expect.stringMatching(/not an image type/),
     ]);
+  });
+
+  it("stops adding previews once the card carries more than a page can hold", async () => {
+    fs.writeFileSync(path.join(workspace, "clip.mp4"), Buffer.alloc(20 * 1024 * 1024));
+    const questions = options(...["clip.mp4", "clip.mp4", "clip.mp4", "shot.png"].map((content) => ({ type: content.endsWith("png") ? "image" : "video", content })));
+    const problems = await prepareQuestionPreviews(questions, { workspaceRoot: workspace });
+    expect(problems).toEqual([{ where: "option \"Option 3\"", problem: expect.stringMatching(/more than 64 MB together/) }]);
+    expect(questions[0]!.options.map((option) => !!option.preview!.src)).toEqual([true, true, false, true]);
   });
 
   it("checks the preview above a question as well as those on its options", async () => {

@@ -20,6 +20,7 @@ import { isMutatingServiceTool } from "./tools/definitions.js";
 const PLAN_MODE_WITHHELD: ReadonlySet<string> = new Set([
   // Workspace files — direct, batched, structured, and language-server edits.
   "file_edit", "file_edit_batch", "json_edit", "file_write", "file_delete", "file_move", "file_copy", "file_mkdir",
+  "ui_preview_export",
   "code_insert", "code_replace", "code_replace_batch", "code_rename", "code_actions", "code_format",
   // Repository and machine state.
   "worktree_op",

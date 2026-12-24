@@ -58,6 +58,16 @@ node_modules/**
 !node_modules/scheduler/LICENSE
 !node_modules/scheduler/index.js
 !node_modules/scheduler/cjs/scheduler.development.js
+# three.js for previews of 3D scenes and models in projects that do not have it
+# (src/preview-modules.ts). The WebGL build and the addons that go with it; the WebGPU build and
+# everything written against it stay behind, and a preview that asks for them is told so.
+!node_modules/three/package.json
+!node_modules/three/LICENSE
+!node_modules/three/build/three.core.js
+!node_modules/three/build/three.module.js
+!node_modules/three/examples/jsm/{animation,controls,csm,curves,effects,environments,exporters,geometries,gpgpu,helpers,interactive,lights,lines,loaders,math,misc,modifiers,objects,postprocessing,renderers,shaders,textures,utils}/**
+!node_modules/three/examples/jsm/libs/*.module.js
+!node_modules/three/examples/jsm/libs/*.module.min.js
 
 # Lock file and docs
 package-lock.json

@@ -9,8 +9,9 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { BrowserRunner } from "./chromium-runner.js";
 import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
-import { buildSandboxPreview, CARD_PREVIEW_WIDTH, renderPreview } from "./preview-render.js";
-import { isDrawnPreview, parseSwatches, previewType, type QCardPreview, type QCardQuestion } from "./shared/questions.js";
+import { fillFromLibrary } from "./library/library.js";
+import { buildSandboxPreview, CARD_PREVIEW_WIDTH, renderPreview, type BuiltPreview } from "./preview-render.js";
+import { isDrawnPreview, parseSwatches, previewType, readAssets, type QCardPreview, type QCardQuestion } from "./shared/questions.js";
 
 export interface PreviewProblem {
   /** Names the preview the way the agent wrote it: `option "Split view"`, `question 2`. */
@@ -27,34 +28,48 @@ export interface PreviewPreparation {
   /** Draws sandboxed previews out of sight. Absent when there is no local browser. */
   runner?: BrowserRunner;
   signal?: AbortSignal;
+  /** Told how each preview looked, by question and option key. */
+  onPicture?: (question: number, option: string | undefined, dataUrl: string) => void;
   /** Longest the user waits for their question while previews are checked. */
   timeoutMs?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** Where a scene is looked at before the user sees it: enough to notice one that is dark throughout. */
+const CHECKED_MOMENTS = ["25%", "50%", "80%"];
+/** What one card may carry in all. Every preview on it is alive in the chat page at once. */
+const MAX_CARD_CHARS = 64 * 1024 * 1024;
 /** Pages open at once. More than this and they slow each other down. */
 const CONCURRENCY = 3;
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const IMAGE_TYPES: Record<string, string> = {
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
-  ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif", ".bmp": "image/bmp",
+/** What the card can show as it is, and how large a file of it may be. */
+const MEDIA: Record<"image" | "video", { megabytes: number; types: Record<string, string> }> = {
+  image: {
+    megabytes: 3,
+    types: {
+      ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+      ".webp": "image/webp", ".svg": "image/svg+xml", ".avif": "image/avif", ".bmp": "image/bmp",
+    },
+  },
+  video: { megabytes: 24, types: { ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/mp4" } },
 };
 
-function loadImage(workspaceRoot: string, preview: QCardPreview): string | null {
-  const content = (preview.content ?? "").trim();
-  if (/^data:image\/[a-z+.-]+[;,]/i.test(content)) {
-    preview.src = content;
+function loadMedia(workspaceRoot: string, preview: QCardPreview, kind: "image" | "video"): string | null {
+  const { megabytes, types } = MEDIA[kind];
+  const written = (preview.content ?? "").trim();
+  if (written.startsWith("data:") && new RegExp(`^data:${kind}/[a-z+.-]+[;,]`, "i").test(written)) {
+    preview.src = written;
     return null;
   }
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(content)) return "Previews have no network. Give the path of an image in the workspace.";
-  if (!workspaceRoot) return "An image preview needs an open workspace folder.";
+  const content = readAssets(written)[0]?.path ?? "";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(content)) return `Previews have no network. Give the path of ${kind === "image" ? "an image" : "a video"} in the workspace.`;
+  if (!workspaceRoot) return `${kind === "image" ? "An image" : "A video"} preview needs an open workspace folder.`;
   const file = path.resolve(workspaceRoot, content);
-  const mime = IMAGE_TYPES[path.extname(file).toLowerCase()];
-  if (!mime) return `"${content}" is not an image type the card can show (${Object.keys(IMAGE_TYPES).join(", ")}).`;
+  const mime = types[path.extname(file).toLowerCase()];
+  if (!mime) return `"${content}" is not ${kind === "image" ? "an image" : "a video"} type the card can show (${Object.keys(types).join(", ")}).`;
   if (!isPhysicallyWithinWorkspace(workspaceRoot, file)) return `"${content}" is outside the workspace.`;
   try {
     const { size } = fs.statSync(file);
-    if (size > MAX_IMAGE_BYTES) return `"${content}" is ${(size / 1024 / 1024).toFixed(1)} MB; the card shows images up to 3 MB.`;
+    if (size > megabytes * 1024 * 1024) return `"${content}" is ${(size / 1024 / 1024).toFixed(1)} MB; the card shows ${kind}s up to ${megabytes} MB.`;
     preview.src = `data:${mime};base64,${fs.readFileSync(file).toString("base64")}`;
     return null;
   } catch {
@@ -65,7 +80,7 @@ function loadImage(workspaceRoot: string, preview: QCardPreview): string | null 
 async function checkDrawn(preview: QCardPreview, deps: PreviewPreparation): Promise<string | null> {
   const type = previewType(preview);
   const content = preview.content ?? "";
-  if (type === "image") return loadImage(deps.workspaceRoot, preview);
+  if (type === "image" || type === "video") return loadMedia(deps.workspaceRoot, preview, type);
   if (type === "colors") return parseSwatches(content).length ? null : "No colours were found. Write one per line, optionally named: `Accent: #7c5cff`.";
   if ((type === "diagram" || type === "chart") && deps.checkDiagram) {
     const checked = await deps.checkDiagram(content, type === "chart" ? "chart" : "mermaid").catch(() => null);
@@ -78,7 +93,7 @@ async function checkDrawn(preview: QCardPreview, deps: PreviewPreparation): Prom
 }
 
 /** Build the preview in place, draw it, and say what is wrong with it. */
-async function checkSandboxed(preview: QCardPreview, deps: PreviewPreparation, signal: AbortSignal): Promise<string | null> {
+async function checkSandboxed(preview: QCardPreview, deps: PreviewPreparation, signal: AbortSignal, onPicture: (dataUrl: string) => void): Promise<string | null> {
   const built = await buildSandboxPreview(deps.workspaceRoot, preview);
   if (!built.ok) return built.error;
   // The card gets finished markup and code only: it has no files to resolve anything against, and
@@ -93,23 +108,35 @@ async function checkSandboxed(preview: QCardPreview, deps: PreviewPreparation, s
 
   // Only a runner that can draw privately. The other route goes through the agent's own browser
   // page and would raise an approval for a document the host wrote.
-  if (!deps.runner?.renderDocument) return null;
-  // Already bundled, so the renderer is given it as finished markup and must not build it again.
-  const shown = await drawBuilt(deps.runner, preview, deps.projectCss, signal);
-  if (!shown.ok) return null;
+  if (!deps.runner?.withDocument) return null;
+  const shown = await drawBuilt(deps.runner, preview, built, deps.projectCss, signal);
+  // A stage that will not start is broken. Anything else that stops the check (no browser, no time
+  // left) says nothing about the preview.
+  if (!shown.ok) return built.timed && /^The stage /.test(shown.error ?? "") ? shown.error! : null;
   if (shown.previewErrors?.length) return shown.previewErrors.slice(0, 3).join(" · ");
+  if (shown.timeline?.kind === "sound" && shown.sound?.peakDb === -Infinity) return shown.findings![0]!;
+  if (shown.blank && shown.findings?.length) return shown.findings[0]!;
+  if (shown.still && !shown.blank) onPicture(shown.still);
   if (shown.blank) return "It rendered nothing visible. A script has to draw into document.body, or `export default` a component.";
   return null;
 }
 
-function drawBuilt(runner: BrowserRunner, preview: QCardPreview, projectCss: string | undefined, signal: AbortSignal) {
+function drawBuilt(runner: BrowserRunner, preview: QCardPreview, built: BuiltPreview, projectCss: string | undefined, signal: AbortSignal) {
   return renderPreview(runner, {
-    type: preview.code ? "script" : "html",
-    html: preview.html,
-    code: preview.code,
     width: preview.width ?? CARD_PREVIEW_WIDTH,
     height: preview.height,
-  }, { projectCss, signal, prebuilt: { css: preview.mountCss } });
+    ...(built.ok && built.timed ? { moments: CHECKED_MOMENTS } : {}),
+  }, { projectCss, signal, built });
+}
+
+/** Get one preview ready to draw, in place. Returns why it cannot be, or null. */
+export async function preparePreview(preview: QCardPreview, deps: PreviewPreparation, signal = AbortSignal.timeout(DEFAULT_TIMEOUT_MS), onPicture: (dataUrl: string) => void = () => undefined): Promise<string | null> {
+  try {
+    return fillFromLibrary(deps.workspaceRoot, preview)
+      ?? (isDrawnPreview(preview) ? await checkDrawn(preview, deps) : await checkSandboxed(preview, deps, signal, onPicture));
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
 }
 
 /**
@@ -120,11 +147,11 @@ function drawBuilt(runner: BrowserRunner, preview: QCardPreview, projectCss: str
  * time runs out, it is shown unchecked: the frame reports for itself if it fails.
  */
 export async function prepareQuestionPreviews(questions: QCardQuestion[], deps: PreviewPreparation): Promise<PreviewProblem[]> {
-  const jobs: Array<{ where: string; preview: QCardPreview }> = [];
+  const jobs: Array<{ where: string; preview: QCardPreview; question: number; option?: string }> = [];
   questions.forEach((question, index) => {
-    if (question.preview) jobs.push({ where: `question ${index + 1}`, preview: question.preview });
+    if (question.preview) jobs.push({ where: `question ${index + 1}`, preview: question.preview, question: index });
     for (const option of question.options) {
-      if (option.preview) jobs.push({ where: `option "${option.label}"`, preview: option.preview });
+      if (option.preview) jobs.push({ where: `option "${option.label}"`, preview: option.preview, question: index, option: option.key });
     }
   });
   if (!jobs.length) return [];
@@ -136,17 +163,20 @@ export async function prepareQuestionPreviews(questions: QCardQuestion[], deps: 
   const work = async (): Promise<void> => {
     while (next < jobs.length) {
       const at = next++;
-      const { where, preview } = jobs[at]!;
-      let problem: string | null;
-      try {
-        problem = isDrawnPreview(preview) ? await checkDrawn(preview, deps) : await checkSandboxed(preview, deps, signal);
-      } catch (error) {
-        problem = error instanceof Error ? error.message : String(error);
-      }
+      const { where, preview, question, option } = jobs[at]!;
+      const problem = await preparePreview(preview, deps, signal, (dataUrl) => deps.onPicture?.(question, option, dataUrl));
       if (problem) problems[at] = { where, problem };
     }
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, work));
+
+  let carried = 0;
+  jobs.forEach(({ where, preview }, at) => {
+    if (problems[at]) return;
+    const size = [preview.content, preview.html, preview.code, preview.mountCss, preview.src].reduce((sum, part) => sum + (part?.length ?? 0), 0);
+    if (carried + size <= MAX_CARD_CHARS) carried += size;
+    else problems[at] = { where, problem: `The previews on this card come to more than ${MAX_CARD_CHARS / 1024 / 1024} MB together, and this one did not fit. Use smaller files, or ask in two cards.` };
+  });
 
   problems.forEach((found, at) => {
     if (!found) return;

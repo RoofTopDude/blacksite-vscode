@@ -30,9 +30,9 @@ export interface QCardPreviewMount {
 }
 
 /** Drawn by the card itself: nothing runs, so nothing can fail at the moment the user looks. */
-export const DRAWN_PREVIEW_TYPES = ["diagram", "chart", "code", "colors", "image", "markdown"] as const;
+export const DRAWN_PREVIEW_TYPES = ["diagram", "chart", "code", "colors", "image", "video", "markdown"] as const;
 /** Drawn inside the sandboxed frame. */
-export const SANDBOX_PREVIEW_TYPES = ["html", "script", "component"] as const;
+export const SANDBOX_PREVIEW_TYPES = ["html", "script", "component", "model", "audio"] as const;
 export const PREVIEW_TYPES = [...SANDBOX_PREVIEW_TYPES, ...DRAWN_PREVIEW_TYPES] as const;
 export type QCardPreviewType = (typeof PREVIEW_TYPES)[number];
 
@@ -54,10 +54,12 @@ export interface QCardPreview {
   /** Workspace-relative package or directory used to resolve imports in script content. */
   resolveFrom?: string;
   mount?: QCardPreviewMount;
+  /** Show this item from the project's library again (src/library/library.ts), in place of the rest. */
+  library?: string;
 
   /** Host-filled: CSS from a component build's imports. */
   mountCss?: string;
-  /** Host-filled: the data URL an `image` preview shows. */
+  /** Host-filled: the data URL an `image` or `video` preview shows. */
   src?: string;
   /** Host-filled: why this preview is not shown. The option stays answerable without it. */
   problem?: string;
@@ -234,7 +236,41 @@ function uniqueKey(wanted: string, taken: Set<string>): string {
 
 const MERMAID_START = /^\s*(?:---[\s\S]*?---\s*)?(?:%%[^\n]*\n\s*)*(?:graph|flowchart(?:-elk)?|sequenceDiagram|classDiagram(?:-v2)?|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|sankey(?:-beta)?|xychart(?:-beta)?|block(?:-beta)?|architecture(?:-beta)?|kanban|packet(?:-beta)?|radar(?:-beta)?|C4\w+|requirementDiagram)\b/;
 const HEX_COLORS = /^\s*(?:#[0-9a-f]{3,8}\b[\s,;|]*){2,}$/i;
-const IMAGE_PATH = /^[^\n<>{}]+\.(?:png|jpe?g|gif|webp|svg|avif|bmp)$/i;
+const LIBRARY_REFERENCE = /^library\/([a-z0-9][a-z0-9-]*)$/i;
+
+/** Endings of the files a preview can show as they are. */
+export const ASSET_ENDINGS = {
+  image: ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"],
+  video: ["mp4", "webm", "mov", "m4v"],
+  audio: ["mp3", "wav", "ogg", "oga", "opus", "flac", "m4a", "aac"],
+  model: ["glb", "gltf", "fbx", "obj", "stl", "ply"],
+} as const;
+
+export function assetTypeOf(file: string): keyof typeof ASSET_ENDINGS | undefined {
+  const ending = /\.([a-z0-9]+)$/i.exec(file.trim())?.[1]?.toLowerCase();
+  return (Object.keys(ASSET_ENDINGS) as Array<keyof typeof ASSET_ENDINGS>).find((type) => (ASSET_ENDINGS[type] as readonly string[]).includes(ending ?? ""));
+}
+
+export interface PreviewAsset { name: string; path: string }
+
+/** Read a list of files, one to a line, each optionally named: `Crate: assets/crate.glb`. */
+export function readAssets(content: string): PreviewAsset[] {
+  return content.split(/\r?\n/).flatMap((line) => {
+    const text = line.replace(/^\s*[-*•]\s+/, "").trim();
+    if (!text) return [];
+    const named = /^([^:/\\]{1,60}):\s+(.+)$/.exec(text);
+    const path = (named?.[2] ?? text).trim().replace(/\\/g, "/").replace(/^\.\//, "");
+    return [{ name: named?.[1]!.trim() ?? path.split("/").pop()!.replace(/\.[^.]+$/, ""), path }];
+  });
+}
+
+/** The type of a preview that is nothing but the paths of files, when they are all of one type. */
+function fileListType(text: string): QCardPreviewType | undefined {
+  if (/[<>{};]/.test(text) || text.length > 4_000) return undefined;
+  const types = new Set(readAssets(text).map(({ path }) => assetTypeOf(path)));
+  const [type] = types;
+  return types.size === 1 && type && (type === "audio" || type === "model" || !text.includes("\n")) ? type : undefined;
+}
 
 /** Work out what a piece of preview content is when its type was not given. */
 export function guessPreviewType(content: string): QCardPreviewType {
@@ -242,7 +278,8 @@ export function guessPreviewType(content: string): QCardPreviewType {
   if (MERMAID_START.test(text)) return "diagram";
   if (/^<(?!\?php)/.test(text)) return "html";
   if (HEX_COLORS.test(text)) return "colors";
-  if (IMAGE_PATH.test(text)) return "image";
+  const files = fileListType(text);
+  if (files) return files;
   if (text.startsWith("{")) {
     const parsed = parseLeadingJson(text);
     if (isRecord(parsed) && ("series" in parsed || "data" in parsed)) return "chart";
@@ -259,6 +296,10 @@ const TYPE_ALIASES: Record<string, QCardPreviewType> = {
   snippet: "code", diff: "code", text: "code", ascii: "code", css: "code",
   palette: "colors", color: "colors", colour: "colors", colours: "colors", swatches: "colors",
   screenshot: "image", picture: "image", img: "image",
+  scene: "script", animation: "script", "3d-scene": "script", threejs: "script", "three.js": "script",
+  "3d": "model", models: "model", mesh: "model", glb: "model", gltf: "model",
+  sound: "audio", sounds: "audio", music: "audio", sfx: "audio", track: "audio", tracks: "audio",
+  movie: "video", mp4: "video", webm: "video",
   md: "markdown", table: "markdown",
 };
 
@@ -286,20 +327,29 @@ function stripFence(content: string): { content: string; language?: string } {
 
 function asContent(value: unknown): string | undefined {
   if (typeof value === "string") return value.trim() ? value : undefined;
-  if (Array.isArray(value) && value.every((item) => typeof item === "string")) return value.join("\n");
+  if (Array.isArray(value) && value.length && value.every((item) => typeof item === "string")) return value.join("\n");
+  // `{ "Crate": "assets/crate.glb" }`, and the same as a list of `{ name, path }`.
+  const files = Array.isArray(value)
+    ? value.map((item) => (isRecord(item) ? [firstText(item, ["name", "label", "title"]), firstText(item, ["path", "file", "src"])] : []))
+    : isRecord(value) ? Object.entries(value) : [];
+  if (files.length && files.every(([, file]) => typeof file === "string" && assetTypeOf(file))) {
+    return files.map(([name, file]) => (name ? `${String(name)}: ${String(file)}` : String(file))).join("\n");
+  }
   return value && typeof value === "object" ? JSON.stringify(value) : undefined;
 }
 
 /** Names a preview's content is written under, and the type each one implies. */
 const CONTENT_FIELDS: ReadonlyArray<readonly [string, QCardPreviewType]> = [
   ["diagram", "diagram"], ["mermaid", "diagram"], ["chart", "chart"], ["colors", "colors"], ["palette", "colors"],
-  ["image", "image"], ["snippet", "code"], ["markdown", "markdown"], ["svg", "html"], ["script", "script"],
+  ["image", "image"], ["video", "video"], ["audio", "audio"], ["sound", "audio"], ["model", "model"], ["models", "model"], ["snippet", "code"], ["markdown", "markdown"], ["svg", "html"], ["script", "script"],
 ];
 
 function repairPreview(raw: unknown): QCardPreview | undefined {
   const value = unwrap(raw);
   if (typeof value === "string") {
     if (!value.trim()) return undefined;
+    const kept = LIBRARY_REFERENCE.exec(value.trim())?.[1];
+    if (kept) return { library: kept };
     const fence = stripFence(value);
     const type = fencedType(fence.language, fence.content);
     return compact({ type, content: fence.content, language: type === "code" ? fence.language : undefined });
@@ -312,6 +362,9 @@ function repairPreview(raw: unknown): QCardPreview | undefined {
     width: firstNumber(value, ["width"]),
     language: firstText(value, ["language", "lang"]) ?? named.language,
   };
+  const kept = firstText(value, ["library", "fromLibrary"])?.trim().replace(/^library\//, "")
+    ?? (typeof value["content"] === "string" ? LIBRARY_REFERENCE.exec(value["content"].trim())?.[1] : undefined);
+  if (kept) return compact({ library: kept, height: shared.height, width: shared.width });
   const mount = unwrap(value["mount"] ?? value["component"]);
   if (isRecord(mount) && typeof mount["entry"] === "string") {
     return compact({ type: "component" as const, mount: mount as unknown as QCardPreviewMount, height: shared.height, width: shared.width });
@@ -327,7 +380,7 @@ function repairPreview(raw: unknown): QCardPreview | undefined {
   }
 
   let type = named.type;
-  let content = asContent(value["content"] ?? value["source"] ?? value["body"]);
+  let content = asContent(value["content"] ?? value["source"] ?? value["body"] ?? value["files"]);
   const html = asContent(value["html"]);
   const code = asContent(value["code"]);
   let shell: string | undefined;
@@ -348,7 +401,7 @@ function repairPreview(raw: unknown): QCardPreview | undefined {
         type ??= implied;
         break;
       }
-      content ??= type === "image" ? firstText(value, ["path", "src", "file"]) : undefined;
+      content ??= type === undefined || type in ASSET_ENDINGS ? firstText(value, ["path", "src", "file"]) : undefined;
     }
   }
   // Kept, so validation can say what is missing instead of the preview quietly vanishing.
@@ -370,7 +423,7 @@ function repairPreview(raw: unknown): QCardPreview | undefined {
 /** Read one preview written the way an option's is. */
 export function readPreview(raw: unknown): QCardPreview | undefined {
   const preview = repairPreview(raw);
-  return preview && (preview.content || preview.mount) ? preview : undefined;
+  return preview && (preview.content || preview.mount || preview.library) ? preview : undefined;
 }
 
 const RECOMMENDED_SUFFIX = /\s*[([]\s*recommended\s*[)\]]\s*$/i;
@@ -491,7 +544,7 @@ export function readQuestions(payload: Record<string, unknown>): QCardQuestion[]
 // ── Validation ──────────────────────────────────────────────────────────────────────────────────
 
 function previewIssue(preview: QCardPreview | undefined, where: string): string | null {
-  if (!preview) return null;
+  if (!preview || preview.library) return null;
   const type = previewType(preview);
   if (type === "component") {
     return preview.mount?.entry ? null : `The preview for ${where} is a component without a \`mount.entry\` to render.`;

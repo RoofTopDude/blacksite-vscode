@@ -88,6 +88,13 @@ export const MIME_BY_EXTENSION: Record<string, string> = {
   rar: "application/vnd.rar",
 };
 
+/** Types the table above does not answer for backwards: other spellings, and formats that are only
+ *  ever received. */
+const EXTENSION_FOR_MIME: Record<string, string> = {
+  "image/jpeg": "jpg", "audio/x-wav": "wav", "audio/wave": "wav", "audio/mp3": "mp3", "audio/opus": "opus", "audio/ogg": "ogg", "audio/x-m4a": "m4a",
+  "video/webm": "webm", "model/gltf-binary": "glb", "model/gltf+json": "gltf", "model/obj": "obj", "model/stl": "stl",
+};
+
 export const DOCUMENT_EXTENSIONS = new Set(["pdf", "doc", "docx", "rtf", "odt", "ppt", "pptx", "odp", "epub", "txt", "md", "log", "html", "htm"]);
 export const CODE_EXTENSIONS = new Set(["js", "ts", "jsx", "tsx", "py", "java", "c", "cpp", "h", "hpp", "cs", "go", "rs", "php", "rb", "sh", "sql"]);
 export const DATA_EXTENSIONS = new Set(["csv", "tsv", "xls", "xlsx", "ods", "json", "jsonl", "yaml", "yml", "xml"]);
@@ -123,6 +130,12 @@ export async function decodeAttachmentImage(bytes: Buffer, sourcePath: string) {
 export function guessMimeType(fileName: string): string {
   const ext = fileName.toLowerCase().split(".").pop() ?? "";
   return MIME_BY_EXTENSION[ext] ?? "application/octet-stream";
+}
+
+/** The usual file extension for a media type, or "bin" for one nothing here knows. */
+export function extensionForMime(mimeType: string): string {
+  const mime = mimeType.toLowerCase().split(";")[0]!.trim();
+  return EXTENSION_FOR_MIME[mime] ?? Object.keys(MIME_BY_EXTENSION).find((ext) => MIME_BY_EXTENSION[ext] === mime) ?? "bin";
 }
 
 export function extensionOf(fileName: string): string {

@@ -161,6 +161,24 @@ export interface ImageBlock {
   source: { type: "base64"; media_type: string; data: string };
 }
 
+/** A sound clip. Which providers and formats can carry one is decided in media.ts; the rest get a
+ *  line of text in its place. `name` is said next to the clip, so several can be told apart. */
+export interface AudioBlock {
+  type: "audio";
+  source: { type: "base64"; media_type: string; data: string };
+  name?: string;
+}
+
+/** A video clip, with whatever sound it has. See {@link AudioBlock}. */
+export interface VideoBlock {
+  type: "video";
+  source: { type: "base64"; media_type: string; data: string };
+  name?: string;
+}
+
+/** Anything a message can show or play to a model. */
+export type MediaBlock = ImageBlock | AudioBlock | VideoBlock;
+
 /**
  * A server-side conversation summary (Anthropic beta `compact-2026-01-12`). Opaque to us —
  * `content` is the model-generated summary text, but its real purpose is structural: replaying
@@ -195,6 +213,8 @@ export type ContentBlock =
   | ToolUseBlock
   | ToolResultBlock
   | ImageBlock
+  | AudioBlock
+  | VideoBlock
   | CompactionBlock
   | ProviderNativeBlock;
 

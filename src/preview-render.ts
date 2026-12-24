@@ -1,8 +1,14 @@
+import * as fs from "node:fs";
 import * as http from "node:http";
+import * as path from "node:path";
 import { randomBytes } from "node:crypto";
-import type { BrowserDispatchScope, BrowserRunner } from "./chromium-runner.js";
-import { buildPreviewBaselineCss, buildPreviewDocument } from "./shared/preview-baseline.js";
-import { previewType, type QCardPreview } from "./shared/questions.js";
+import type { BrowserDispatchScope, BrowserRunner, DocumentPage } from "./chromium-runner.js";
+import { lookAtDocument, lookAtStage, openStage, playedSeconds, type HeardTrack, type PreviewClip, type Look, type LookedAtMoment, type MomentRequest } from "./preview-capture.js";
+import { runtimeScript } from "./preview-modules.js";
+import { buildPreviewBaselineCss, buildPreviewDocument, PREVIEW_ALLOW, PREVIEW_SANDBOX, type PreviewTimeline } from "./shared/preview-baseline.js";
+import { fillFromLibrary } from "./library/library.js";
+import { previewType, readAssets, type QCardPreview } from "./shared/questions.js";
+import type { SoundFacts } from "./shared/sound-analysis.js";
 import { buildCodePreview, buildMountPreview, type PreviewMount } from "./preview-build.js";
 
 /**
@@ -41,11 +47,15 @@ export interface PreviewRenderRequest {
   height?: number;
   /** Milliseconds to settle before capturing, for previews with entry transitions. */
   settleMs?: number;
+  /** Look at these moments instead of one: seconds, or the names of a stage's shots. */
+  moments?: readonly MomentRequest[];
+  /** Bring the sound back as well as what was measured of it, for a model that can hear. */
+  listen?: boolean;
 }
 
 export interface PreviewRenderResult {
   ok: boolean;
-  /** PNG data URL — extracted into a real vision block by the session before it reaches the model. */
+  /** Image data URL — extracted into a real vision block by the session before it reaches the model. */
   dataUrl?: string;
   error?: string;
   /** Uncaught errors the preview reported while rendering, and scripts or images it was refused. */
@@ -54,6 +64,22 @@ export interface PreviewRenderResult {
   previewWarnings?: string[];
   /** Nothing was visible once it settled. */
   blank?: boolean;
+  /** What the pictures and the sound show that was probably not intended. */
+  findings?: string[];
+  /** The preview runs on a stage: how long it is, its shots, and whether it has sound. */
+  timeline?: PreviewTimeline;
+  /** The moments the picture shows, in order. */
+  moments?: LookedAtMoment[];
+  /** What the preview sounds like, measured. */
+  sound?: SoundFacts;
+  /** Each of its sounds by itself, when there are several. */
+  tracks?: HeardTrack[];
+  /** The sound itself, when it was asked for. The session plays it to the model. */
+  clips?: PreviewClip[];
+  /** What the preview reports about itself, such as the size of each model. */
+  facts?: unknown;
+  /** One picture on its own, where `dataUrl` may be a sheet of several. For the host to keep. */
+  still?: string;
   /** How tall the content came out; the height the card will give it when none is set. */
   contentHeight?: number;
   /** Non-empty when a mount build overlaid files. */
@@ -80,19 +106,17 @@ interface PreviewDocumentServer {
   close(): Promise<void>;
 }
 
-/** The sandbox the card puts a preview in. Kept here in one string so the two cannot drift apart
- *  unnoticed; SandboxFrame.tsx uses the same value. */
-const FRAME_SANDBOX = "allow-scripts";
 
 /**
  * A page that hosts the preview the way the question card does: a `blob:` document in a sandboxed
  * frame, inheriting this page's content policy, reporting back by postMessage.
  */
-function framePage(document: string, nonce: string): string {
+function framePage(document: string, nonce: string, tools: string): string {
   const source = JSON.stringify(document).replace(/</g, "\\u003c");
   return [
     "<!DOCTYPE html><html><head><meta charset=\"utf-8\">",
     "<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style></head><body>",
+    ...(tools ? [`<script nonce="${nonce}">`, tools.replace(/<\/(script)/gi, "<\\/$1"), "</script>"] : []),
     `<script nonce="${nonce}">`,
     "var report = window.__preview = { errors: [], warnings: [], blank: null, height: null };",
     "window.addEventListener('message', function (e) {",
@@ -102,7 +126,8 @@ function framePage(document: string, nonce: string): string {
     "  else if (d.status === 'size') { report.blank = d.blank === true; report.height = d.height; }",
     "});",
     "var frame = document.createElement('iframe');",
-    `frame.setAttribute('sandbox', '${FRAME_SANDBOX}');`,
+    `frame.setAttribute('sandbox', '${PREVIEW_SANDBOX}');`,
+    `frame.setAttribute('allow', '${PREVIEW_ALLOW}');`,
     // Held until the frame has loaded, so "settled" is measured from there and not from an empty page.
     `frame.src = URL.createObjectURL(new Blob([${source}], { type: 'text/html' }));`,
     "document.body.appendChild(frame);",
@@ -127,8 +152,8 @@ function framePolicy(nonce: string): string {
   ].join("; ");
 }
 
-async function servePreviewDocument(document: string, nonce: string): Promise<PreviewDocumentServer> {
-  const page = framePage(document, nonce);
+/** Serve one page to the headless browser, on an address nobody can guess, until it is closed. */
+export async function servePage(page: string, policy: string): Promise<PreviewDocumentServer> {
   const route = `/${randomBytes(18).toString("base64url")}`;
   const server = http.createServer((request, response) => {
     if (request.method !== "GET" || request.url !== route) {
@@ -140,7 +165,7 @@ async function servePreviewDocument(document: string, nonce: string): Promise<Pr
       "Cache-Control": "no-store",
       "Connection": "close",
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": framePolicy(nonce),
+      "Content-Security-Policy": policy,
       "X-Content-Type-Options": "nosniff",
     });
     response.end(page);
@@ -210,11 +235,74 @@ const HEADLESS_THEME: Record<string, string> = {
 /** A preview made ready to draw: its markup, and its scripts bundled. */
 export type BuiltPreview =
   | { ok: false; error: string }
-  | { ok: true; html?: string; code?: string; css?: string; patchedFiles?: string[]; warnings?: string[] };
+  | { ok: true; html?: string; code?: string; css?: string; patchedFiles?: string[]; warnings?: string[]; timed?: boolean };
+
+/** The program that puts a video file on a timeline, so that any moment of it can be looked at. */
+function videoProgram(file: string): string {
+  return `import { stage } from "blacksite/stage";
+import file from ${JSON.stringify(file)};
+const video = document.createElement("video");
+video.muted = true;
+video.preload = "auto";
+const loaded = new Promise((resolve, reject) => {
+  video.onloadeddata = resolve;
+  video.onerror = () => reject(new Error("The browser cannot read this video. Previews play H.264 in .mp4 and VP8, VP9 or AV1 in .webm."));
+});
+video.src = file;
+await loaded;
+const seek = (time) => new Promise((resolve) => {
+  if (Math.abs(video.currentTime - time) < 0.001) return resolve();
+  video.onseeked = () => resolve();
+  video.currentTime = time;
+});
+// A recording made in a browser does not say how long it is until it has been read to the end.
+if (!Number.isFinite(video.duration)) { await seek(1e7); await seek(0); }
+const sound = await fetch(file).then((response) => response.arrayBuffer()).then((data) => new OfflineAudioContext(2, 1, 48000).decodeAudioData(data)).catch(() => undefined);
+video.style.cssText = "display:block;width:100%;height:100%;object-fit:contain;background:#000";
+stage({
+  duration: Math.min(600, video.duration), aspect: video.videoWidth / video.videoHeight, view: video,
+  draw: (time) => seek(Math.min(time, Math.max(0, video.duration - 0.05))),
+  ...(sound ? { tracks: [{ name: "Sound", src: sound }] } : {}),
+});`;
+}
+
+/** The program that shows a list of models or sounds, side by side. */
+function assetProgram(workspaceRoot: string, type: "model" | "audio", content: string): { code: string } | { error: string } {
+  const assets = readAssets(content);
+  if (!assets.length) return { error: `Nothing to show: write the path of each ${type === "model" ? "model" : "sound"} on a line of its own.` };
+  const taken = new Map<string, number>();
+  const imports: string[] = [];
+  const named: string[] = [];
+  for (const [index, asset] of assets.entries()) {
+    const kept = asset.path.startsWith("library/");
+    if (!kept && !fs.existsSync(path.resolve(workspaceRoot, asset.path))) return { error: `"${asset.path}" does not exist in the workspace.` };
+    const count = (taken.get(asset.name) ?? 0) + 1;
+    taken.set(asset.name, count);
+    const name = JSON.stringify(count > 1 ? `${asset.name} ${count}` : asset.name);
+    imports.push(`import file${index} from ${JSON.stringify(kept ? asset.path : `./${asset.path}`)};`);
+    named.push(type === "model" ? `[${name}]: file${index}` : `{ name: ${name}, src: file${index} }`);
+  }
+  return {
+    code: type === "model"
+      ? `import { showModels } from "blacksite/models";\n${imports.join("\n")}\nawait showModels({ ${named.join(", ")} });`
+      : `import { sound } from "blacksite/stage";\n${imports.join("\n")}\nsound({ snippets: [${named.join(", ")}] });`,
+  };
+}
 
 /** Build a sandboxed preview, whichever way it was written. */
-export async function buildSandboxPreview(workspaceRoot: string, preview: QCardPreview): Promise<BuiltPreview> {
+export async function buildSandboxPreview(workspaceRoot: string, given: QCardPreview): Promise<BuiltPreview> {
+  const preview = { ...given };
+  const missing = fillFromLibrary(workspaceRoot, preview);
+  if (missing) return { ok: false, error: missing };
   const type = previewType(preview);
+  if (type === "model" || type === "audio" || type === "video") {
+    const file = type === "video" ? readAssets(preview.content ?? "")[0]?.path : undefined;
+    const program = type !== "video" ? assetProgram(workspaceRoot, type, preview.content ?? "")
+      : file && fs.existsSync(path.resolve(workspaceRoot, file)) ? { code: videoProgram(`./${file}`) } : { error: `"${file ?? ""}" does not exist in the workspace.` };
+    if ("error" in program) return { ok: false, error: program.error };
+    const built = await buildCodePreview(workspaceRoot, program);
+    return built.ok ? { ...built, ok: true } : { ok: false, error: built.error ?? "The preview could not be built." };
+  }
   if (type === "component") {
     if (!preview.mount) return { ok: false, error: "A component preview needs `mount.entry`, the file to render." };
     const built = await buildMountPreview(workspaceRoot, preview.mount as PreviewMount);
@@ -231,32 +319,15 @@ export async function buildSandboxPreview(workspaceRoot: string, preview: QCardP
   return built.ok ? { ...built, ok: true, html: preview.html } : { ok: false, error: built.error ?? "The preview could not be built." };
 }
 
-/**
- * Build, render, and capture. `projectCss` comes from resolvePreviewProjectCss so the rehearsal
- * carries the same design system the live surfaces do.
- */
-export async function renderPreview(
-  runner: BrowserRunner,
-  request: PreviewRenderRequest,
-  options: {
-    workspaceRoot?: string;
-    projectCss?: string;
-    signal?: AbortSignal;
-    /** The request already holds finished markup and bundled code, with this CSS beside it. */
-    prebuilt?: { css?: string };
-  },
-): Promise<PreviewRenderResult> {
-  const width = clamp(request.width, DEFAULT_WIDTH, MIN_DIMENSION, MAX_DIMENSION);
-  const height = clamp(request.height, DEFAULT_HEIGHT, MIN_DIMENSION, MAX_DIMENSION);
-  const settleMs = clamp(request.settleMs, DEFAULT_SETTLE_MS, 0, MAX_SETTLE_MS);
+export interface PreviewOpenOptions {
+  /** The project's stylesheet, from resolvePreviewProjectCss, so a check carries the same design
+   *  system the live surfaces do. */
+  projectCss?: string;
+  signal?: AbortSignal;
+}
 
-  const built: BuiltPreview = options.prebuilt
-    ? { ok: true, html: request.html, code: request.code, css: options.prebuilt.css }
-    : await buildSandboxPreview(options.workspaceRoot ?? "", request);
-  if (!built.ok) return { ok: false, error: built.error };
-  const { patchedFiles, warnings: buildWarnings } = built;
-
-  const projectCss = options.projectCss ?? "";
+/** The preview exactly as the card would load it, framed, with the capture tools beside it. */
+async function previewPage(built: Extract<BuiltPreview, { ok: true }>, projectCss: string, tools: string): Promise<{ page: string; policy: string }> {
   const nonce = randomBytes(16).toString("hex");
   const document = buildPreviewDocument({
     html: built.html,
@@ -265,44 +336,112 @@ export async function renderPreview(
     baselineCss: buildPreviewBaselineCss((name) => HEADLESS_THEME[name] ?? "", !!projectCss),
     extraCss: built.css,
     nonce,
+    capture: !!tools,
   });
-  const finish = (dataUrl: string, report: FrameReport): PreviewRenderResult => ({
-    ok: true,
-    dataUrl,
+  return { page: framePage(document, nonce, tools), policy: framePolicy(nonce) };
+}
+
+/** Open a built preview out of sight and work with it while `use` runs. */
+export async function withPreview<T>(
+  runner: BrowserRunner,
+  built: Extract<BuiltPreview, { ok: true }>,
+  view: { width: number; height: number; holdClock?: boolean },
+  options: PreviewOpenOptions,
+  use: (document: DocumentPage) => Promise<T>,
+): Promise<T> {
+  if (!runner.withDocument) throw new Error("This browser runner cannot open a preview on its own.");
+  const { page, policy } = await previewPage(built, options.projectCss ?? "", await runtimeScript("capture"));
+  const server = await servePage(page, policy);
+  try {
+    return await runner.withDocument({ url: server.url, ...view }, use, options.signal);
+  } finally {
+    await server.close().catch(() => undefined);
+  }
+}
+
+/** Build a preview, draw it out of sight, and say what there was to see and hear. */
+export async function renderPreview(
+  runner: BrowserRunner,
+  request: PreviewRenderRequest,
+  options: PreviewOpenOptions & {
+    workspaceRoot?: string;
+    /** Already built, so only drawing is left. */
+    built?: BuiltPreview;
+  },
+): Promise<PreviewRenderResult> {
+  const width = clamp(request.width, DEFAULT_WIDTH, MIN_DIMENSION, MAX_DIMENSION);
+  const height = clamp(request.height, DEFAULT_HEIGHT, MIN_DIMENSION, MAX_DIMENSION);
+  const settleMs = clamp(request.settleMs, DEFAULT_SETTLE_MS, 0, MAX_SETTLE_MS);
+
+  const built = options.built ?? await buildSandboxPreview(options.workspaceRoot ?? "", request);
+  if (!built.ok) return { ok: false, error: built.error };
+  const { patchedFiles, warnings: buildWarnings } = built;
+  const about = (report: FrameReport): Partial<PreviewRenderResult> => ({
     previewErrors: report.errors.length ? report.errors : undefined,
     previewWarnings: report.warnings.length ? report.warnings : undefined,
-    blank: report.blank ? true : undefined,
-    contentHeight: report.height,
     patchedFiles: patchedFiles?.length ? patchedFiles : undefined,
     buildWarnings: buildWarnings?.length ? buildWarnings : undefined,
-    width,
-    height,
   });
 
+  try {
+    // The dedicated path: a fresh, exactly-sized context in a headless browser of its own, with no
+    // approval prompts (the host wrote and serves this document) and no effect on the agent's own
+    // browser session. See ChromiumRunner.withDocument for why the dispatch route below is only a
+    // fallback for runners that cannot do this.
+    if (runner.withDocument) {
+      const played = request.moments?.length && !built.timed ? playedSeconds(request.moments) : undefined;
+      if (played && "error" in played) return { ok: false, error: played.error };
+      return await withPreview(runner, built, { width, height, holdClock: !!played }, options, async (document) => {
+        let look: Look | { error: string };
+        try {
+          const timeline = built.timed ? await openStage(document) : undefined;
+          look = timeline
+            ? await lookAtStage(document, timeline, { width, height: request.height, moments: request.moments, listen: request.listen })
+            : await lookAtDocument(document, { width, settleMs, ...(played ? { seconds: played } : {}) });
+        } catch (error) {
+          look = { error: error instanceof Error ? error.message : String(error) };
+        }
+        const report = parseReport({ result: await document.evaluate(READ_REPORT).catch(() => undefined) });
+        if ("error" in look) return { ok: false, error: look.error, ...about(report) };
+        return {
+          ok: true,
+          dataUrl: look.dataUrl || undefined,
+          blank: report.blank || look.flat ? true : undefined,
+          contentHeight: report.height,
+          ...(look.findings.length ? { findings: look.findings } : {}),
+          ...(look.timeline ? { timeline: look.timeline } : {}),
+          ...(look.moments ? { moments: look.moments } : {}),
+          ...(look.sound ? { sound: look.sound } : {}),
+          ...(look.tracks ? { tracks: look.tracks } : {}),
+          ...(look.clips ? { clips: look.clips } : {}),
+          ...(look.facts === undefined ? {} : { facts: look.facts }),
+          ...(look.still ? { still: look.still } : {}),
+          ...about(report),
+          width,
+          height: look.timeline ? undefined : height,
+        };
+      });
+    }
+    return await renderByDispatch(runner, built, { width, height, settleMs }, options, about);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** The route for a runner that only takes browser actions: one still, at the agent's own page. */
+async function renderByDispatch(
+  runner: BrowserRunner,
+  built: Extract<BuiltPreview, { ok: true }>,
+  { width, height, settleMs }: { width: number; height: number; settleMs: number },
+  options: PreviewOpenOptions,
+  about: (report: FrameReport) => Partial<PreviewRenderResult>,
+): Promise<PreviewRenderResult> {
   // The document routinely exceeds 240 KB once the project stylesheet and inlined fonts are in
   // it, which is past what data: navigation handles reliably. A short-lived, unguessable loopback
   // URL avoids granting file: access; its CSP and exact-origin scope contain model-authored code.
-  let previewServer: PreviewDocumentServer | undefined;
+  const { page, policy } = await previewPage(built, options.projectCss ?? "", "");
+  const { url, scope, close } = await servePage(page, policy);
   try {
-    previewServer = await servePreviewDocument(document, nonce);
-    const { url, scope } = previewServer;
-
-    // The dedicated path: a fresh, exactly-sized context in a headless browser of its own, with no
-    // approval prompts (the host wrote and serves this document) and no effect on the agent's own
-    // browser session. See ChromiumRunner.renderDocument for why the dispatch route below is only
-    // a fallback for runners that cannot do this.
-    if (runner.renderDocument) {
-      const rendered = await runner.renderDocument(
-        { url, width, height, settleMs, inspect: READ_REPORT },
-        options.signal,
-      );
-      const report = parseReport({ result: rendered.inspected });
-      if (!rendered.ok || !rendered.dataUrl) {
-        return { ok: false, error: rendered.error ?? "Preview screenshot failed.", previewErrors: report.errors };
-      }
-      return finish(rendered.dataUrl, report);
-    }
-
     // Sizing first, so the capture reflects the frame the preview will actually live in. A runner
     // that predates this action (or a remote bridge that lacks it) just reports failure and the
     // render proceeds at the default viewport — worth less, but not worth aborting over.
@@ -315,24 +454,16 @@ export async function renderPreview(
     }
     if (settleMs > 0) await runner.dispatch("wait", { timeoutMs: settleMs }, options.signal, scope);
 
-    const errors = await runner.dispatch(
-      "evaluate",
-      { script: READ_REPORT },
-      options.signal,
-      scope,
-    ) as { ok?: boolean; result?: unknown } | null;
-    const report = parseReport(errors);
-
+    const read = await runner.dispatch("evaluate", { script: READ_REPORT }, options.signal, scope) as { ok?: boolean; result?: unknown } | null;
+    const report = parseReport(read);
     const shot = await runner.dispatch("screenshot", { fullPage: false }, options.signal, scope) as
       { ok?: boolean; dataUrl?: string; error?: string } | null;
     if (!shot || shot.ok === false || !shot.dataUrl) {
-      return { ok: false, error: shot?.error ?? "Preview screenshot failed.", previewErrors: report.errors };
+      return { ok: false, error: shot?.error ?? "Preview screenshot failed.", ...about(report) };
     }
-    return finish(shot.dataUrl, report);
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    return { ok: true, dataUrl: shot.dataUrl, blank: report.blank ? true : undefined, contentHeight: report.height, ...about(report), width, height };
   } finally {
-    await previewServer?.close().catch(() => undefined);
+    await close().catch(() => undefined);
   }
 }
 

@@ -27,6 +27,8 @@ export interface Block {
   kind: string;
   label?: string;
   body: string;
+  /** Library items drawn with it. */
+  library?: string[];
 }
 
 export interface Doc {

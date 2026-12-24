@@ -1,6 +1,7 @@
 /** Provider-neutral model transport: the runtime-neutral core (fetch, Web Streams, WebCrypto). */
 export * from "./types.js";
 export * from "./history.js";
+export * from "./media.js";
 export * from "./provider-retry.js";
 export * from "./stop-reasons.js";
 export * from "./thinking-modes.js";

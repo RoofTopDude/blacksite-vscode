@@ -1,3 +1,4 @@
+import { estimateMediaTokens, type AudioBlock, type VideoBlock } from "@blacksite-agent/llm";
 import { estimateTokens } from "./model.js";
 import { IMAGE_TOKEN_ESTIMATE } from "./ledger.js";
 
@@ -83,6 +84,7 @@ export function estimateContentTokens(content: unknown): number {
   for (const block of content as Array<Record<string, unknown>>) {
     if (!block || typeof block !== "object") continue;
     if (block.type === "image") { tokens += IMAGE_TOKEN_ESTIMATE; continue; }
+    if (block.type === "audio" || block.type === "video") { tokens += estimateMediaTokens(block as unknown as AudioBlock | VideoBlock); continue; }
     if (block.type === "tool_result") { tokens += estimateContentTokens(block.content); continue; }
     tokens += estimateTokens(JSON.stringify(block, (key, value: unknown) => (OPAQUE_KEYS.has(key) ? undefined : value)).length);
   }

@@ -109,7 +109,7 @@ export interface RunControllerHost {
   send(
     content: string,
     meta: { inputChars: number; promptPreview: string; mentionCount: number; contextLabel?: string },
-    images: undefined,
+    media: undefined,
     request: { requestMode?: RequestMode; preserveRequestMode?: boolean; userText?: string; origin?: TurnOrigin; seam?: string },
   ): Promise<void>;
 }

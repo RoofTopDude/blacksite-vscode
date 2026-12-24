@@ -1,0 +1,283 @@
+/**
+ * Looks at a preview that has been opened out of sight: which moments to see, what they show, and
+ * what the soundtrack measures.
+ *
+ * One still answers "does it draw". It says nothing about a camera move, whether anything moves at
+ * all, or what is heard. A preview built on `blacksite/stage` can be put at any moment exactly;
+ * anything else is given a clock that only moves when told to.
+ */
+import type { DocumentPage } from "./chromium-runner.js";
+import { readPreviewTimeline, type PreviewTimeline } from "./shared/preview-baseline.js";
+import { listeningCopy, startsLate, type SoundFacts } from "./shared/sound-analysis.js";
+import type { CaptureApi, SheetResult, SoundLane, SoundResult, SoundSource, TrackReport } from "./shared/preview-tools.js";
+
+/** A moment to look at: seconds, the name of a shot, or how far through ("50%"). */
+export type MomentRequest = number | string;
+
+export interface Moment {
+  /** Seconds. */
+  time: number;
+  shot?: string;
+}
+
+export interface LookedAtMoment extends Moment {
+  /** The picture is this one flat colour. */
+  flat?: string;
+  /** How much of the picture differs from the moment before, 0 to 1. */
+  changed?: number;
+}
+
+export interface HeardTrack { name: string; at: number; seconds: number; sound: SoundFacts }
+
+/** A sound for a model that can hear. */
+export interface PreviewClip { name: string; mediaType: string; data: string }
+
+export interface Look {
+  dataUrl: string;
+  /** One representative picture on its own, for keeping. */
+  still?: string;
+  timeline?: PreviewTimeline;
+  moments?: LookedAtMoment[];
+  sound?: SoundFacts;
+  /** Each sound by itself, when there are several. */
+  tracks?: HeardTrack[];
+  /** The sound itself, when it was asked for. */
+  clips?: PreviewClip[];
+  /** What the preview reports about itself: the sizes of its models, its own counts. */
+  facts?: unknown;
+  /** Things the pictures and samples show that the author probably did not intend. */
+  findings: string[];
+  /** Every picture was one flat colour. */
+  flat: boolean;
+}
+
+export const MAX_MOMENTS = 12;
+/** Without a stage, time has to be played through to reach a moment. */
+const MAX_PLAYED_SECONDS = 30;
+const LOAD_TIMEOUT_MS = 20_000;
+/** How long after loading a preview may take to put something on a stage. Reading a model comes first. */
+const STAGE_TIMEOUT_MS = 10_000;
+/** What a preview says about itself goes to a model, which pays for every character. */
+const MAX_FACTS_CHARS = 4_000;
+/** Vision models scale anything wider than this down. */
+const SHEET_WIDTH = 1_540;
+
+const seconds = (time: number): string => `${Number(time.toFixed(2))}s`;
+export const momentLabel = ({ time, shot }: Moment): string => (shot ? `${seconds(time)} · ${shot}` : seconds(time));
+
+function shotSpans({ shots, duration }: PreviewTimeline): Array<{ name: string; from: number; to: number }> {
+  return shots.map((shot, index) => ({ name: shot.name, from: shot.at, to: shots[index + 1]?.at ?? duration }));
+}
+
+function at(timeline: PreviewTimeline, time: number): Moment {
+  const shot = shotSpans(timeline).findLast((span) => span.from <= time + 1e-6)?.name;
+  return { time: Number(time.toFixed(3)), ...(shot ? { shot } : {}) };
+}
+
+/** Which moments of a timeline to look at when none, or named ones, were asked for. */
+export function chooseMoments(timeline: PreviewTimeline, wanted?: readonly MomentRequest[]): Moment[] | { error: string } {
+  const { duration } = timeline;
+  const spans = shotSpans(timeline);
+  if (wanted?.length) {
+    const chosen: Moment[] = [];
+    for (const request of wanted.slice(0, MAX_MOMENTS)) {
+      const written = typeof request === "string" ? /^\s*(\d+(?:\.\d+)?)\s*(s|%)?\s*$/.exec(request) : null;
+      const number = typeof request === "number" ? request : written ? Number(written[1]) * (written[2] === "%" ? duration / 100 : 1) : NaN;
+      if (Number.isFinite(number)) {
+        chosen.push(at(timeline, Math.min(duration, Math.max(0, number))));
+        continue;
+      }
+      const span = spans.find(({ name }) => name.toLowerCase() === String(request).trim().toLowerCase());
+      if (!span) return { error: `There is no shot called "${String(request)}". ${spans.length ? `The shots are: ${spans.map(({ name }) => name).join(", ")}.` : "This stage names no shots; give times in seconds."}` };
+      chosen.push(at(timeline, (span.from + span.to) / 2));
+    }
+    return chosen;
+  }
+  // Two looks at each shot show its camera move; past a handful of shots, one each shows the cut.
+  const marks = spans.length > 5 ? [0.5] : [0.2, 0.8];
+  const parts = spans.length ? spans.filter(({ from, to }) => to > from) : [{ from: 0, to: duration }];
+  const fractions = spans.length ? marks : [0.05, 0.25, 0.45, 0.65, 0.8, 0.95];
+  return parts.flatMap(({ from, to }) => fractions.map((fraction) => at(timeline, from + (to - from) * fraction))).slice(0, MAX_MOMENTS);
+}
+
+/** The calls the capture page offers (webview/react/preview-runtime/capture.ts). */
+function captureApi(document: DocumentPage): CaptureApi {
+  return {
+    sheet: (request) => document.call("__capture.sheet", request) as Promise<SheetResult>,
+    hear: (request) => document.call("__capture.hear", request) as Promise<SoundResult>,
+  };
+}
+
+export function hearSound(document: DocumentPage, source: SoundSource, title: string, lanes?: SoundLane[]): Promise<SoundResult> {
+  return captureApi(document).hear({ source, title, ...(lanes ? { lanes } : {}) });
+}
+
+/** The preview's stage, once its first moment is drawn; undefined when it does not have one. */
+export async function openStage(document: DocumentPage): Promise<PreviewTimeline | undefined> {
+  // A preview that loads its models first gets to its stage when they are read, not at once.
+  for (const started = Date.now(); !await document.evaluate("!!window.__previewStage", "frame");) {
+    // It failed before it got there. The error is already reported; what did draw can still be looked at.
+    const failed = await document.evaluate("!!(window.__preview && window.__preview.errors.length)").catch(() => false);
+    if (failed || Date.now() - started > STAGE_TIMEOUT_MS) return undefined;
+    await document.wait(30);
+  }
+  const settled = await Promise.race([
+    document.evaluate("window.__previewStage.ready.then(function () { return 'ready'; }, function (e) { return 'failed: ' + (e && e.message || e); })", "frame"),
+    document.wait(LOAD_TIMEOUT_MS).then(() => "late"),
+  ]);
+  if (settled === "late") throw new Error(`The stage was not ready after ${LOAD_TIMEOUT_MS / 1000} s. Something \`load\` waits for never finished.`);
+  if (settled !== "ready") throw new Error(`The stage failed on its first moment: ${String(settled).replace(/^failed: /, "")}`);
+  return readPreviewTimeline(await document.evaluate("window.__previewStage.info", "frame")) ?? undefined;
+}
+
+export function seekStage(document: DocumentPage, time: number, quality: "draft" | "final" = "draft"): Promise<unknown> {
+  return document.evaluate(`window.__previewStage.seek(${JSON.stringify({ time, quality })})`, "frame");
+}
+
+/** The finished mix, or one track of it. */
+export function stageSound(document: DocumentPage, track?: number): Promise<{ sampleRate: number; channels: number; data: string } | null> {
+  return document.evaluate(`window.__previewStage.pcm(${track ?? ""})`, "frame") as Promise<{ sampleRate: number; channels: number; data: string } | null>;
+}
+
+interface Shot extends Moment { picture: Buffer }
+
+const jpegUrl = (picture: Buffer): string => `data:image/jpeg;base64,${picture.toString("base64")}`;
+
+/** What is wrong with a set of moments, in words the author can act on. */
+export function momentFindings(moments: readonly LookedAtMoment[], canvas: boolean): string[] {
+  const findings: string[] = [];
+  const flat = moments.filter((moment) => moment.flat);
+  if (flat.length && canvas) {
+    findings.push(`${flat.length === moments.length ? (moments.length > 1 ? "Every moment is" : "The picture is") : `At ${flat.map((moment) => seconds(moment.time)).join(", ")} the picture is`} one flat colour (${flat[0]!.flat}). `
+      + "In a 3D scene that is usually no light on the subject, a camera inside it or facing away, or a frame that never renders.");
+  }
+  const changes = moments.flatMap((moment) => (moment.changed === undefined ? [] : [moment.changed]));
+  if (changes.length && flat.length < moments.length && Math.max(...changes) < 0.002) findings.push("Nothing visibly changes between these moments.");
+  return findings;
+}
+
+async function layOut(document: DocumentPage, shots: readonly Shot[], width: number, below?: string) {
+  const columns = shots.length <= 3 ? shots.length : shots.length === 4 ? 2 : shots.length <= 9 ? 3 : 4;
+  return captureApi(document).sheet({
+    pictures: shots.map((shot) => ({ url: jpegUrl(shot.picture), label: momentLabel(shot) })),
+    columns,
+    cell: Math.min(width, Math.floor((SHEET_WIDTH - (columns + 1) * 8) / columns)),
+    ...(below ? { below } : {}),
+  });
+}
+
+/** Hear a stage: the mix, and when it has several sounds, each of them. */
+async function hearStage(document: DocumentPage, timeline: PreviewTimeline, title: string, listen: boolean): Promise<Pick<Look, "sound" | "tracks" | "clips" | "findings"> & { picture: string } | undefined> {
+  const pcm = await stageSound(document);
+  if (!pcm) return undefined;
+  const reports = timeline.tracks.length > 1 ? await document.evaluate("window.__previewStage.tracks()", "frame") as TrackReport[] : [];
+  const heard = await hearSound(document, { pcm: pcm.data, sampleRate: pcm.sampleRate, channels: pcm.channels }, title, reports.length ? reports : undefined);
+  const tracks = reports.map(({ name, at, seconds: length, facts }): HeardTrack => ({ name, at, seconds: length, sound: { ...facts, onsets: facts.onsets.slice(0, 8) } }));
+  // A track as long as the piece is laid out against it, so where it starts was chosen.
+  const placed = ({ at, seconds: length }: HeardTrack): boolean => !!timeline.compared || at > 0 || length < timeline.duration * 0.95;
+  const faults = (facts: SoundFacts, effect: boolean): string[] => [...facts.problems, ...(effect ? [startsLate(facts)].filter((late) => late !== undefined) : [])];
+  return {
+    picture: heard.picture,
+    // Alternatives one after another have no mix worth measuring, only the gaps between them.
+    ...(timeline.compared ? {} : { sound: heard.facts }),
+    ...(tracks.length ? { tracks } : {}),
+    ...(listen ? { clips: [clipOf(pcm, timeline.compared ? `Each sound in turn (${tracks.map((track) => track.name).join(", ")})` : tracks.length ? "The finished mix" : title)] } : {}),
+    findings: [
+      ...(timeline.compared ? [] : faults(heard.facts, timeline.kind === "sound")),
+      ...tracks.flatMap((track) => faults(track.sound, placed(track)).map((problem) => `${track.name}: ${problem}`)),
+    ],
+  };
+}
+
+function clipOf(pcm: { sampleRate: number; channels: number; data: string }, name: string): PreviewClip {
+  const bytes = Buffer.from(pcm.data, "base64");
+  const samples = new Int16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + (bytes.byteLength & ~1)));
+  return { name, mediaType: "audio/wav", data: Buffer.from(listeningCopy(samples, pcm.channels, pcm.sampleRate)).toString("base64") };
+}
+
+/** What the preview says about itself, if it says anything that fits. */
+async function stageFacts(document: DocumentPage): Promise<unknown> {
+  const written = await document.evaluate("JSON.stringify(window.__previewStage.facts() || null)", "frame").catch(() => null);
+  if (typeof written !== "string" || written === "null") return undefined;
+  return written.length <= MAX_FACTS_CHARS ? JSON.parse(written) as unknown : `${written.slice(0, MAX_FACTS_CHARS)}… (cut)`;
+}
+
+/** Notes the models module leaves in its facts are things to act on, so they are said out loud. */
+function modelFindings(facts: unknown): string[] {
+  const models = (facts as { models?: unknown } | undefined)?.models;
+  return (Array.isArray(models) ? models : []).flatMap((model: { name?: unknown; notes?: unknown }) =>
+    (Array.isArray(model?.notes) ? model.notes : []).map((note: unknown) => `${String(model.name)}: ${String(note)}`));
+}
+
+/** Look at a preview that runs on a stage. */
+export async function lookAtStage(document: DocumentPage, timeline: PreviewTimeline, options: { width: number; height?: number; moments?: readonly MomentRequest[]; title?: string; listen?: boolean }): Promise<Look | { error: string }> {
+  const heard = timeline.sound ? await hearStage(document, timeline, options.title ?? (timeline.kind === "sound" ? "Sound" : "Soundtrack"), !!options.listen) : undefined;
+  const facts = await stageFacts(document);
+  const about = {
+    timeline,
+    ...(heard?.sound ? { sound: heard.sound } : {}),
+    ...(heard?.tracks ? { tracks: heard.tracks } : {}),
+    ...(heard?.clips ? { clips: heard.clips } : {}),
+    ...(facts === undefined ? {} : { facts }),
+  };
+  const findings = [...(heard?.findings ?? []), ...modelFindings(facts)];
+  if (timeline.kind === "sound") return { dataUrl: heard?.picture ?? "", still: heard?.picture, ...about, findings, flat: false };
+
+  const chosen = chooseMoments(timeline, options.moments);
+  if ("error" in chosen) return chosen;
+  await document.resize(options.width, options.height ?? Math.round(options.width / (timeline.aspect ?? 16 / 9)));
+  const shots: Shot[] = [];
+  for (const moment of chosen) {
+    await seekStage(document, moment.time);
+    shots.push({ ...moment, picture: await document.screenshot({ type: "jpeg", quality: 92 }) });
+  }
+  const { sheet, moments } = await layOut(document, shots, options.width, heard?.picture);
+  const seen = chosen.map((moment, index) => ({ ...moment, ...moments[index] }));
+  return {
+    dataUrl: sheet, still: jpegUrl(shots[shots.length >> 1]!.picture), moments: seen, ...about,
+    findings: [...momentFindings(seen, true), ...findings],
+    flat: seen.every((moment) => moment.flat),
+  };
+}
+
+const HAS_CANVAS = "!!document.querySelector('canvas')";
+
+/** Look at anything else: as it is after `settleMs`, or at each of these seconds after it loads. */
+export async function lookAtDocument(document: DocumentPage, options: { width: number; settleMs: number; seconds?: readonly number[] }): Promise<Look> {
+  if (options.seconds?.length) {
+    await document.advance(0);
+    // Fonts and images decode in their own time, which a held clock does not hold.
+    await document.wait(150);
+    const shots: Shot[] = [];
+    let now = 0;
+    for (const time of options.seconds) {
+      await document.advance(Math.max(0, time - now) * 1_000);
+      now = Math.max(now, time);
+      shots.push({ time, picture: await document.screenshot({ type: "jpeg", quality: 92 }) });
+    }
+    const { sheet, moments } = await layOut(document, shots, options.width);
+    const seen = shots.map(({ time }, index) => ({ time, ...moments[index] }));
+    const canvas = await document.evaluate(HAS_CANVAS, "frame").catch(() => false) === true;
+    return { dataUrl: sheet, still: jpegUrl(shots[shots.length >> 1]!.picture), moments: seen, findings: momentFindings(seen, canvas), flat: canvas && seen.every((moment) => moment.flat) };
+  }
+  if (options.settleMs > 0) await document.wait(options.settleMs);
+  const picture = await document.screenshot();
+  const canvas = await document.evaluate(HAS_CANVAS, "frame").catch(() => false) === true;
+  const dataUrl = `data:image/png;base64,${picture.toString("base64")}`;
+  if (!canvas) return { dataUrl, still: dataUrl, findings: [], flat: false };
+  const { moments } = await captureApi(document).sheet({ pictures: [{ url: dataUrl, label: "" }], columns: 1, cell: 0 });
+  const seen = [{ time: options.settleMs / 1_000, ...moments[0] }];
+  return { dataUrl, still: dataUrl, findings: momentFindings(seen, true), flat: !!moments[0]?.flat };
+}
+
+/** The seconds to play through to, or why they cannot be used. */
+export function playedSeconds(moments: readonly MomentRequest[]): number[] | { error: string } {
+  const out: number[] = [];
+  for (const moment of moments.slice(0, MAX_MOMENTS)) {
+    const time = typeof moment === "number" ? moment : Number.parseFloat(moment);
+    if (!Number.isFinite(time) || time < 0) return { error: `"${String(moment)}" is not a time in seconds. Shots can only be named in a preview that uses \`blacksite/stage\`.` };
+    if (time > MAX_PLAYED_SECONDS) return { error: `Without \`blacksite/stage\` a preview has to be played through to reach a moment, so times stop at ${MAX_PLAYED_SECONDS} s.` };
+    out.push(time);
+  }
+  return out.sort((a, b) => a - b);
+}

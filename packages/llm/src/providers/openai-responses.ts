@@ -3,6 +3,7 @@
   model keeps its reasoning across a tool-call round trip.
 */
 import { normalizeForProvider } from "../history.js";
+import { OPENAI_MEDIA } from "../media.js";
 import { resolveReasoningEffort } from "../model-limits.js";
 import { FLEX_STREAM_IDLE_TIMEOUT_MS, ProviderStreamError, STREAM_IDLE_TIMEOUT_MS } from "../provider-retry.js";
 import { responsesStreamError } from "../stop-reasons.js";
@@ -64,7 +65,7 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
 
   const makeBody = (): Record<string, unknown> => {
     // Breakpoints go on before the volatile tail is appended — see withResponsesCacheBreakpoints.
-    const history = toResponsesInputItems(normalizeForProvider(req.messages));
+    const history = toResponsesInputItems(normalizeForProvider(req.messages, OPENAI_MEDIA));
     const items = inputInstructions && effectiveInstructions
       ? [{ type: "message", role: "developer", content: effectiveInstructions }, ...history]
       : history;

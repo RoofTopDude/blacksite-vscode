@@ -130,6 +130,11 @@ list, read, zoom into images, query spreadsheets, and run vector search over the
 because it means attaching a 200-page PDF does not blow up your context window; the agent retrieves
 from it on demand.
 
+**Pictures, sound and video.** Attach several at once. A model that takes them gets the files
+themselves. Other models get what the agent can make of them: a transcript, a waveform and
+measurements of a sound, stills from a video. See
+[what each provider takes](providers-and-models.html#pictures-sound-and-video).
+
 **Editor commands.** Select code and run **Explain Selection** (`Ctrl+Shift+E` / `Cmd+Shift+E`), or
 right-click a file for **Ask About This File** and **Attach File To Chat**.
 
@@ -150,8 +155,10 @@ answer in a sentence. When it asks you to choose, **Something else** takes an an
 words. **Skip** leaves the decision to the agent. The number keys pick an option.
 
 When a choice can be seen, the agent can draw it on the card: a working mock-up, a diagram, a diff, a
-chart, a palette, an animation, or your project's own component with the change applied. The button
-beside **Skip** opens the options side by side in an editor tab, where there is room for a whole
+chart, a palette, or your project's own component with the change applied. It can also be a 3D scene
+with a moving camera, a model you can turn, or a sound. Anything that plays has a timeline: stop at
+the moment you mean and comment on it, and your comment reaches the agent with the time and the
+shot. The button beside **Skip** opens the options side by side in an editor tab, where there is room for a whole
 page. You can answer in either place.
 
 Previews run in a sandbox with no network access. Each one is tried out of sight first, and one that
@@ -164,6 +171,18 @@ where resolving forks early is the entire point.
 Once answered, the card collapses to a single line — the question, and what you chose — so a
 conversation with several decisions in it stays readable. Expand it to see the full question, your
 answer with its rationale, and what it was chosen over.
+
+What you were shown is kept under **Library > Assets**, with what you chose. You can ask for "the
+second one from yesterday" in a later chat, or bring an item into the chat from that page. See
+[The library](tool-reference.html#the-library).
+
+### Animations and cinematics
+
+Ask for one the way you would brief a person, and work through it in parts. The agent can put a
+storyboard in a plan, show two or three ways of filming a shot side by side with rough shapes and
+real camera moves, take your comments on particular moments, then do the look, the sound, and the
+finished video file. The parts it builds on the way, such as the set, the camera moves and the sound
+effects, stay in the project's library, so a correction to one of them reaches every shot.
 
 ---
 

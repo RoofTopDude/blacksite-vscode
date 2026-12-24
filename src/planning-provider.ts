@@ -2,7 +2,10 @@ import { bindWorkspaceUi } from "./workspace-ui-host.js";
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
-import { PlanningStore, normalizePlanStatus } from "./planning-store.js";
+import { PlanningStore, normalizePlanStatus, type PlanningDocument } from "./planning-store.js";
+import { Library } from "./library/library.js";
+import { libraryPageItem, libraryResourceRoots, showLibraryItem } from "./library/library-page.js";
+import type { LibraryPageItem } from "./shared/library-item.js";
 import { fromNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
 import { renderWebviewHtml } from "./webview-html.js";
 
@@ -19,6 +22,7 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
   /** Cross-wired to TicketStore.fileTicket, so work a phase turns up but shouldn't absorb
       has somewhere to go that isn't scope creep. */
   private _fileTicket?: (input: Record<string, unknown>) => void;
+  private _previewCss: () => string = () => "";
 
   constructor(
     private readonly _context: vscode.ExtensionContext,
@@ -38,6 +42,11 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
     this._pendingPlanId = planId;
     await vscode.commands.executeCommand("blacksite.plans.focus");
     this._postState();
+  }
+
+  /** The project's stylesheet, for drawing the library items a plan shows. */
+  setPreviewCss(read: () => string): void {
+    this._previewCss = read;
   }
 
   setMapRevealer(reveal: (nodeId: string) => void): void {
@@ -72,7 +81,7 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
     this._view = webviewView;
     webviewView.webview.options = {
       enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(this._context.extensionUri, "out")],
+      localResourceRoots: [vscode.Uri.joinPath(this._context.extensionUri, "out"), ...libraryResourceRoots(this._workspaceRoot)],
     };
     webviewView.webview.html = renderWebviewHtml(webviewView.webview, this._context.extensionUri, "planning.js");
     this._viewSubscriptions.push(
@@ -100,6 +109,9 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
       case "ready":
       case "refresh":
         this._postState();
+        break;
+      case "library_show":
+        void showLibraryItem(this._view?.webview, this._workspaceRoot, String(msg.name ?? ""), this._previewCss());
         break;
       case "clear_completed":
         this._store.clearCompleted();
@@ -280,6 +292,18 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
     }
   }
 
+  /** The library items the plans' blocks draw, by name. */
+  private _libraryOf(document: PlanningDocument, webview: vscode.Webview): Record<string, LibraryPageItem> {
+    const blocks = document.plans.flatMap((plan) => [...plan.blocks, ...plan.phases.flatMap((phase) => phase.blocks)]);
+    const names = new Set(blocks.flatMap((block) => block.library ?? []));
+    if (!names.size) return {};
+    const library = new Library(this._workspaceRoot);
+    return Object.fromEntries([...names].flatMap((name) => {
+      const item = library.read(name);
+      return item ? [[name, libraryPageItem(webview, this._workspaceRoot, item)]] : [];
+    }));
+  }
+
   private _postState(): void {
     if (!this._view) return;
     const document = this._store.read();
@@ -289,6 +313,7 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
       type: "planning_state",
       focusPlanId: this._pendingPlanId,
       document,
+      library: this._libraryOf(document, this._view.webview),
       counts: {
         activePlans,
         activeTodos,

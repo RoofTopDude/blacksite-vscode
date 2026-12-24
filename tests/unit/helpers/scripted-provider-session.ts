@@ -1,5 +1,5 @@
 import type { ProviderTurnSession } from "../../../src/agent-loop-contract.js";
-import type { ImageBlock, ProviderTurnResult, ProviderTurnSink, ProviderTurnUsage, ToolResultBlock, ToolUseBlock } from "@blacksite-agent/llm";
+import type { ImageBlock, MediaBlock, ProviderTurnResult, ProviderTurnSink, ProviderTurnUsage, ToolResultBlock, ToolUseBlock } from "@blacksite-agent/llm";
 import type { AgentStopReason } from "../../../src/session-state.js";
 
 export interface ScriptedTurn {
@@ -24,20 +24,21 @@ export class ScriptedProviderSession implements ProviderTurnSession {
   private turnIndex = 0;
   readonly userTexts: string[] = [];
   readonly toolResults: ToolResultBlock[][] = [];
-  /** Image blocks the session put in each user turn, in order, so a spec can see what the model
-   *  would have been shown. */
-  readonly images: ImageBlock[] = [];
+  /** What the session put in each user turn besides text, in order, so a spec can see what the
+   *  model would have been shown and played. */
+  readonly media: MediaBlock[] = [];
+  get images(): ImageBlock[] { return this.media.filter((block): block is ImageBlock => block.type === "image"); }
 
   constructor(private readonly turnFactory: ScriptedTurnFactory) {}
 
-  appendUserText(text: string, images?: ImageBlock[]): void {
+  appendUserText(text: string, media?: MediaBlock[]): void {
     this.userTexts.push(text);
-    if (images) this.images.push(...images);
+    if (media) this.media.push(...media);
   }
 
-  appendToolResults(results: ToolResultBlock[], images?: ImageBlock[]): void {
+  appendToolResults(results: ToolResultBlock[], media?: MediaBlock[]): void {
     this.toolResults.push(results);
-    if (images) this.images.push(...images);
+    if (media) this.media.push(...media);
   }
 
   async runTurn(sink: ProviderTurnSink): Promise<ProviderTurnResult> {

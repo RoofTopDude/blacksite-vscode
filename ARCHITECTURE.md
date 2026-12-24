@@ -86,6 +86,9 @@ relays its events, and answers the webview. The parts with a life of their own a
 | `src/run-problem.ts` | Turns a provider's error into the title, sentence and buttons on the error card |
 | `src/shared/questions.ts` | What a `question_card` call means: repairs a loose call, checks it, reads the answer, and words it for the agent. The tool, the card and the editor tab all use it |
 | `src/question-previews.ts`, `src/preview-render.ts` | Build each preview into a document and draw it out of sight in the same kind of sandbox the card uses. If the two sandboxes ever differ, a preview can pass the check and still fail in front of the user |
+| `src/webview/react/preview-runtime/` | What a preview can import: `blacksite/stage` (a timeline with shots and tracks), `blacksite/models`. Every moment is drawn from its time alone, which is what lets one source be a card, a sheet of pictures and an exported video. `capture.ts` and `encode.ts` run in the hidden browser instead |
+| `src/preview-modules.ts` | How a preview's imports resolve: the project's packages first, then Blacksite's own copies of React and three.js, then `library/<name>` |
+| `src/library/library.ts` | The project's library in `.blacksite/library/`: items on disk, what the user decided about each, and which passed-over ones to drop |
 | `src/question-panel.ts` | The same questions side by side in an editor tab. Both places share one draft |
 | `src/surface-host.ts` | The one sidebar view. It shows one page at a time, and can open a page in an editor tab. Two views in one container would bring back VS Code's stacked section headings |
 | `src/chat/page-handoff.ts` | What the chat page knew when another page took its place, and every message it has missed since. The next chat page starts from the first and replays the second |

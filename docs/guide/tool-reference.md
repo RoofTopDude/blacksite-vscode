@@ -364,7 +364,40 @@ Headed is the better default. An agent driving a browser invisibly is an agent y
 | --- | --- |
 | `question_card` | Ask up to six questions on one card: choose, rank, scale or free text, each option with an optional preview |
 | `ui_design_tokens` | List the project stylesheet's tokens, component classes and font stacks for use in previews |
-| `ui_preview_render` | Render a preview headlessly at the frame size it will be shown at, and return the screenshot |
+| `ui_preview_render` | Draw a preview out of sight and return what it looks like: a screenshot, or a sheet of moments for something that plays, with its sound drawn and measured |
+| `ui_preview_export` | Save a preview to a file: `.mp4` or `.webm` with sound, `.png`, `.jpg`, `.wav`, or `.glb` |
+| `library_find` | Search the project's library of earlier previews, models, sounds and reusable code, with what you decided about each |
+| `library_save` | Keep a preview in the library, or give a kept one a better name, description or tags |
+
+### Scenes, sound and models
+
+Besides mock-ups, diagrams, charts and code, a preview can be:
+
+- **A scene.** 2D or 3D, with shots, camera moves and a soundtrack. The card shows a timeline: play,
+  pause, drag to any moment, step a frame at a time, and mute single tracks. Stop anywhere and
+  comment on that moment, and the agent gets the option, the time and the shot along with your
+  words.
+- **Sounds.** One or several, from files or made in code. Only one option plays at a time.
+- **3D models.** `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` and `.ply`, one or several, each on its own
+  and then to scale.
+- **Video and image files** from the workspace.
+
+[three.js](https://threejs.org) and its add-ons ship with Blacksite for previews, so a project does
+not have to install it. If the project has its own copy, that one is used.
+
+A video export draws every frame in turn, so it is exact but takes longer than the video lasts.
+Rendering and exporting need a Chromium-based browser on your machine.
+
+### The library
+
+What you are shown on a question card is kept in `.blacksite/library/`, marked as chosen or passed
+over. **Library > Assets** shows it: play or turn anything, see which question it was made for,
+bring it into the chat, or remove it. Up to 60 options you passed over are kept, and the oldest go
+first. What you chose, and what was saved on purpose, stays until you remove it.
+
+The agent also keeps code there that it wants to use again, such as a camera rig or a sound effect
+that takes parameters. A module at `.blacksite/library/<name>.ts` can be imported by any preview as
+`library/<name>`. These are ordinary files: read them, edit them, or commit them with the project.
 
 `ui_preview_render` runs in its own headless browser context, separate from the agent's browser
 session, and asks for no approval: the document is one Blacksite built and serves itself on a

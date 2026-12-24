@@ -94,6 +94,20 @@ export function applyOpenAICacheParams(body: Record<string, unknown>, model: str
 export function assistantMessageFromTurn(result: ProviderTurnResult): AgentMessage;
 
 // @public
+export interface AudioBlock {
+    // (undocumented)
+    name?: string;
+    // (undocumented)
+    source: {
+        type: "base64";
+        media_type: string;
+        data: string;
+    };
+    // (undocumented)
+    type: "audio";
+}
+
+// @public
 export const BEDROCK_CONVERSE_DEFAULT_MODEL = "us.anthropic.claude-sonnet-5";
 
 // @public
@@ -105,11 +119,25 @@ export const BEDROCK_MANTLE_DEFAULT_MODEL = "anthropic.claude-opus-5";
 // @public (undocumented)
 export const BEDROCK_MANTLE_MODELS: ModelInfo[];
 
+// @public (undocumented)
+export const BEDROCK_MEDIA: MediaFormats;
+
 // @public
 export const BEDROCK_REGIONAL_PREMIUM = 1.1;
 
 // @public (undocumented)
 export type BedrockApiMode = "converse" | "mantle";
+
+// @public (undocumented)
+export interface BedrockAudioBlock {
+    // (undocumented)
+    audio: {
+        format: string;
+        source: {
+            bytes: string;
+        };
+    };
+}
 
 // @public (undocumented)
 export interface BedrockAvailableModel {
@@ -123,6 +151,7 @@ export interface BedrockAvailableModel {
     id: string;
     // (undocumented)
     inferenceTypes: string[];
+    inputModalities?: string[];
     // (undocumented)
     label: string;
     // (undocumented)
@@ -163,7 +192,7 @@ export interface BedrockCachePoint {
 // @public (undocumented)
 export type BedrockContentBlock = {
     text: string;
-} | BedrockImageBlock | BedrockCachePoint | {
+} | BedrockImageBlock | BedrockAudioBlock | BedrockVideoBlock | BedrockCachePoint | {
     reasoningContent: {
         reasoningText: {
             text: string;
@@ -350,6 +379,17 @@ export interface BedrockUsage {
     totalTokens: number;
 }
 
+// @public (undocumented)
+export interface BedrockVideoBlock {
+    // (undocumented)
+    video: {
+        format: string;
+        source: {
+            bytes: string;
+        };
+    };
+}
+
 // @public
 export function buildAnthropicSystemBlocks(systemPrompt: string, compressedSummary: string, cacheTtl?: CacheTtl, stableContext?: string): Array<{
     type: "text";
@@ -524,7 +564,7 @@ export interface CompressorOptions {
 export function computeBackoffMs(attempt: number, policy: RetryPolicy, retryAfterSeconds?: number | null, rand?: () => number): number;
 
 // @public (undocumented)
-export type ContentBlock = TextBlock | ThinkingBlock | RedactedThinkingBlock | ToolUseBlock | ToolResultBlock | ImageBlock | CompactionBlock | ProviderNativeBlock;
+export type ContentBlock = TextBlock | ThinkingBlock | RedactedThinkingBlock | ToolUseBlock | ToolResultBlock | ImageBlock | AudioBlock | VideoBlock | CompactionBlock | ProviderNativeBlock;
 
 // @public
 export interface ContextSection {
@@ -591,6 +631,9 @@ export function ensureLeadingUserMessage(messages: AgentMessage[]): AgentMessage
 export function estimateChatGptCredits(model: string, usage: CompletionUsage, serviceTier?: string): number | undefined;
 
 // @public
+export function estimateMediaTokens(block: AudioBlock | VideoBlock): number;
+
+// @public
 export function estimateUsageCostUsd(pricing: ModelPricing | undefined, tokens: UsageTokens): UsageCostEstimate | undefined;
 
 // @public
@@ -634,6 +677,12 @@ export const FLEX_STREAM_IDLE_TIMEOUT_MS = 900000;
 // @public
 export function formatDelay(ms: number): string;
 
+// @public
+export function forModelMedia(messages: AgentMessage[], support: MediaSupport): AgentMessage[];
+
+// @public
+export function forWireMedia(messages: AgentMessage[], formats: MediaFormats): AgentMessage[];
+
 // @public (undocumented)
 export function freshLatches(): TransportLatches;
 
@@ -648,6 +697,12 @@ export function getFallbackModels(provider: ProviderName): ModelInfo[];
 
 // @public
 export function getMaxOutputTokens(provider: ProviderName, modelId: string): number | undefined;
+
+// @public
+export function getMediaSupport(provider: ProviderName, modelId: string): {
+    audio: boolean;
+    video: boolean;
+};
 
 // @public
 export function getModelPricing(provider: ProviderName, modelId: string): ModelPricing | undefined;
@@ -755,6 +810,9 @@ export function isRetryableError(err: unknown): boolean;
 export function isRetryableStatus(status: number): boolean;
 
 // @public (undocumented)
+export function isTimedMedia(block: ContentBlock): block is AudioBlock | VideoBlock;
+
+// @public (undocumented)
 export function listAvailableBedrockModels(creds: BedrockCredentials): Promise<BedrockModelListResult>;
 
 // @public
@@ -819,6 +877,31 @@ export function mapOpenRouterModelEntry(m: RawOpenRouterModelEntry): ModelInfo;
 export function maxEffortWithThinkingDisabled(modelId: string | null | undefined): ClaudeEffort | null;
 
 // @public
+export type MediaBlock = ImageBlock | AudioBlock | VideoBlock;
+
+// @public
+export function mediaFormat(kind: "audio" | "video", mediaType: string): string | undefined;
+
+// @public
+export interface MediaFormats {
+    // (undocumented)
+    audio?: ReadonlySet<string>;
+    // (undocumented)
+    video?: ReadonlySet<string>;
+}
+
+// @public
+export function mediaFormatsFor(provider: ProviderName, bedrockApi?: string): MediaFormats;
+
+// @public
+export interface MediaSupport {
+    // (undocumented)
+    audio?: boolean;
+    // (undocumented)
+    video?: boolean;
+}
+
+// @public
 export function mergeAdjacentUserMessages(messages: AgentMessage[]): AgentMessage[];
 
 // @public
@@ -870,6 +953,12 @@ export interface ModelClientConfig {
 }
 
 // @public
+export function modelFamilyMedia(modelId: string): {
+    audio: boolean;
+    video: boolean;
+};
+
+// @public
 export function modelFamilySupportsVision(modelId: string): boolean | undefined;
 
 // @public (undocumented)
@@ -909,6 +998,7 @@ export interface ModelInfo {
     supportsThinking?: boolean;
     // (undocumented)
     supportsTools?: boolean;
+    supportsVideo?: boolean;
     // (undocumented)
     supportsVision?: boolean;
 }
@@ -978,7 +1068,7 @@ export function normalizeBedrockStopReason(reason: string, options?: {
 }): ModelStopReason;
 
 // @public
-export function normalizeForProvider(messages: AgentMessage[]): AgentMessage[];
+export function normalizeForProvider(messages: AgentMessage[], media?: MediaFormats): AgentMessage[];
 
 // @public
 export function normalizeModelIdForFallbackLookup(modelId: string): string;
@@ -1011,6 +1101,17 @@ export type OAIContentPart = {
     image_url: {
         url: string;
     };
+} | {
+    type: "input_audio";
+    input_audio: {
+        data: string;
+        format: string;
+    };
+} | {
+    type: "video_url";
+    video_url: {
+        url: string;
+    };
 };
 
 // @public (undocumented)
@@ -1039,6 +1140,9 @@ export interface OAIToolCall {
 }
 
 // @public
+export const OPENAI_MEDIA: MediaFormats;
+
+// @public
 export function openAICompletionUsage(usage: Record<string, unknown> | undefined): CompletionUsage | undefined;
 
 // @public
@@ -1063,6 +1167,9 @@ export class OpenAIToolCallAccumulator {
     // (undocumented)
     push(delta: Record<string, unknown>): void;
 }
+
+// @public
+export const OPENROUTER_MEDIA: MediaFormats;
 
 // @public
 export function openRouterAnchorsToolResults(model: string): boolean;
@@ -1858,6 +1965,20 @@ export interface UsageTokens {
     output?: number;
     serviceTier?: string;
     webSearchRequests?: number;
+}
+
+// @public
+export interface VideoBlock {
+    // (undocumented)
+    name?: string;
+    // (undocumented)
+    source: {
+        type: "base64";
+        media_type: string;
+        data: string;
+    };
+    // (undocumented)
+    type: "video";
 }
 
 // @public

@@ -129,6 +129,20 @@ const searchWorkerBuildOptions = {
   logLevel: "info",
 };
 
+/* What a question-card preview runs on (src/preview-modules.ts, which describes the same two
+   shapes for running unbuilt): modules previews import, and scripts the host runs beside them. */
+const previewRuntimeBuilds = [["esm", ["stage", "models"]], ["iife", ["capture", "encode"]]].map(([format, names]) => ({
+  absWorkingDir: __dirname,
+  entryPoints: names.map((name) => resolve(__dirname, `src/webview/react/preview-runtime/${name}.ts`)),
+  bundle: true,
+  outdir: resolve(__dirname, "out/preview-runtime"),
+  external: ["three", "three/*", "blacksite/*"],
+  format,
+  platform: "browser",
+  target: "es2022",
+  logLevel: "info",
+}));
+
 const markdownPreviewBuildOptions = {
   absWorkingDir: __dirname,
   entryPoints: [resolve(__dirname, "src/webview/react/markdown-preview/mermaid-preview.ts")],
@@ -198,6 +212,7 @@ if (watchMode) {
   await diagramWorkerCtx.watch();
   const searchWorkerCtx = await esbuild.context(searchWorkerBuildOptions);
   await searchWorkerCtx.watch();
+  for (const options of previewRuntimeBuilds) await (await esbuild.context(options)).watch();
   copyWebviewAssets();
   copyMarkdownPreviewAssets();
   copyBundledSkills();
@@ -210,6 +225,7 @@ if (watchMode) {
   await esbuild.build(graphWorkerBuildOptions);
   await esbuild.build(diagramCheckWorkerBuildOptions);
   await esbuild.build(searchWorkerBuildOptions);
+  for (const options of previewRuntimeBuilds) await esbuild.build(options);
   copyWebviewAssets();
   copyMarkdownPreviewAssets();
   copyBundledSkills();

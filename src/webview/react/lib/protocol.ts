@@ -245,9 +245,9 @@ export interface ModelInfo {
   cacheWritePricePerM?: number;
   supportsThinking?: boolean;
   supportsVision?: boolean;
-  /** The catalog reports native audio input. Blacksite still normalizes attached audio through
-      the transcription bridge so the rest of the agent pipeline remains provider-independent. */
+  /** The model takes sound as it is, so attached audio goes to it instead of being transcribed. */
   supportsAudio?: boolean;
+  supportsVideo?: boolean;
   supportsTools?: boolean;
   /** Request parameters the routed model accepts, as reported by the provider catalog
    *  (OpenRouter's `supported_parameters`). Drives which sampling controls the UI offers

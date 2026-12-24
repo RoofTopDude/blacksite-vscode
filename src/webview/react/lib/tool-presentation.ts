@@ -257,11 +257,32 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
       };
     case "browser_screenshot":
       return { label: "Screenshot captured", preview: joinParts([formatBytes(result?.sizeBytes), hostLabel(result?.url), result?.fullPage ? "full page" : "viewport"]), state: "ok", mediaDataUrl: readStr(result?.dataUrl), mediaLabel: hostLabel(result?.url) || "Screenshot preview" };
-    case "ui_preview_render":
+    case "ui_preview_export": {
+      const files = Array.isArray(result?.files) ? result.files as Array<{ path?: unknown; bytes?: unknown }> : [];
       return {
-        label: "UI preview rendered",
+        label: files.length === 1 ? `Saved ${readStr(files[0]!.path).split("/").pop()}` : `Saved ${countLabel(files.length, "file")}`,
         preview: joinParts([
           readNum(result?.width) && readNum(result?.height) ? `${readNum(result.width)}x${readNum(result.height)}` : "",
+          readNum(result?.seconds) !== undefined ? `${readNum(result.seconds)} s` : "",
+          formatBytes(files.reduce((sum, file) => sum + (readNum(file.bytes) ?? 0), 0)),
+        ]),
+        state: result?.ok === false ? "fail" : "ok",
+        ...none,
+      };
+    }
+    case "library_find":
+      return { label: countLabel(readNum(result?.total) ?? 0, "item"), preview: shortText((Array.isArray(result?.items) ? result.items : []).map((item: { title?: unknown }) => readStr(item?.title)).filter(Boolean).join(", "), 100), state: "ok", ...none };
+    case "library_save":
+      return { label: `Kept ${readStr(result?.title) || readStr(result?.name) || "item"}`, preview: joinParts([readStr(result?.kind), result?.created === false ? "updated" : ""]), state: result?.ok === false ? "fail" : "ok", ...none };
+    case "ui_preview_render":
+      return {
+        label: result?.timeline?.kind === "sound" ? "Sound measured" : "UI preview rendered",
+        preview: joinParts([
+          readNum(result?.timeline?.duration) ? `${Number(readNum(result.timeline.duration)!.toFixed(1))} s` : "",
+          Array.isArray(result?.moments) && result.moments.length > 1 ? countLabel(result.moments.length, "moment") : "",
+          Array.isArray(result?.tracks) ? countLabel(result.tracks.length, "track") : "",
+          readNum(result?.width) && readNum(result?.height) ? `${readNum(result.width)}x${readNum(result.height)}` : "",
+          Array.isArray(result?.findings) && result.findings.length ? countLabel(result.findings.length, "finding") : "",
           Array.isArray(result?.previewErrors) && result.previewErrors.length
             ? countLabel(result.previewErrors.length, "runtime error")
             : "sandbox clean",
@@ -929,6 +950,10 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "diagram_read": return { verb: "Reading diagram", target: readStr(data.name) };
     case "diagram_save": return { verb: "Saving diagram", target: readStr(data.name) };
     case "diagram_edit": return { verb: "Editing diagram", target: readStr(data.name) };
+    case "ui_preview_render": return { verb: "Looking at", target: readStr(data.library) || (data.type === "audio" ? "a sound" : data.type === "model" ? "a model" : "a preview") };
+    case "ui_preview_export": return { verb: "Saving", target: base(data.path) };
+    case "library_find": return { verb: "Searching library", target: shortText(data.query || data.kind || "", 40) };
+    case "library_save": return { verb: "Keeping", target: readStr(data.title) || readStr(data.name) };
     case "memory_append": return { verb: "Remembering", target: shortText(data.note, 40) };
     case "memory_search": case "memory_read": return { verb: "Recalling", target: shortText(data.query, 40) };
     case "mcp_call_tool": return { verb: "Calling", target: readStr(data.toolName) };

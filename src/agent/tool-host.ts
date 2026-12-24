@@ -60,10 +60,13 @@ export interface ToolHost {
   // Previews and the browser
   projectCss(): { css: string; origin: string };
   /** Builds and checks a question's previews in place. `reject` says the agent still has a try
-   *  left to fix the broken ones before the question goes ahead without them. */
-  prepareQuestionPreviews(questions: QCardQuestion[]): Promise<{ problems: PreviewProblem[]; reject: boolean }>;
+   *  left to fix the broken ones before the question goes ahead without them. `pictures` holds how
+   *  each looked, per question, by option key; the question's own preview is under "". */
+  prepareQuestionPreviews(questions: QCardQuestion[]): Promise<{ problems: PreviewProblem[]; reject: boolean; pictures: Array<ReadonlyMap<string, string>> }>;
   /** Stops browser tools for the session once the runtime has proved to be missing. */
   noteBrowserResult(result: unknown): void;
+  /** Whether the model can be played or shown a clip of this type, rather than told about it. */
+  takes(kind: "audio" | "video", mediaType: string): boolean;
   browserUnavailable(): boolean;
   hostedSearchRoute(): HostedSearchRoute | undefined;
 

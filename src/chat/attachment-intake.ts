@@ -12,7 +12,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
 import { extractReadableTextFromBytes } from "@blacksite/file-content";
-import type { ImageBlock } from "@blacksite-agent/llm";
+import type { AudioBlock, ImageBlock, MediaBlock, VideoBlock } from "@blacksite-agent/llm";
 import type { AgentSession } from "../agent-session.js";
 import type { AudioTranscriptionSettings, ExtendedSettings } from "./settings-schema.js";
 import type { DatabaseManager } from "../data/database-manager.js";
@@ -102,7 +102,7 @@ export class AttachmentIntake {
   /** Keep the webview's attachment cards useful without exposing reference-store paths or
    * implementation details. The message is a routing preview, not a promise that a provider
    * will accept arbitrary binary data. */
-  private _info(record: PendingAttachmentRecord, supportsVision: boolean): {
+  private _info(record: PendingAttachmentRecord, session: Pick<AgentSession, "supportsVision" | "takes">): {
     id: string;
     name: string;
     byteSize: number;
@@ -114,19 +114,23 @@ export class AttachmentIntake {
     let handling: string;
     switch (record.kind) {
       case "image":
-        handling = supportsVision
+        handling = session.supportsVision
           ? "Shown to the active vision model when sent"
           : settings.visionFallback?.provider && settings.visionFallback.model
             ? `Described by ${settings.visionFallback.provider} vision fallback when sent`
             : "Stored as a reference image; configure Vision fallback for automatic description";
         break;
       case "audio":
-        handling = settings.audioTranscription?.enabled === false
-          ? "Stored as audio reference; transcription is disabled"
-          : "Transcribed to shared text context when sent";
+        handling = this._fits(record, session)
+          ? "Played to the active model when sent"
+          : settings.audioTranscription?.enabled === false
+            ? "Stored as audio reference; transcription is disabled"
+            : "Transcribed to shared text context when sent";
         break;
       case "video":
-        handling = "Stored as reference media; add a transcript or still image for direct analysis";
+        handling = this._fits(record, session)
+          ? "Shown to the active model when sent"
+          : "The agent looks at still pictures from it";
         break;
       case "document":
         handling = "Stored and indexed as a conversation reference";
@@ -164,7 +168,7 @@ export class AttachmentIntake {
     }
     try {
       const result = await this._ingest(session.sessionId, path.basename(target.fsPath), target.fsPath, null);
-      this._host.post({ type: "attachments_added", attachments: [this._info(result, session.supportsVision)] });
+      this._host.post({ type: "attachments_added", attachments: [this._info(result, session)] });
       vscode.window.showInformationMessage(`Blacksite: Attached ${result.name} to the current conversation.`);
     } catch (err) {
       vscode.window.showWarningMessage(`Blacksite: ${err instanceof Error ? err.message : String(err)}`);
@@ -179,7 +183,7 @@ export class AttachmentIntake {
     context: { text?: string; label?: string } | undefined,
     mentions: string[],
     attachmentIds: string[],
-  ): Promise<{ fullContent: string; images: ImageBlock[]; withheld: number; attachmentDocumentIds: string[]; attachmentNames: string[] }> {
+  ): Promise<{ fullContent: string; media: MediaBlock[]; withheld: number; attachmentDocumentIds: string[]; attachmentNames: string[] }> {
     let fullContent = content;
     const mentionBlock = this._mentions(mentions);
     if (mentionBlock) {
@@ -213,7 +217,11 @@ export class AttachmentIntake {
     if (visionFallbackNotes.length) {
       fullContent = `${fullContent}\n\n${visionFallbackNotes.join("\n")}`;
     }
-    const audioNotes = await this._audioNotes(attached);
+    const { clips, clipNotes, rest } = await this._clips(attached, session);
+    if (clipNotes.length) {
+      fullContent = `${fullContent}\n\n${clipNotes.join("\n")}`;
+    }
+    const audioNotes = await this._audioNotes(rest);
     if (audioNotes.length) {
       fullContent = `${fullContent}\n\n${audioNotes.join("\n")}`;
     }
@@ -234,13 +242,54 @@ export class AttachmentIntake {
       .map((a) => a.documentId)
       .filter((id): id is string => Boolean(id));
 
-    return { fullContent, images, withheld, attachmentDocumentIds, attachmentNames };
+    return { fullContent, media: [...images, ...clips], withheld, attachmentDocumentIds, attachmentNames };
   }
 
   /** Byte, pixel and format limits live in vision-image.ts, shared with every other path that
    *  hands the model a picture. */
   private static readonly _VISION_MAX_IMAGES = 8;
   private static readonly _AUDIO_MAX_FILES = 4;
+  /** Sound and video of one message together, in bytes. Every later request of the conversation
+   *  carries them again, and providers cap a whole request at about 20 MB of base64. */
+  private static readonly _CLIPS_MAX_BYTES = 14 * 1024 * 1024;
+
+  private _fits(record: PendingAttachmentRecord, session: Pick<AgentSession, "takes">): boolean {
+    return (record.kind === "audio" || record.kind === "video") && !!record.path
+      && record.byteSize <= AttachmentIntake._CLIPS_MAX_BYTES && session.takes(record.kind, record.mime ?? guessMimeType(record.name));
+  }
+
+  /**
+   * Sound and video the model can take as they are, however many there are, and what is said about
+   * the rest. `rest` is what still needs putting into words: a recording this model cannot hear.
+   */
+  private async _clips(
+    attached: PendingAttachmentRecord[],
+    session: Pick<AgentSession, "takes">,
+  ): Promise<{ clips: Array<AudioBlock | VideoBlock>; clipNotes: string[]; rest: PendingAttachmentRecord[] }> {
+    const clips: Array<AudioBlock | VideoBlock> = [];
+    const clipNotes: string[] = [];
+    const rest: PendingAttachmentRecord[] = [];
+    let room = AttachmentIntake._CLIPS_MAX_BYTES;
+    for (const record of attached) {
+      if (record.kind !== "audio" && record.kind !== "video") { rest.push(record); continue; }
+      if (this._fits(record, session) && record.byteSize <= room) {
+        const data = await fs.promises.readFile(record.path!).catch(() => undefined);
+        if (data) {
+          room -= data.length;
+          clips.push({ type: record.kind, source: { type: "base64", media_type: record.mime ?? guessMimeType(record.name), data: data.toString("base64") }, name: record.name });
+          clipNotes.push(`[Attached ${record.kind}: ${record.name} — included below]`);
+          continue;
+        }
+      }
+      rest.push(record);
+      const file = record.path && this._host.referenceStore?.workspacePath(record.path);
+      if (file) {
+        clipNotes.push(`[Attached ${record.kind}: ${record.name} — not included ${record.kind === "audio" ? "as sound" : "as video"}. `
+          + `ui_preview_render with { "type": "${record.kind}", "content": "${file}" } shows ${record.kind === "audio" ? "its waveform and spectrogram and measures it" : "it as a sheet of pictures, at the seconds given in `at`"}.]`);
+      }
+    }
+    return { clips, clipNotes, rest };
+  }
 
   /**
    * Turn image attachments into vision content blocks. Formats providers reject (BMP, TIFF,
@@ -458,7 +507,7 @@ export class AttachmentIntake {
         failures.push(`${path.basename(uri.fsPath)}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    if (attached.length) this._host.post({ type: "attachments_added", attachments: attached.map((record) => this._info(record, session.supportsVision)) });
+    if (attached.length) this._host.post({ type: "attachments_added", attachments: attached.map((record) => this._info(record, session)) });
     if (failures.length) this._host.post({ type: "attach_error", message: failures.join("; ") });
   }
 
@@ -506,7 +555,7 @@ export class AttachmentIntake {
         failures.push(`${name}: ${err instanceof Error ? err.message : String(err)}`);
       }
     }
-    if (attached.length) this._host.post({ type: "attachments_added", attachments: attached.map((record) => this._info(record, session.supportsVision)) });
+    if (attached.length) this._host.post({ type: "attachments_added", attachments: attached.map((record) => this._info(record, session)) });
     if (failures.length) this._host.post({ type: "attach_error", message: failures.join("; ") });
   }
 

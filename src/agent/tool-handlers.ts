@@ -9,14 +9,13 @@ import { validateBrowserActionUrls } from "../chromium-runner.js";
 import type { ProblemInput } from "../diagnostics-publisher.js";
 import type { JsonOperation } from "../json-pointer.js";
 import { buildDesignDigest, DEFAULT_DIGEST_LIMITS } from "../preview-design-digest.js";
-import { renderPreview } from "../preview-render.js";
 import { describePreviewProblems } from "../question-previews.js";
-import { answerForAgent, describeAnswer, isDrawnPreview, readPreview, readQuestions, toAnswer, validateQuestions, type QCardQuestion, type QuestionAnswer } from "../shared/questions.js";
+import { answerForAgent, describeAnswer, readQuestions, toAnswer, validateQuestions } from "../shared/questions.js";
 import { isMutatingServiceTool } from "../tools/definitions.js";
 import type { ConfirmationRequired } from "@blacksite/local-runtime";
 import type { AgentEvent, AgentSessionOptions } from "./contracts.js";
 import { followUpLane, spawnLane } from "./lanes.js";
-import { recordUiPreferenceFromAnswer } from "./question-card.js";
+import { exportUiPreview, keepVisualChoices, libraryFind, librarySave, renderUiPreview } from "./preview-handlers.js";
 import type { GateOutcome, Payload, ToolCall, ToolHandler, ToolHost } from "./tool-host.js";
 import { isConfirmationRequired, runtimeResultOrError } from "./tool-results.js";
 
@@ -28,7 +27,6 @@ const LIVE_OUTPUT_TYPES: ReadonlySet<string> = new Set(["system.shell", "test.ru
 
 const fail = (error: string): Payload => ({ ok: false, error });
 const text = (value: unknown): string => String(value ?? "");
-const optionalNumber = (value: unknown): number | undefined => (value != null ? Number(value) : undefined);
 const rows = (value: unknown): Payload[] => (Array.isArray(value) ? (value as Payload[]) : []);
 /** The operation within a family: "tickets.update" → "update". */
 const operation = (call: ToolCall): string => call.runtimeType.slice(call.runtimeType.indexOf(".") + 1);
@@ -136,7 +134,7 @@ async function* questionCard(host: ToolHost, { tc, payload }: ToolCall): AsyncGe
   const questions = readQuestions(payload);
   const invalid = validateQuestions(questions);
   if (invalid) return fail(`The question was not shown. ${invalid}`);
-  const { problems, reject } = await host.prepareQuestionPreviews(questions);
+  const { problems, reject, pictures } = await host.prepareQuestionPreviews(questions);
   if (host.signal?.aborted) return fail("Cancelled.");
   if (problems.length && reject) {
     return fail(`The question was not shown, because ${problems.length === 1 ? "a preview does" : `${problems.length} previews do`} not work:\n`
@@ -154,11 +152,12 @@ async function* questionCard(host: ToolHost, { tc, payload }: ToolCall): AsyncGe
       type: "question_card_result", toolCallId: tc.id, answers,
       described: questions.map((question, index) => describeAnswer(question, answers[index]!)),
     };
-    keepVisualChoices(host, questions, answers);
+    // From what the agent wrote: the built copies hold finished bundles, not the source to keep.
+    const kept = keepVisualChoices(host, readQuestions(payload), answers, pictures);
     const unseen = [...problems, ...(("previewProblems" in given && given.previewProblems) || [])];
     return {
       ok: true,
-      answers: questions.map((question, index) => answerForAgent(question, answers[index]!)),
+      answers: questions.map((question, index) => ({ ...answerForAgent(question, answers[index]!), ...(kept[index]?.length ? { keptInLibrary: kept[index] } : {}) })),
       ...(unseen.length ? { previewsNotShown: unseen } : {}),
     };
   } catch (error) {
@@ -168,18 +167,6 @@ async function* questionCard(host: ToolHost, { tc, payload }: ToolCall): AsyncGe
     yield host.setPendingGate(undefined);
     host.saveCheckpoint();
   }
-}
-
-/** Persists any settled *visual* choice before the moment passes. Best-effort: a preference-store
- *  failure must never fail the question the user answered. */
-function keepVisualChoices(host: ToolHost, questions: QCardQuestion[], answers: QuestionAnswer[]): void {
-  const memory = host.opts.memoryProvider;
-  if (!memory?.recordUiPreference) return;
-  questions.forEach((question, i) => {
-    const entry = recordUiPreferenceFromAnswer(question, answers[i]!);
-    if (!entry) return;
-    try { memory.recordUiPreference!(entry); } catch { /* preference memory is an optimisation */ }
-  });
 }
 
 const designTokens: ToolHandler = (host, { payload }) => {
@@ -216,26 +203,6 @@ const designTokens: ToolHandler = (host, { payload }) => {
     fontStacks: digest.fontStacks,
     totals: digest.totals,
   };
-};
-
-const renderUiPreview: ToolHandler = async (host, { payload }) => {
-  const runner = host.opts.browserRunner;
-  if (!runner || host.browserUnavailable()) {
-    return fail("The local browser runtime is unavailable, so previews cannot be rendered for checking. "
-      + "Author the preview conservatively and tell the user it could not be verified.");
-  }
-  const preview = readPreview(payload);
-  if (!preview) return fail("Nothing to render: give `type` and `content`, or `mount`.");
-  if (isDrawnPreview(preview)) {
-    return fail(`A ${preview.type} preview is drawn by the card itself, so there is nothing to render here. Put it straight on the question; it is checked before the card is shown.`);
-  }
-  const rendered = await renderPreview(runner, {
-    ...preview,
-    height: optionalNumber(payload["height"]),
-    settleMs: optionalNumber(payload["settleMs"]),
-  }, { workspaceRoot: host.opts.workspaceRoot, projectCss: host.projectCss().css, signal: host.signal });
-  host.noteBrowserResult(rendered);
-  return rendered;
 };
 
 // ── Browser and web research ────────────────────────────────────────────────────────────────
@@ -350,6 +317,9 @@ const OPERATIONS: Readonly<Record<string, ToolHandler>> = {
   "ui.question_card": questionCard,
   "ui.design_tokens": designTokens,
   "ui.preview_render": renderUiPreview,
+  "ui.preview_export": exportUiPreview,
+  "library.find": libraryFind,
+  "library.save": librarySave,
   "editor.apply_edit": applyEdit,
   "editor.apply_edit_batch": applyEditBatch,
   "editor.rename_path": movePath,

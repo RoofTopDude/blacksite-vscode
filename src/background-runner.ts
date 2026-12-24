@@ -2,14 +2,14 @@ import * as vscode from "vscode";
 import type { AgentSession, AgentEvent, TurnOrigin } from "./agent-session.js";
 import type { PlanRunView } from "./plans/plan-run-model.js";
 import { presentRun } from "./plans/run-status-text.js";
-import type { ImageBlock } from "@blacksite-agent/llm";
+import type { MediaBlock } from "@blacksite-agent/llm";
 import type { RequestMode } from "./request-modes.js";
 
 export interface RunOptions {
   title?: string;
   cancellable?: boolean;
-  /** User-attached images to include in the user turn as vision blocks. */
-  images?: ImageBlock[];
+  /** Pictures, sounds and videos the user attached, for the model to see and hear in its turn. */
+  media?: MediaBlock[];
   requestMode?: RequestMode;
   /** Checkpoint continuation keeps the profile that was active when the run paused. */
   preserveRequestMode?: boolean;
@@ -155,7 +155,7 @@ export class BackgroundRunner {
 
           let iteration = 0;
           for await (const event of session.send(userContent, {
-            images: options.images,
+            media: options.media,
             requestMode: options.requestMode,
             preserveRequestMode: options.preserveRequestMode,
             userText: options.userText,

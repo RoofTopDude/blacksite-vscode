@@ -75,6 +75,18 @@ const IMAGE_MEDIA_TYPES: Record<string, string> = {
 /** Refuse to inline an image larger than this as a data URL — base64 of a huge image is a
     context-budget disaster and providers reject oversized image blocks anyway. */
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** Files the previews can show or play, so an agent that tried to read one knows what will. */
+const PREVIEWED_FILES: Record<string, RegExp> = {
+  audio: /\.(?:mp3|wav|ogg|oga|opus|flac|m4a|aac)$/i,
+  video: /\.(?:mp4|webm|mov|m4v)$/i,
+  model: /\.(?:glb|fbx|stl|ply)$/i,
+};
+
+function mediaHint(relativePath: string): string {
+  const type = Object.keys(PREVIEWED_FILES).find((kind) => PREVIEWED_FILES[kind]!.test(relativePath));
+  return type ? ` ui_preview_render takes it as {"type":"${type}","content":"${relativePath}"}.` : "";
+}
+
 const EXCLUDED_DIRS = new Set(["node_modules", ".git", "dist", "out", ".next", "__pycache__", ".venv", "venv", "coverage", ".turbo", ".cache"]);
 
 /** Directory-exclusion knobs shared by file_glob and file_search. `includeExcluded` opens up
@@ -415,7 +427,7 @@ export function readFile(
 
     const { lines, totalLines, binary, encoding, bom, longLinesTruncated } = readLineWindow(resolved, requestedOffset, requestedLimit, maxLineChars);
     if (binary) {
-      return { ok: false, error: `${relativePath} appears to be a binary file (contains NUL bytes) — it has no readable text content.` };
+      return { ok: false, error: `${relativePath} appears to be a binary file (contains NUL bytes) — it has no readable text content.${mediaHint(relativePath)}` };
     }
 
     const startLine = totalLines === 0 ? 0 : requestedOffset;

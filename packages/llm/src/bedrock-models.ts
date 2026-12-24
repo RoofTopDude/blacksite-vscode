@@ -6,7 +6,7 @@
 
 import type { BedrockCredentials } from "./bedrock-types.js";
 import { signBedrockRequest } from "./bedrock-client.js";
-import { getContextLength, getMaxOutputTokens, getModelPricing, modelFamilySupportsVision, type ModelInfo } from "./model-fetcher.js";
+import { getContextLength, getMaxOutputTokens, getModelPricing, modelFamilyMedia, modelFamilySupportsVision, type ModelInfo } from "./model-fetcher.js";
 import { supportsThinking } from "./thinking-modes.js";
 
 const BEDROCK_CONTROL_TIMEOUT_MS = 30_000;
@@ -21,6 +21,8 @@ export interface BedrockAvailableModel {
   providerName: string;
   source: BedrockAvailableModelSource;
   modalities: string[];
+  /** What the model takes in, as AWS lists it: TEXT, IMAGE, AUDIO, VIDEO. */
+  inputModalities?: string[];
   inferenceTypes: string[];
   customizationsSupported: string[];
   responseStreamingSupported?: boolean;
@@ -117,6 +119,7 @@ function mapFoundationModel(summary: Record<string, unknown>): BedrockAvailableM
     providerName,
     source: "foundation_model",
     modalities,
+    inputModalities,
     inferenceTypes: stringArrayValue(summary["inferenceTypesSupported"]),
     customizationsSupported: stringArrayValue(summary["customizationsSupported"]),
     responseStreamingSupported: booleanValue(summary["responseStreamingSupported"]),
@@ -167,6 +170,7 @@ function enrichInferenceProfiles(
     return {
       ...model,
       providerName: model.providerName || foundation.providerName,
+      inputModalities: foundation.inputModalities,
       responseStreamingSupported: foundation.responseStreamingSupported,
       customizationsSupported: foundation.customizationsSupported,
     };
@@ -325,6 +329,7 @@ export async function listAvailableBedrockModels(creds: BedrockCredentials): Pro
 export function bedrockModelsToModelInfo(models: BedrockAvailableModel[]): ModelInfo[] {
   return models.map((model) => {
     const contextModelId = model.foundationModelId || model.id;
+    const family = modelFamilyMedia(contextModelId);
     // Priced under the id that is called, because the id names the routing and so the regional
     // premium. An application inference profile is an opaque ARN, so it is priced as the
     // foundation model it wraps: before, a session on one had no cost at all.
@@ -348,6 +353,8 @@ export function bedrockModelsToModelInfo(models: BedrockAvailableModel[]): Model
       supportsThinking: supportsThinking(contextModelId),
       // Converse takes images for every vision family, not only Claude (Nova, Llama 4, Pixtral).
       supportsVision: modelFamilySupportsVision(contextModelId) ?? false,
+      supportsAudio: family.audio || !!model.inputModalities?.includes("AUDIO"),
+      supportsVideo: family.video || !!model.inputModalities?.includes("VIDEO"),
       supportsTools: true,
       source: "api" as const,
     };

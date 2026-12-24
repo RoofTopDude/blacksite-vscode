@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "829e997380661034",
+    "bodySha256": "38c2a5acd36dbdc6",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -89,9 +89,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "7eb838fd47089c12"
+        "sha256": "e68afee299704554"
       },
       "tool_choice": "auto",
       "stream": true,

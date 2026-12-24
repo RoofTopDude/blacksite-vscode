@@ -26,28 +26,34 @@ export interface BrowserRunner {
   available?(): boolean;
   readonly managedApprovals?: boolean;
   /**
-   * Render one host-served loopback document in isolation and screenshot it. Optional: a runner
-   * without it (the companion bridge, test fakes) falls back to the generic dispatch sequence.
+   * Open one host-served loopback document in isolation and work with it for as long as `use` runs:
+   * one look at a preview, several, or a video put together frame by frame. Throws what `use`
+   * throws. Optional: a runner without it (the companion bridge, test fakes) falls back to the
+   * generic dispatch sequence.
    */
-  renderDocument?(request: DocumentRenderRequest, signal?: AbortSignal): Promise<DocumentRenderResult>;
+  withDocument?<T>(request: DocumentRequest, use: (document: DocumentPage) => Promise<T>, signal?: AbortSignal): Promise<T>;
 }
 
-export interface DocumentRenderRequest {
+export interface DocumentRequest {
   /** A loopback URL the host itself is serving. Anything else is refused. */
   url: string;
   width: number;
   height: number;
-  /** Milliseconds to wait after load before capturing. */
-  settleMs: number;
-  /** Optional expression evaluated in the page just before capture; its value is returned. */
-  inspect?: string;
+  /** Stop the document's clock before it loads, so time only passes when `advance` says so. */
+  holdClock?: boolean;
 }
 
-export interface DocumentRenderResult {
-  ok: boolean;
-  dataUrl?: string;
-  inspected?: unknown;
-  error?: string;
+/** One isolated document, as the host drives it. */
+export interface DocumentPage {
+  /** Call a function on the document's `window`, named by path ("__capture.sheet"). */
+  call(name: string, argument?: unknown): Promise<unknown>;
+  /** Evaluate an expression in the document, or in the one frame it hosts. */
+  evaluate(expression: string, where?: "document" | "frame"): Promise<unknown>;
+  screenshot(options?: { type?: "png" | "jpeg"; quality?: number }): Promise<Buffer>;
+  resize(width: number, height: number): Promise<void>;
+  /** Let this much of a held clock pass, animations included. */
+  advance(milliseconds: number): Promise<void>;
+  wait(milliseconds: number): Promise<void>;
 }
 
 export interface BrowserDispatchScope {
@@ -1428,7 +1434,7 @@ export class ChromiumRunner implements BrowserRunner {
   private _rendersInFlight = 0;
 
   /**
-   * Render a host-served loopback document and screenshot it, outside the agent's browser session.
+   * Work with a host-served loopback document outside the agent's browser session.
    *
    * Preview rendering used to be driven through `dispatch` against the agent's own page, and that
    * failed in three separate ways. The resize ran while the page was still on about:blank, which
@@ -1446,15 +1452,15 @@ export class ChromiumRunner implements BrowserRunner {
    * Headless also means no window opens and takes focus on every render, which on macOS pulled
    * the user out of the editor.
    */
-  async renderDocument(request: DocumentRenderRequest, signal?: AbortSignal): Promise<DocumentRenderResult> {
+  async withDocument<T>(request: DocumentRequest, use: (document: DocumentPage) => Promise<T>, signal?: AbortSignal): Promise<T> {
     let origin: string;
     try {
       origin = new URL(request.url).origin;
     } catch {
-      return { ok: false, error: "Render target is not a valid URL." };
+      throw new Error("Render target is not a valid URL.");
     }
-    if (!isLoopbackOrigin(origin)) return { ok: false, error: "Only host-served loopback documents can be rendered." };
-    if (signal?.aborted) return { ok: false, error: "Render cancelled." };
+    if (!isLoopbackOrigin(origin)) throw new Error("Only host-served loopback documents can be rendered.");
+    if (signal?.aborted) throw new BrowserActionCancelledError();
 
     this._rendersInFlight += 1;
     if (this._renderIdleTimer) clearTimeout(this._renderIdleTimer);
@@ -1477,15 +1483,18 @@ export class ChromiumRunner implements BrowserRunner {
       await context.routeWebSocket("**/*", (socket) => { void socket.close({ code: 1008, reason: "No network in previews" }); });
       if (signal?.aborted) throw new BrowserActionCancelledError();
       const page = await context.newPage();
+      if (request.holdClock) {
+        await page.clock.install({ time: 0 });
+        await page.clock.pauseAt(1);
+      }
       await page.goto(request.url, { waitUntil: "load", timeout: 30_000 });
-      if (request.settleMs > 0) await page.waitForTimeout(request.settleMs);
-      const inspected = request.inspect ? await page.evaluate(request.inspect).catch(() => undefined) : undefined;
-      const buffer = await page.screenshot({ type: "png", timeout: 20_000 });
+      const result = await use(new IsolatedDocument(page, signal));
       if (signal?.aborted) throw new BrowserActionCancelledError();
-      return { ok: true, dataUrl: `data:image/png;base64,${buffer.toString("base64")}`, inspected };
+      return result;
     } catch (error) {
-      if (signal?.aborted || error instanceof BrowserActionCancelledError) return { ok: false, error: "Render cancelled." };
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      // Aborting closes the context under whatever was running, which fails with its own words.
+      if (signal?.aborted) throw new BrowserActionCancelledError();
+      throw error;
     } finally {
       signal?.removeEventListener("abort", onAbort);
       await context?.close().catch(() => undefined);
@@ -1550,5 +1559,70 @@ export class ChromiumRunner implements BrowserRunner {
     this._browser = null;
     this._telemetry = [];
     this._telemetrySequence = 0;
+  }
+}
+
+/** Moves every CSS and Web animation in the frame to where a held clock says it should be: the
+ *  clock stops timers and animation frames, but the browser runs these itself. */
+const HOLD_ANIMATIONS = `(function (elapsed) {
+  var held = window.__heldAnimations = window.__heldAnimations || { now: 0, started: new Map() };
+  document.getAnimations().forEach(function (animation) {
+    if (!(animation.timeline instanceof DocumentTimeline)) return;
+    if (!held.started.has(animation)) { held.started.set(animation, held.now); animation.pause(); }
+  });
+  held.now += elapsed;
+  held.started.forEach(function (since, animation) { animation.currentTime = held.now - since; });
+})`;
+/** How finely held animations are stepped: one that begins part-way is at most this far out. */
+const HELD_STEP_MS = 100;
+
+class IsolatedDocument implements DocumentPage {
+  constructor(private readonly page: Page, private readonly signal?: AbortSignal) {}
+
+  private check(): void {
+    if (this.signal?.aborted) throw new BrowserActionCancelledError();
+  }
+
+  async call(name: string, argument?: unknown): Promise<unknown> {
+    this.check();
+    return this.page.evaluate(([path, value]) => {
+      const steps = (path as string).split(".");
+      let owner: unknown = globalThis;
+      for (const step of steps.slice(0, -1)) owner = (owner as Record<string, unknown>)[step];
+      return (owner as Record<string, (input: unknown) => unknown>)[steps[steps.length - 1]!]!(value);
+    }, [name, argument] as const);
+  }
+
+  async evaluate(expression: string, where: "document" | "frame" = "document"): Promise<unknown> {
+    this.check();
+    if (where === "document") return this.page.evaluate(expression);
+    const frame = this.page.frames().find((candidate) => candidate.parentFrame() === this.page.mainFrame());
+    if (!frame) throw new Error("The document hosts no frame.");
+    return frame.evaluate(expression);
+  }
+
+  async screenshot(options: { type?: "png" | "jpeg"; quality?: number } = {}): Promise<Buffer> {
+    this.check();
+    return this.page.screenshot({ type: options.type ?? "png", ...(options.quality ? { quality: options.quality } : {}), timeout: 20_000 });
+  }
+
+  async resize(width: number, height: number): Promise<void> {
+    this.check();
+    await this.page.setViewportSize({ width, height });
+  }
+
+  async advance(milliseconds: number): Promise<void> {
+    await this.evaluate(`${HOLD_ANIMATIONS}(0)`, "frame");
+    for (let left = milliseconds; left > 0; left -= HELD_STEP_MS) {
+      const step = Math.min(left, HELD_STEP_MS);
+      this.check();
+      await this.page.clock.runFor(step);
+      await this.evaluate(`${HOLD_ANIMATIONS}(${step})`, "frame");
+    }
+  }
+
+  async wait(milliseconds: number): Promise<void> {
+    await this.page.waitForTimeout(milliseconds);
+    this.check();
   }
 }

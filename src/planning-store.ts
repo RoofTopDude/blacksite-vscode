@@ -1,6 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as vscode from "vscode";
+import { Library } from "./library/library.js";
 import { PlanDocStore, MAX_DOC_BODY } from "./plan-doc-store.js";
 import { atomicWriteJson, ensureDir, readJsonDocument } from "./shared/durable-file.js";
 import { newId, nowIso } from "./shared/identifiers.js";
@@ -21,6 +22,7 @@ const MAX_PROMPT_CHARS = 12_000;
 // breadcrumb below) — no further version bump needed, older documents load fine without migration.
 const MAX_BLOCKS = 8;
 const MAX_BLOCK_LABEL = 120;
+const MAX_BLOCK_LIBRARY = 24;
 const MAX_BLOCK_BODY = 1_200;
 const MIN_MAX_ITERATIONS = 2;
 const MAX_MAX_ITERATIONS = 6;
@@ -43,7 +45,7 @@ export type PlanComplexity = "small" | "medium" | "large";
  *  carry a block this set didn't anticipate. */
 export type PlanBlockKind =
   | "findings" | "open_questions" | "options_considered" | "deliverables"
-  | "rollout_plan" | "rollback_plan" | "custom";
+  | "rollout_plan" | "rollback_plan" | "storyboard" | "custom";
 
 /**
  * A modular, freeform content block attached to a plan or a phase — how a plan is "assembled"
@@ -58,6 +60,8 @@ export interface PlanBlock {
    *  "custom" blocks, which otherwise have nothing to distinguish them from one another. */
   label?: string;
   body: string;
+  /** Names of library items (src/library) drawn with the block: a mock-up, the shots of a scene. */
+  library?: string[];
   updatedAt: string;
 }
 
@@ -418,21 +422,34 @@ function normalizeBlockKind(value: unknown): PlanBlockKind {
       return "rollout_plan";
     case "rollback_plan": case "rollback": case "backout": case "backout_plan":
       return "rollback_plan";
+    case "storyboard": case "story_board": case "shots": case "shot_list": case "mockup": case "mockups":
+      return "storyboard";
     default:
       return "custom";
   }
+}
+
+/** The library items a block names, with or without the `library/` they are imported by. */
+function blockLibrary(value: unknown): string[] | undefined {
+  const names = (Array.isArray(value) ? value : [value]).flatMap((entry) => {
+    const name = cleanText(entry, 120).replace(/^library\//, "");
+    return name ? [name] : [];
+  });
+  return names.length ? [...new Set(names)].slice(0, MAX_BLOCK_LIBRARY) : undefined;
 }
 
 function normalizePlanBlock(value: unknown, id: string, timestamp: string): PlanBlock | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   const body = cleanParagraph(record.body, MAX_BLOCK_BODY);
-  if (!body) return null;
+  const library = blockLibrary(record.library);
+  if (!body && !library) return null;
   return {
     id,
     kind: normalizeBlockKind(record.kind),
     label: cleanText(record.label, MAX_BLOCK_LABEL) || undefined,
     body,
+    ...(library ? { library } : {}),
     updatedAt: timestamp,
   };
 }
@@ -654,12 +671,14 @@ function normalizeStoredBlock(value: unknown): PlanBlock | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   const body = cleanParagraph(record.body, MAX_BLOCK_BODY);
-  if (!body) return null;
+  const library = blockLibrary(record.library);
+  if (!body && !library) return null;
   return {
     id: typeof record.id === "string" && record.id.trim() ? record.id.trim() : newId("plan_block"),
     kind: normalizeBlockKind(record.kind),
     label: cleanText(record.label, MAX_BLOCK_LABEL) || undefined,
     body,
+    ...(library ? { library } : {}),
     updatedAt: typeof record.updatedAt === "string" && record.updatedAt ? record.updatedAt : nowIso(),
   };
 }
@@ -1110,7 +1129,8 @@ function linkTodoToPlan(plan: TaskPlan | undefined, phaseId: string | undefined,
 
 /** Display label for a block — its label override, or the kind title-cased. */
 function blockDisplayLabel(block: PlanBlock): string {
-  return block.label || block.kind.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const label = block.label || block.kind.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return block.library ? `${label} (${block.library.map((name) => `library/${name}`).join(", ")})` : label;
 }
 
 function formatPlanStatusIndexForPrompt(plan: TaskPlan): string {
@@ -1263,9 +1283,9 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
   async dispatch(op: string, payload: Record<string, unknown>, ctx: PlanningProviderContext): Promise<Record<string, unknown>> {
     switch (op) {
       case "create":
-        return this.createPlan(payload, ctx);
+        return this.withLibraryNotice(payload, this.createPlan(payload, ctx));
       case "update":
-        return this.updatePlan(payload, ctx);
+        return this.withLibraryNotice(payload, this.updatePlan(payload, ctx));
       case "list":
         return this.listPlans(payload);
       case "todoCreate":
@@ -1675,6 +1695,18 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
     }
     this.write(document);
     return document;
+  }
+
+  /** Say which library items a plan was just given do not exist, instead of drawing nothing there. */
+  private withLibraryNotice(payload: Record<string, unknown>, result: Record<string, unknown>): Record<string, unknown> {
+    if (result.ok !== true) return result;
+    const phases = [payload.phases, payload.addPhases].flatMap((list) => (Array.isArray(list) ? list : [])) as Array<Record<string, unknown> | null>;
+    const blocks = [payload.blocks, payload.phaseBlocks, ...phases.map((phase) => phase?.blocks)].flatMap((list) => (Array.isArray(list) ? list : [])) as Array<Record<string, unknown> | null>;
+    const names = [...new Set(blocks.flatMap((block) => blockLibrary(block?.library) ?? []))];
+    if (!names.length) return result;
+    const library = new Library(this._workspaceRoot);
+    const missing = names.filter((name) => !library.read(name));
+    return missing.length ? { ...result, libraryNotice: `Not in the library, so the plan cannot show ${missing.length === 1 ? "it" : "them"}: ${missing.join(", ")}. Keep it with library_save under that name, or name an item library_find lists.` } : result;
   }
 
   private createPlan(payload: Record<string, unknown>, ctx: PlanningProviderContext): Record<string, unknown> {

@@ -2,6 +2,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { createRequire } from "module";
 import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
+import { missingModuleHint, noModulesUsed, previewModuleNotes, previewModulesPlugin, type PreviewModulesUsed } from "./preview-modules.js";
 
 /**
  * Compiles a question-card preview out of the project's *real* component source.
@@ -68,6 +69,8 @@ export interface PreviewBuildResult {
   /** Files whose contents were overlaid, for reporting back to the agent. */
   patchedFiles?: string[];
   warnings?: string[];
+  /** The preview imports `blacksite/stage`, so it can be looked at one moment at a time. */
+  timed?: boolean;
 }
 
 const SOURCE_LOADERS: Record<string, string> = {
@@ -87,10 +90,10 @@ const VISUAL_ASSET_LOADERS: Record<string, import("esbuild").Loader> = {
   ".bmp": "dataurl",
   ".woff": "dataurl", ".woff2": "dataurl", ".ttf": "dataurl", ".otf": "dataurl",
   ".eot": "dataurl",
-  ".mp3": "dataurl", ".wav": "dataurl", ".ogg": "dataurl", ".mp4": "dataurl",
-  ".webm": "dataurl",
+  ".mp3": "dataurl", ".wav": "dataurl", ".ogg": "dataurl", ".flac": "dataurl", ".m4a": "dataurl",
+  ".aac": "dataurl", ".opus": "dataurl", ".mp4": "dataurl", ".webm": "dataurl", ".mov": "dataurl",
   ".glb": "dataurl", ".gltf": "dataurl", ".obj": "dataurl", ".fbx": "dataurl",
-  ".stl": "dataurl", ".hdr": "dataurl", ".exr": "dataurl", ".ktx2": "dataurl",
+  ".stl": "dataurl", ".ply": "dataurl", ".hdr": "dataurl", ".exr": "dataurl", ".ktx2": "dataurl",
   ".basis": "dataurl", ".dds": "dataurl", ".wasm": "dataurl",
   ".glsl": "text", ".vert": "text", ".frag": "text", ".wgsl": "text",
 };
@@ -98,17 +101,33 @@ const VISUAL_ASSET_LOADERS: Record<string, import("esbuild").Loader> = {
 /** A preview is copied through the extension host, webview bridge, comparison panel, and iframe.
  *  Bounding the self-contained payload prevents one unoptimised model/texture or dependency graph
  *  from multiplying into hundreds of MB and taking down VS Code's renderer process. */
-const MAX_PREVIEW_BUNDLE_CHARS = 4 * 1024 * 1024;
+const MAX_PREVIEW_CODE_CHARS = 4 * 1024 * 1024;
+/** Models, sounds and textures are what a preview is there to show, and a preview often holds
+ *  several of them, so they have room of their own. */
+const MAX_PREVIEW_ASSET_CHARS = 16 * 1024 * 1024;
 
 /** stdin name for authored `code`; build errors are reported against it as "code". */
 const AUTHORED_PREVIEW_FILE = "__blacksite_authored_preview__.tsx";
 
-function previewBundleSizeError(js: string, css = ""): string | null {
-  const total = js.length + css.length;
-  if (total <= MAX_PREVIEW_BUNDLE_CHARS) return null;
-  return `Preview bundle is ${(total / 1024 / 1024).toFixed(1)} MB, above the 4 MB sandbox budget. `
-    + "Import a smaller/browser-focused entry, optimise large textures/models, or use procedural visuals; "
-    + "the limit prevents the preview payload from exhausting VS Code's renderer memory.";
+const megabytes = (chars: number): string => `${(chars / 1024 / 1024).toFixed(1)} MB`;
+
+function previewBundleSizeError(js: string, css: string | undefined, metafile: import("esbuild").Metafile | undefined): string | null {
+  const total = js.length + (css?.length ?? 0);
+  if (total <= MAX_PREVIEW_CODE_CHARS) return null;
+  const assets = Object.entries(metafile?.inputs ?? {})
+    .filter(([file]) => VISUAL_ASSET_LOADERS[path.extname(file).toLowerCase()] === "dataurl")
+    // Base64 is a third longer than the file.
+    .map(([file, { bytes }]) => ({ file, chars: Math.ceil(bytes / 3) * 4 }))
+    .sort((a, b) => b.chars - a.chars);
+  const held = assets.reduce((sum, { chars }) => sum + chars, 0);
+  if (held > MAX_PREVIEW_ASSET_CHARS) {
+    return `The files this preview carries come to ${megabytes(held)}, above the ${megabytes(MAX_PREVIEW_ASSET_CHARS)} it may hold: `
+      + `${assets.slice(0, 4).map(({ file, chars }) => `${file} (${megabytes(chars)})`).join(", ")}. `
+      + "Use smaller copies for the preview (lower texture sizes, a shorter or compressed sound), or show fewer at once.";
+  }
+  if (total - held <= MAX_PREVIEW_CODE_CHARS) return null;
+  return `The preview's code is ${megabytes(total - held)}, above the ${megabytes(MAX_PREVIEW_CODE_CHARS)} it may hold. `
+    + "Import a smaller or browser-focused entry; the limit keeps previews from exhausting VS Code's renderer memory.";
 }
 
 /** Rejects entries and patch targets outside the workspace. A preview build reads and compiles
@@ -162,8 +181,8 @@ function applyPatch(contents: string, patch: PreviewPatch): string | null {
 /**
  * The module that renders the named export into the preview document.
  *
- * `entrySpecifier` must be workspace-relative with forward slashes: an absolute Windows path in an
- * import specifier reads as a URL scheme (`C:`) and fails to resolve.
+ * `entrySpecifier` must be relative: an absolute Windows path in an import specifier reads as a URL
+ * scheme (`C:`) and fails to resolve.
  */
 function buildHarness(entrySpecifier: string, mount: PreviewMount, renderer: "react" | "dom"): string {
   const importPath = JSON.stringify(entrySpecifier);
@@ -176,11 +195,14 @@ function buildHarness(entrySpecifier: string, mount: PreviewMount, renderer: "re
   if (renderer === "dom") {
     return [
       `import * as mod from ${importPath};`,
+      // A module that exports nothing is a preview in itself: importing it has already run it.
+      ...(mount.export ? [] : [`if (Object.keys(mod).length) {`]),
       `const candidate = mod[${exportName}];`,
       `if (typeof candidate !== "function") throw new Error("Preview entry has no callable export " + ${exportName} + ${exportsList});`,
       `const host = document.createElement("div");`,
       `document.body.appendChild(host);`,
       `candidate(host, ${props});`,
+      ...(mount.export ? [] : ["}"]),
     ].join("\n");
   }
   return [
@@ -328,7 +350,7 @@ function excerptAround(lineText: string, column: number): string {
  * the agent looking for a package problem. Now a missing module gets that advice, a syntax error
  * gets its line, column and the text around it, and the authored entry is called `code`.
  */
-function describeBuildFailure(err: unknown, prefix: string, authoredFile?: string): string {
+function describeBuildFailure(err: unknown, prefix: string, workspaceRoot: string, used: PreviewModulesUsed, authoredFile?: string): string {
   const errors = (err as { errors?: import("esbuild").Message[] } | null)?.errors;
   if (!Array.isArray(errors) || errors.length === 0) {
     return `${prefix}: ${err instanceof Error ? err.message : String(err)}`;
@@ -341,9 +363,9 @@ function describeBuildFailure(err: unknown, prefix: string, authoredFile?: strin
     return `${file}:${location.line}:${location.column}: ${error.text}${near}`;
   });
   if (errors.length > 3) described.push(`(${errors.length - 3} more error${errors.length - 3 === 1 ? "" : "s"})`);
-  const unresolved = errors.some((error) => error.text.startsWith("Could not resolve"));
+  const unresolved = errors.filter((error) => error.text.startsWith("Could not resolve")).map((error) => error.text).join("\n");
   const hint = unresolved
-    ? "Imported packages must already be installed in this workspace dependency context; in a monorepo, set `resolveFrom` to the app/package that owns them."
+    ? missingModuleHint(workspaceRoot, used, unresolved) ?? "Imported packages must already be installed in this workspace dependency context; in a monorepo, set `resolveFrom` to the app/package that owns them."
     : "Fix the code at that location and try again. Preview code is compiled as TypeScript with JSX, so an object key containing \"-\" must be quoted (style={{ \"--accent\": \"red\" }}).";
   return `${prefix}:\n${described.join("\n")}\n${hint}`;
 }
@@ -440,6 +462,7 @@ export async function buildCodePreview(
 
   const exportsComponent = /\bexport\s+default\b/.test(code);
   const fallback = reactFallback(resolved.dir);
+  const used = noModulesUsed();
   try {
     const result = await esbuild.build({
       absWorkingDir: workspaceRoot,
@@ -451,7 +474,7 @@ export async function buildCodePreview(
         sourcefile: exportsComponent ? "preview-harness.tsx" : AUTHORED_PREVIEW_FILE,
       },
       nodePaths: fallback ? [fallback] : [],
-      metafile: !!fallback,
+      metafile: true,
       bundle: true,
       write: false,
       outfile: path.join(workspaceRoot, "__blacksite_code_preview__.js"),
@@ -464,15 +487,16 @@ export async function buildCodePreview(
       loader: VISUAL_ASSET_LOADERS,
       define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
       logLevel: "silent",
-      plugins: [workspaceBoundaryPlugin(workspaceRoot), ...(exportsComponent ? [authoredModulePlugin(code, resolved.dir)] : [])],
+      plugins: [workspaceBoundaryPlugin(workspaceRoot), previewModulesPlugin(workspaceRoot, resolved.dir, used), ...(exportsComponent ? [authoredModulePlugin(code, resolved.dir)] : [])],
     });
     const js = result.outputFiles?.find((file) => file.path.endsWith(".js"));
     const css = result.outputFiles?.find((file) => file.path.endsWith(".css"));
     if (!js) return { ok: false, error: "Preview code build produced no JavaScript output." };
-    const sizeError = previewBundleSizeError(js.text, css?.text);
+    const sizeError = previewBundleSizeError(js.text, css?.text, result.metafile);
     if (sizeError) return { ok: false, error: sizeError };
     const warnings = [
       ...reactFallbackWarning(result.metafile, workspaceRoot, fallback),
+      ...previewModuleNotes(used),
       ...(result.warnings ?? []).slice(0, 5).map((warning) => warning.text),
     ];
     return {
@@ -480,9 +504,10 @@ export async function buildCodePreview(
       code: js.text,
       css: css?.text,
       ...(warnings.length ? { warnings } : {}),
+      ...(used.stage ? { timed: true } : {}),
     };
   } catch (err) {
-    return { ok: false, error: describeBuildFailure(err, "Preview code build failed", AUTHORED_PREVIEW_FILE) };
+    return { ok: false, error: describeBuildFailure(err, "Preview code build failed", workspaceRoot, used, AUTHORED_PREVIEW_FILE) };
   }
 }
 
@@ -559,21 +584,23 @@ export async function buildMountPreview(
     },
   };
 
-  // Relative, forward-slashed, and explicitly "./"-prefixed so esbuild resolves it as a path
-  // rather than as a bare package specifier.
-  const entrySpecifier = `./${path.relative(workspaceRoot, entryPath).split(path.sep).join("/")}`;
+  // Explicitly "./"-prefixed so esbuild resolves it as a path rather than as a package, and from
+  // the entry's own folder, so the harness around it gets the same React the entry does.
+  const entrySpecifier = `./${path.basename(entryPath)}`;
 
-  const fallback = reactFallback(workspaceRoot);
+  // The entry's own package is where its dependencies are, which in a monorepo is not the root.
+  const fallback = reactFallback(path.dirname(entryPath));
+  const used = noModulesUsed();
   try {
     const result = await esbuild.build({
       absWorkingDir: workspaceRoot,
       stdin: {
         contents: buildHarness(entrySpecifier, mount, renderer),
-        resolveDir: workspaceRoot,
+        resolveDir: path.dirname(entryPath),
         loader: "js",
       },
       nodePaths: fallback ? [fallback] : [],
-      metafile: !!fallback,
+      metafile: true,
       bundle: true,
       write: false,
       // Named so the in-memory outputs have real extensions to distinguish JS from extracted CSS —
@@ -591,7 +618,7 @@ export async function buildMountPreview(
       define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
       logLevel: "silent",
       // The boundary runs first so a patched overlay can never stand in for an outside file.
-      plugins: [workspaceBoundaryPlugin(workspaceRoot), overlayPlugin],
+      plugins: [workspaceBoundaryPlugin(workspaceRoot), previewModulesPlugin(workspaceRoot, path.dirname(entryPath), used), overlayPlugin],
     });
 
     const js = result.outputFiles?.find((file) => file.path.endsWith(".js"));
@@ -608,10 +635,11 @@ export async function buildMountPreview(
           + "so the preview would render without the change. Patch a file the entry actually imports, or mount a different entry.",
       };
     }
-    const sizeError = previewBundleSizeError(js.text, css?.text);
+    const sizeError = previewBundleSizeError(js.text, css?.text, result.metafile);
     if (sizeError) return { ok: false, error: sizeError };
     const warnings = [
       ...reactFallbackWarning(result.metafile, workspaceRoot, fallback),
+      ...previewModuleNotes(used),
       ...(result.warnings ?? []).slice(0, 5).map((w) => w.text),
     ];
     return {
@@ -620,8 +648,9 @@ export async function buildMountPreview(
       css: css?.text,
       patchedFiles,
       ...(warnings.length ? { warnings } : {}),
+      ...(used.stage ? { timed: true } : {}),
     };
   } catch (err) {
-    return { ok: false, error: describeBuildFailure(err, "Preview build failed") };
+    return { ok: false, error: describeBuildFailure(err, "Preview build failed", workspaceRoot, used) };
   }
 }

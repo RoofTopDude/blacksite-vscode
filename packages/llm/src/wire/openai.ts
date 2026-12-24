@@ -10,8 +10,10 @@
 /* OpenRouter proxies Anthropic-family models, which expect Anthropic's own cache_control
    object on the wire — so the marker is built by the Anthropic module, not duplicated here. */
 import { cacheControlFor } from "./anthropic.js";
+import { isTimedMedia, mediaFormat } from "../media.js";
 import type {
   AgentMessage,
+  AudioBlock,
   ContentBlock,
   ImageBlock,
   TextBlock,
@@ -26,7 +28,9 @@ export interface OAIToolCall { id: string; type: "function"; function: { name: s
 export interface OAICacheBreakpoint { mode: "explicit" }
 export type OAIContentPart =
   | { type: "text"; text: string; cache_control?: { type: "ephemeral" }; prompt_cache_breakpoint?: OAICacheBreakpoint }
-  | { type: "image_url"; image_url: { url: string } };
+  | { type: "image_url"; image_url: { url: string } }
+  | { type: "input_audio"; input_audio: { data: string; format: string } }
+  | { type: "video_url"; video_url: { url: string } };
 export interface OAIMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string | OAIContentPart[] | null;
@@ -471,18 +475,25 @@ export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string)
         const toolResults = (msg.content as ContentBlock[]).filter((b): b is ToolResultBlock => b.type === "tool_result");
         const textBlocks  = (msg.content as ContentBlock[]).filter((b): b is TextBlock => b.type === "text");
         const imageBlocks = (msg.content as ContentBlock[]).filter((b): b is ImageBlock => b.type === "image");
+        const clips = (msg.content as ContentBlock[]).filter(isTimedMedia);
         for (const tr of toolResults) {
           if (!emittedCallIds.has(tr.tool_use_id) || answeredCallIds.has(tr.tool_use_id)) continue;
           answeredCallIds.add(tr.tool_use_id);
           result.push({ role: "tool", content: tr.content, tool_call_id: tr.tool_use_id });
         }
-        // Images can never live inside a tool-role message (OpenAI requires tool content
-        // to be a plain string) — send them as a sibling user-role message instead.
-        if (imageBlocks.length) {
+        // Media can never live inside a tool-role message (OpenAI requires tool content
+        // to be a plain string) — send it as a sibling user-role message instead.
+        if (imageBlocks.length || clips.length) {
           const parts: OAIContentPart[] = imageBlocks.map((ib) => ({
             type: "image_url",
             image_url: { url: `data:${ib.source.media_type};base64,${ib.source.data}` },
           }));
+          for (const clip of clips) {
+            if (clip.name) parts.push({ type: "text", text: `${clip.name}:` });
+            parts.push(clip.type === "audio"
+              ? { type: "input_audio", input_audio: { data: clip.source.data, format: mediaFormat("audio", clip.source.media_type) ?? "" } }
+              : { type: "video_url", video_url: { url: `data:${clip.source.media_type};base64,${clip.source.data}` } });
+          }
           if (textBlocks.length) parts.push({ type: "text", text: textBlocks.map((t) => t.text).join("\n") });
           result.push({ role: "user", content: parts });
         } else if (textBlocks.length) {
@@ -564,17 +575,23 @@ export function toResponsesInputItems(messages: AgentMessage[], options: { codex
       const toolResults = blocks.filter((b): b is ToolResultBlock => b.type === "tool_result");
       const textBlocks  = blocks.filter((b): b is TextBlock => b.type === "text");
       const imageBlocks = blocks.filter((b): b is ImageBlock => b.type === "image");
+      // Sound only: nothing that speaks this format takes video, so none gets this far (media.ts).
+      const clips = blocks.filter((b): b is AudioBlock => b.type === "audio");
       for (const tr of toolResults) {
         if (!emittedCallIds.has(tr.tool_use_id) || answeredCallIds.has(tr.tool_use_id)) continue;
         answeredCallIds.add(tr.tool_use_id);
         items.push({ type: "function_call_output", call_id: tr.tool_use_id, output: tr.content });
       }
-      if (imageBlocks.length) {
+      if (imageBlocks.length || clips.length) {
         const content: Array<Record<string, unknown>> = imageBlocks.map((ib) => ({
           type: "input_image",
           image_url: `data:${ib.source.media_type};base64,${ib.source.data}`,
           detail: "auto",
         }));
+        for (const clip of clips) {
+          if (clip.name) content.push({ type: "input_text", text: `${clip.name}:` });
+          content.push({ type: "input_audio", audio_url: `data:${clip.source.media_type};base64,${clip.source.data}` });
+        }
         if (textBlocks.length) content.push({ type: "input_text", text: textBlocks.map((t) => t.text).join("\n") });
         items.push({ type: "message", role: "user", content });
       } else if (textBlocks.length) {

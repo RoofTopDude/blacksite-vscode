@@ -7,6 +7,7 @@
   the hot path once per provider turn, so they return the original array unchanged when there
   is nothing to fix rather than always allocating a copy.
 */
+import { forWireMedia, type MediaFormats } from "./media.js";
 import type {
   AgentMessage,
   ContentBlock,
@@ -282,10 +283,11 @@ export function mergeAdjacentUserMessages(messages: AgentMessage[]): AgentMessag
 
 /** Sanitize tool pairing, repair contentless turns, and guarantee a user-first, strictly alternating
  *  array — the full pre-send normalization. Shared by all four provider paths so a fix here lands
- *  everywhere. Merging runs after tool pairing because the repair can itself create a user run. */
-export function normalizeForProvider(messages: AgentMessage[]): AgentMessage[] {
+ *  everywhere. Merging runs after tool pairing because the repair can itself create a user run.
+ *  `media` is the sound and video the API can carry; a path that names none sends a note instead. */
+export function normalizeForProvider(messages: AgentMessage[], media: MediaFormats = {}): AgentMessage[] {
   return ensureLeadingUserMessage(fillEmptyMessageContent(
-    mergeAdjacentUserMessages(sanitizeToolMessages(sanitizeOversizedToolInputs(messages))),
+    mergeAdjacentUserMessages(sanitizeToolMessages(sanitizeOversizedToolInputs(forWireMedia(messages, media)))),
   ));
 }
 

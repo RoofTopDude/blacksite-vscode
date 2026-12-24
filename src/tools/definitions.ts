@@ -1,3 +1,4 @@
+import { LIBRARY_KINDS } from "../shared/library-item.js";
 import { PREVIEW_TYPES, QUESTION_KINDS, repairQuestionInput } from "../shared/questions.js";
 
 export type { QCardOption, QCardPreview, QCardPreviewMount, QCardPreviewPatch, QCardQuestion } from "../shared/questions.js";
@@ -570,9 +571,10 @@ const PLAN_STEP_SHAPE = {
 };
 
 const PLAN_BLOCK_SHAPE = {
-  kind: str("Block kind. Recommended vocabulary: findings (research/investigation results), open_questions (things still unresolved), options_considered (alternatives weighed and why one was picked — for when there were 3+ real options worth recording beyond the single `rationale` field), deliverables (what ships and in what form), rollout_plan (cutover/deployment sequencing), rollback_plan (how to undo if it goes wrong), or custom for anything else. Unrecognized values are stored as custom, never rejected."),
+  kind: str("Block kind. Recommended vocabulary: findings (research/investigation results), open_questions (things still unresolved), options_considered (alternatives weighed and why one was picked — for when there were 3+ real options worth recording beyond the single `rationale` field), deliverables (what ships and in what form), rollout_plan (cutover/deployment sequencing), rollback_plan (how to undo if it goes wrong), storyboard (how it will look or play out, with `library` showing it), or custom for anything else. Unrecognized values are stored as custom, never rejected."),
   label: str("Optional heading override, shown instead of the title-cased kind. Effectively required for kind 'custom' — it's the only thing distinguishing one custom block from another."),
-  body: str("Block content"),
+  body: str("Block content. Needed unless `library` says it all."),
+  library: arr({ type: "string" }, "Optional names of library items to draw with this block, so the user sees what is meant instead of reading about it: the mock-up that was chosen, the shots of a scene in order, a sound. Previews from an answered question_card are kept under the names it reports; keep anything else with library_save first."),
 };
 
 const PLAN_PHASE_SHAPE = {
@@ -584,7 +586,7 @@ const PLAN_PHASE_SHAPE = {
   acceptanceCriteria: arr({ type: "string" }, "Optional definition-of-done bullets for this phase"),
   complexity: str("Optional coarse effort hint: small | medium | large"),
   files: arr({ type: "string" }, "Optional map territory: the workspace-relative files this phase expects to touch, as Codebase Map ids (e.g. 'src/graph/layout.ts'). Set it once you know the surface area — usually right after map_relationships/map_impact on the phase's entry points. It is carried in the plan summary you see on every later turn, so a resumed session goes straight from 'which phase am I on' to the files, instead of re-deriving them from the objective. Declarative intent, not a restriction: touching something outside the list is fine, and worth updating the list to reflect."),
-  blocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind", "body"]), "Optional modular content blocks scoped to this phase — attach only the kinds this phase actually needs (see plan_create's description)."),
+  blocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind"]), "Optional modular content blocks scoped to this phase — attach only the kinds this phase actually needs (see plan_create's description)."),
   steps: arr(obj("", PLAN_STEP_SHAPE, ["title"]), "Ordered steps in this phase"),
 };
 
@@ -600,7 +602,7 @@ export const PLANNING_TOOLS: ToolDefinition[] = [
       executionApproved: bool("Set true ONLY if the user has already explicitly told you to go ahead and implement (e.g. 'just build it', 'you don't need to check with me first'). Default false — after creating a plan you may keep refining it, researching, writing docs, and asking questions, but must NOT advance steps/phases to in_progress/completed until the user approves execution (the 'Approve execution' button in the Plans panel) or you grant it later via plan_update's executionApproved once they say so."),
       agentCanArchive: bool("Set true ONLY if the user has explicitly said you may archive this plan yourself once it's done (e.g. 'archive it when you're finished', 'you don't need to ask'). Default false — the user archives plans themselves from the Plans panel. You can grant this later via plan_update instead if permission comes up mid-conversation rather than at creation."),
       maxUsd: num("Optional hard spend ceiling for this plan in USD. At the ceiling, execution is paused, the plan is put on hold, and another model/tool round is not started. Omit for no plan-specific ceiling."),
-      blocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind", "body"]), "Optional modular content blocks scoped to the whole plan (e.g. deliverables, open_questions) rather than one phase."),
+      blocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind"]), "Optional modular content blocks scoped to the whole plan (e.g. deliverables, open_questions) rather than one phase."),
       phases: arr(obj("", PLAN_PHASE_SHAPE, ["title"]), "Ordered phases for this plan"),
     },
     ["title", "phases"],
@@ -618,7 +620,7 @@ export const PLANNING_TOOLS: ToolDefinition[] = [
       agentCanArchive: bool("Optional — set true only when the user has just explicitly granted you permission to archive this plan yourself; set false to give that permission back up (though the user can always do this from the Plans panel too)."),
       maxUsd: num("Optional replacement hard spend ceiling in USD; 0 clears it. Resume/approve the plan separately if it was already put on hold."),
       note: str("Optional plan-level note to append"),
-      blocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind", "body"]), "Optional new/updated plan-level blocks (upsert by kind+label)"),
+      blocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind"]), "Optional new/updated plan-level blocks (upsert by kind+label)"),
       removeBlockId: str("Optional plan-level block ID to remove"),
       activePhaseId: str("Optional phase ID to make the current execution focus. Any non-completed phase may be selected; phase order does not restrict this."),
       addPhases: arr(obj("", PLAN_PHASE_SHAPE, ["title"]), "Optional new phases to append to the plan"),
@@ -636,7 +638,7 @@ export const PLANNING_TOOLS: ToolDefinition[] = [
       phaseAcceptanceCriteria: arr({ type: "string" }, "Optional replacement definition-of-done bullets for the target phase"),
       phaseComplexity: str("Optional coarse effort hint for the target phase: small | medium | large"),
       phaseFiles: arr({ type: "string" }, "Optional replacement map territory for the target phase — the workspace-relative files it expects to touch (see the phase `files` field). Send the full intended list; it replaces the previous one. Worth updating whenever investigation changes the phase's real surface area, since this is what the plan summary shows you on later turns."),
-      phaseBlocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind", "body"]), "Optional new/updated blocks for the target phase (upsert by kind+label)"),
+      phaseBlocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind"]), "Optional new/updated blocks for the target phase (upsert by kind+label)"),
       removePhaseBlockId: str("Optional phase-level block ID to remove from the target phase"),
       addSteps: arr(obj("", PLAN_STEP_SHAPE, ["title"]), "Optional new steps to append to the target phase (requires phaseId)"),
       removeStepId: str("Optional step ID or exact title to remove from the target phase"),
@@ -2227,9 +2229,12 @@ const previewFields = () => ({
   content: str("What to show, written as `type` says:\n"
     + "- html: markup for a mock-up; a fragment is enough. Style it with <style>, inline styles, the project's own classes (its stylesheet is loaded), or the ready-made bs-card, bs-row, bs-between, bs-stack, bs-grid, bs-list, bs-btn, bs-btn-primary, bs-input, bs-badge, bs-title, bs-muted, bs-small, bs-active, bs-bar, bs-line, bs-avatar, bs-window. Colours that follow the editor theme: var(--bs-bg), --bs-fg, --bs-muted, --bs-accent, --bs-surface, --bs-border, --bs-danger, --bs-warning, --bs-success. A <script> runs; onclick=\"\" attributes do not.\n"
     + "- diagram: Mermaid source. - chart: the same JSON as a ```chart block. - code: a snippet, or a diff with `language`: \"diff\". - markdown: a table or short text.\n"
-    + "- colors: one colour per line, optionally named (\"Accent: #7c5cff\"). - image: path of an image in the workspace.\n"
-    + "- script: JavaScript, TypeScript or JSX for something that moves or responds. Draw into document.body, or `export default` a React component. Installed packages, CSS and assets import normally.\n"
+    + "- colors: one colour per line, optionally named (\"Accent: #7c5cff\"). - image: path of a picture in the workspace. - video: path of a video in the workspace.\n"
+    + "- model: paths of 3D models (.glb, .gltf, .fbx, .obj, .stl, .ply), one per line, optionally named (\"Crate: assets/crate.glb\"). Several are shown apart and then to scale. - audio: paths of sounds, one per line, optionally named; several can be compared.\n"
+    + "- script: JavaScript, TypeScript or JSX for something that moves, responds, or is 3D or heard. Draw into document.body, or `export default` a React component. Installed packages, CSS, images, models and sounds import normally, and so does anything in the library (`library/<name>`). "
+    + "`three` is always available. Put anything with a length on a timeline with `stage` or `sound` from \"blacksite/stage\", so that it can be played, scrubbed, looked at moment by moment and saved to a file; `loadModels` and `showModels` from \"blacksite/models\" take several models at once. The scenes-and-sound skill has the details.\n"
     + "- component: leave `content` out and fill in `mount`."),
+  library: str("Show this item from the project's library, by name, instead of writing `content`."),
   mount: previewMount(),
   language: str("For code: the syntax to highlight."),
   resolveFrom: str("For script in a monorepo: the app or package directory whose dependencies the imports use, e.g. \"apps/web\"."),
@@ -2246,12 +2251,12 @@ export const UI_TOOLS: ToolDefinition[] = [
       + "Use it whenever the choice is theirs: a fork in scope, architecture, interaction or visual direction where a wrong guess costs real work. Do not ask what you can look up, or what is cheap to change later. "
       + "Ask related things together (up to six questions), and give two to four options that differ in substance, with the consequence of each in its description. Mark the one you would pick with `recommended`. The user can always answer in their own words instead, so leave out \"Other\". "
       + "`kind` is how it is answered: \"choose\" (default; add `multiSelect` for several), \"rank\" to put options in order, \"scale\" for a slider between two ends, \"text\" for an open answer. "
-      + "Show the choice whenever it can be seen. An option's `preview` is drawn on the card beside the others, and the lightest type that shows the difference is the right one: `html` for a layout or component mock-up, `diagram` for structure or flow, `code` for an API shape or a diff, `chart` for numbers, `colors` for a palette, `script` when motion or interaction is the point, `component` to show the project's real UI with a change applied. "
+      + "Show the choice whenever it can be seen. An option's `preview` is drawn on the card beside the others, and the lightest type that shows the difference is the right one: `html` for a layout or component mock-up, `diagram` for structure or flow, `code` for an API shape or a diff, `chart` for numbers, `colors` for a palette, `script` when motion or interaction is the point, `component` to show the project's real UI with a change applied, `model` and `audio` for files, `library` for something made earlier. "
       + "For example: {\"questions\":[{\"question\":\"Where should filters live?\",\"options\":["
       + "{\"label\":\"Sidebar\",\"recommended\":true,\"description\":\"Always visible; costs 220px.\",\"preview\":{\"type\":\"html\",\"content\":\"<div class='bs-row'><div class='bs-card bs-stack' style='width:110px'><b>Filters</b><div class='bs-line'></div><div class='bs-line'></div></div><div class='bs-card bs-grow'>Results</div></div>\"}},"
       + "{\"label\":\"Popover\",\"description\":\"Full-width results; one more click.\",\"preview\":{\"type\":\"html\",\"content\":\"<div class='bs-stack'><button class='bs-btn'>Filters · 2</button><div class='bs-card'>Results</div></div>\"}}]}]}. "
       + "Every preview is drawn out of sight first. If one fails, nothing is shown and you are told why, so you can fix it and ask again. "
-      + "A visual decision is remembered for this project; set `preferenceKey` so a later one about the same element replaces it.",
+      + "Everything shown is kept in the project's library with what the user decided, so an option can be shown again or built on later. A visual decision is also remembered; set `preferenceKey` so a later one about the same element replaces it.",
     {
       questions: arr(
         obj("", {
@@ -2309,15 +2314,67 @@ export const UI_TOOLS: ToolDefinition[] = [
   tool(
     "ui_preview_render",
     "ui.preview_render",
-    "Draw a preview out of sight and get a screenshot of it, exactly as question_card would show it. Takes the same fields as an option's `preview`. "
-      + "question_card already checks that a preview works; use this when how it looks is worth checking first, as with a script, a real component, or a design you mean to stand behind. Look at the image for layout, hierarchy, cropping and legibility, not only at `ok`. "
-      + "`previewErrors` lists what went wrong inside, and `contentHeight` is the height the card will give it. Needs a local browser.",
+    "Draw a preview out of sight and see it, exactly as question_card would show it. Takes the same fields as an option's `preview`. "
+      + "question_card already checks that a preview works; use this when how it looks or sounds is worth checking first, as with a scene, a sound, a real component, or a design you mean to stand behind. Look at the image for layout, hierarchy, cropping and legibility, not only at `ok`. "
+      + "Something on a timeline comes back as a labelled sheet of moments, two per shot unless `at` names others. Its sound comes back as a waveform, a spectrogram and measurements, for the mix and for each track, and as sound when you can hear. A model comes back with its size, triangles, materials and animations. "
+      + "`findings` says what the pictures and samples show that you probably did not intend, `previewErrors` what went wrong inside, and `contentHeight` the height the card will give it. A video file in the workspace can be looked at the same way. Needs a local browser.",
     {
       ...previewFields(),
+      at: arr(str(""), "Moments to look at, up to 12: seconds (\"2.5\"), how far through (\"50%\"), or a shot's name. Anything not on a timeline is played through to them, up to 30 seconds."),
       width: num("Width to draw at. Defaults to 380, the card's width; use the preview's own `width` when it has one."),
       height: num("Height of the screenshot (default 320)."),
       settleMs: num("Milliseconds to wait before the screenshot (default 350, max 3000), for something that animates in."),
     },
+  ),
+  tool(
+    "ui_preview_export",
+    "ui.preview_export",
+    "Save a preview to a file in the workspace, drawn at full quality from the same source the user saw. Takes the same fields as an option's `preview`, plus where to put it. "
+      + "The ending of `path` says what is saved: .webm or .mp4 for a video with its sound, .png or .jpg for a still, .wav for the sound, .glb for a 3D model shown with `showModels`. "
+      + "Put {name} in the file name to save every track or every model to a file of its own (\"assets/sfx/{name}.wav\"), or name one with `only`. "
+      + "Use it once something is agreed, or to turn a sound or model built in code into an asset the project can load. A video is drawn frame by frame and takes longer than it plays.",
+    {
+      path: str("Workspace-relative file to write."),
+      ...previewFields(),
+      only: str("The one track or model to save, by name."),
+      width: num("Width in pixels (default 1280, up to 3840)."),
+      height: num("Height in pixels. Defaults to what the preview's shape gives."),
+      fps: num("Frames per second for a video, up to 60. Defaults to the stage's own."),
+      from: num("Where in the timeline to begin, in seconds."),
+      to: num("Where to end, in seconds. Needed for a video of something that is not on a timeline."),
+      at: str("For a still: the moment to save, as seconds, \"50%\", or a shot's name."),
+    },
+    ["path"],
+  ),
+  tool(
+    "library_find",
+    "library.find",
+    "Look through the project's library: interface mock-ups, scenes, 3D models, sounds, pictures, palettes and reusable code kept from earlier work, with what the user decided about each. "
+      + "Look here before making something that may already exist, when the user mentions something from before (\"the second one\", \"last week's door sound\"), or to see what they tend to choose. "
+      + "Each item says how to use it: `show` goes into a preview, `import` into a script, and `source` and `files` can be read, copied and edited like any other file.",
+    {
+      query: str("Words to look for in names, descriptions, tags, and the questions an item was shown for. Left out, lists the most recent."),
+      kind: enumStr("Only this kind.", [...LIBRARY_KINDS]),
+      chosen: bool("true for what the user chose, false for the rest."),
+      limit: num("Most items to return (default 20, max 60)."),
+    },
+  ),
+  tool(
+    "library_save",
+    "library.save",
+    "Keep a preview in the project's library, so it can be shown again, compared with something new, or built on in a later session. What is shown on a question is kept without being asked; use this for anything else worth having again, or to give a kept item a better name, description or tags (leave `preview` out). "
+      + "It is checked first, and not kept if it does not work. Files in the project are pointed at, not copied. "
+      + "Code you want to reuse needs no call: write it as a module at .blacksite/library/<name>.ts with a comment saying what it is for, and import it as \"library/<name>\".",
+    {
+      name: str("Short name with dashes, e.g. \"harbour-crane\"."),
+      title: str("Name to show people. Defaults to `name`."),
+      about: str("What it is and what it is good for, in a sentence."),
+      tags: arr(str(""), "Words to find it by."),
+      kind: enumStr("What it is. Worked out from the preview when left out.", [...LIBRARY_KINDS]),
+      preview: obj("What to keep, written the way an option's preview is.", previewFields()),
+      replace: bool("Put this in place of the item that has this name now. What was decided about it is kept."),
+    },
+    ["name"],
   ),
 ];
 

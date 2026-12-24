@@ -25,9 +25,18 @@ export function draftAnswer(question: QCardQuestion, draft: QuestionAnswer | nul
 /** Pick or unpick an option. In a single choice the pick replaces whatever was there, including
  *  something typed; in a multiple choice the two add up. */
 export function toggleOption(question: QCardQuestion, draft: QuestionAnswer, key: string): QuestionAnswer {
-  if (!question.multiSelect) return { keys: [key] };
+  // A remark made beside a pick is about what was shown, and outlives changing the pick.
+  if (!question.multiSelect) return { keys: [key], ...(draft.keys.length && draft.text ? { text: draft.text } : {}) };
   const keys = draft.keys.includes(key) ? draft.keys.filter((entry) => entry !== key) : [...draft.keys, key];
   return { ...draft, keys };
+}
+
+/** Begin a remark about one moment of something shown. Remarking on an option when nothing is chosen
+ *  chooses it: that is the one being talked about. */
+export function addRemark(question: QCardQuestion, draft: QuestionAnswer, about: { key?: string; label?: string }, moment: string): QuestionAnswer {
+  const keys = !draft.keys.length && !draft.text && about.key && questionKind(question) === "choose" ? [about.key] : draft.keys;
+  const text = `${draft.text ? `${draft.text.trimEnd()}\n` : ""}${about.label ? `${about.label} at ` : "At "}${moment}: `;
+  return { ...draft, keys, text };
 }
 
 /** Move one entry of a ranking to another place. */

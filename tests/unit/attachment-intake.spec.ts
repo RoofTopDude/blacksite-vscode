@@ -11,10 +11,10 @@ let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "bls-attach-")); });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); vi.restoreAllMocks(); });
 
-function setup(options: { note?: string; vision?: boolean } = {}) {
+function setup(options: { note?: string; vision?: boolean; takes?: string[] } = {}) {
   const posts: Any[] = [];
   let note = options.note ?? "";
-  const session: Any = { sessionId: "s1", supportsVision: options.vision ?? true };
+  const session: Any = { sessionId: "s1", supportsVision: options.vision ?? true, takes: (kind: string, type: string) => !!options.takes?.includes(kind) && type !== "audio/flac" };
   const host = {
     workspaceRoot: root,
     secrets: { getApiKey: async () => undefined, getBedrockConfig: async () => undefined },
@@ -74,8 +74,41 @@ describe("attachments", () => {
     const { intake, posts, session } = setup({ vision: false });
     await intake.paste("shot.png", "image/png", text("not really a png"));
     const message = await intake.compose(session, "look", undefined, [], [posts[0].attachments[0].id]);
-    expect(message).toMatchObject({ withheld: 1, images: [] });
+    expect(message).toMatchObject({ withheld: 1, media: [] });
     expect(message.fullContent).toContain("no vision support");
+  });
+});
+
+describe("sounds and videos", () => {
+  const attach = async (options: Parameters<typeof setup>[0], ...files: Array<[string, string]>) => {
+    const { intake, posts, session } = setup(options);
+    await intake.pasteAll(files.map(([name, mimeType]) => ({ name, mimeType, base64: text(`bytes of ${name}`) })));
+    const added = posts.find((post) => post.type === "attachments_added").attachments;
+    return { added, message: await intake.compose(session, "which fits?", undefined, [], added.map((file: Any) => file.id)) };
+  };
+
+  it("sends as many as were attached to a model that takes them, each by name", async () => {
+    const { added, message } = await attach({ takes: ["audio", "video"] }, ["door.wav", "audio/wav"], ["rain.mp3", "audio/mpeg"], ["walk.mp4", "video/mp4"]);
+    expect(message.media.map((block: Any) => [block.type, block.name, block.source.media_type])).toEqual([
+      ["audio", "door.wav", "audio/wav"], ["audio", "rain.mp3", "audio/mpeg"], ["video", "walk.mp4", "video/mp4"],
+    ]);
+    expect(message.fullContent).toContain("[Attached audio: door.wav — included below]");
+    expect(message.fullContent).not.toContain("transcri");
+    expect(added.map((file: Any) => file.handling)).toEqual(["Played to the active model when sent", "Played to the active model when sent", "Shown to the active model when sent"]);
+  });
+
+  it("tells a model that cannot take them how to look at them instead", async () => {
+    const { message } = await attach({}, ["door.wav", "audio/wav"], ["walk.mp4", "video/mp4"]);
+    expect(message.media).toEqual([]);
+    expect(message.fullContent).toMatch(/door\.wav — not included as sound\. ui_preview_render with \{ "type": "audio", "content": "\.blacksite\/[^"]+door\.wav" \}/);
+    expect(message.fullContent).toMatch(/walk\.mp4 — not included as video\. ui_preview_render with \{ "type": "video"/);
+    expect(message.fullContent).toContain("no OpenAI API key is configured");
+  });
+
+  it("does the same for one clip whose format the provider does not take", async () => {
+    const { message } = await attach({ takes: ["audio"] }, ["a.flac", "audio/flac"], ["b.wav", "audio/wav"]);
+    expect(message.media.map((block: Any) => block.name)).toEqual(["b.wav"]);
+    expect(message.fullContent).toContain("a.flac — not included as sound");
   });
 });
 

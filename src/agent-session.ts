@@ -20,7 +20,10 @@ import {
   type HostedSearchPolicy,
   type HostedSearchRoute,
   hostedSearchSummary,
-  type ImageBlock,
+  forModelMedia,
+  mediaFormat,
+  mediaFormatsFor,
+  type MediaBlock,
   isContextOverflowErrorMessage,
   isOutputTokenLimitErrorMessage,
   isRetryableError,
@@ -96,6 +99,7 @@ import {
 import { normalizeStoredPath } from "./graph-annotation-store.js";
 import { resolvePreviewProjectCss } from "./preview-assets.js";
 
+import { LIBRARY_DIR } from "./library/library.js";
 import { prepareQuestionPreviews, type PreviewProblem } from "./question-previews.js";
 
 import { prepareVisionImage } from "./vision-image.js";
@@ -136,10 +140,11 @@ import type { Checkpoint } from "./checkpoint.js";
    re-exports them so the ~60 call sites and specs that import them from "agent-session.js"
    keep working, and so the split stays an internal file-layout change rather than an API
    break. Import them directly from their own modules in new code. */
-import { sanitizePendingGateForPersistence, stripImagesForPersistence, wrapAttachedContext, wrapStableAttachedContext } from "./agent/transcript-hygiene.js";
+import { saveReceived, type ReceivedFile } from "./agent/received-files.js";
+import { sanitizePendingGateForPersistence, stripMediaForPersistence, wrapAttachedContext, wrapStableAttachedContext } from "./agent/transcript-hygiene.js";
 
 
-export { stripImagesForPersistence };
+export { stripMediaForPersistence };
 import type { ProviderTurnSession } from "./agent-loop-contract.js";
 import type {
   ApprovalChoices,
@@ -236,7 +241,9 @@ const RESULT_IMAGES: Readonly<Record<string, { field: string; describe: string; 
   // so the screenshot has to arrive as a real vision block.
   ui_preview_render: {
     field: "dataUrl",
-    describe: "Review this rendered UI preview as the user will see it. Judge layout, spacing, hierarchy, typography, "
+    // A preview that is only a sound may have no picture to give.
+    optional: true,
+    describe: "Review this rendered UI preview as the user will see it. When it is several labelled pictures they are moments of one scene, in order, and any waveform and spectrogram below them are its sound. Judge layout, spacing, hierarchy, typography, "
       + "state treatment and whether it reads as a finished piece of the product — and name specifically what to fix.",
   },
 };
@@ -257,6 +264,8 @@ function missingCommandNotice(result: unknown): AgentEvent {
  *  second copy of a long conversation. */
 const MAX_RECORDED_PROMPTS = 50;
 const MAX_RECORDED_PROMPT_CHARS = 8_000;
+/** The largest sound a tool may put in front of the model. Every later request carries it again. */
+const MAX_CLIP_BYTES = 10 * 1024 * 1024;
 
 /**
  * Tool results that must never be shed from context, because nothing can regenerate them.
@@ -458,15 +467,23 @@ function isScratchPath(file: string): boolean {
   return normalized === SCRATCH_DIR || normalized.startsWith(`${SCRATCH_DIR}/`) || normalized.includes(`/${SCRATCH_DIR}/`);
 }
 
-/** Files with nothing to run a check against: prose and images. A change to one is reviewed by
+/** The library is Blacksite's own folder: always writable, and never owed a project check. A module
+ *  in it is checked by the previews that import it. */
+function isOwnPath(file: string): boolean {
+  const normalized = file.replace(/\\/g, "/").replace(/^\.\//, "");
+  return isScratchPath(file) || normalized.startsWith(`${LIBRARY_DIR}/`) || normalized.includes(`/${LIBRARY_DIR}/`);
+}
+
+/** Files with nothing to run a check against: prose, pictures, sound and models. A change to one is reviewed by
  *  reading it, so the verification gate never asks for a test or diagnostics pass. */
 const UNCHECKABLE_EXTENSIONS = new Set([
   ".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc",
   ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp",
+  ".mp4", ".webm", ".mov", ".wav", ".mp3", ".ogg", ".flac", ".m4a", ".glb", ".gltf", ".fbx", ".obj", ".stl", ".ply",
 ]);
 
 function owesVerification(file: string): boolean {
-  if (isScratchPath(file)) return false;
+  if (isOwnPath(file)) return false;
   return !UNCHECKABLE_EXTENSIONS.has(path.extname(file).toLowerCase());
 }
 
@@ -1105,6 +1122,19 @@ export class AgentSession {
     return (typeof value === "function" ? value() : value) === true;
   }
 
+  /** Whether a clip can go to this session's model as sound or video: the model takes it, and the
+   *  provider's API carries the format. Callers building messages must consult this, for the same
+   *  reason they consult {@link supportsVision}. */
+  takes(kind: "audio" | "video", mediaType: string): boolean {
+    const format = mediaFormat(kind, mediaType);
+    return !!format && !!this.opts.mediaSupport?.()[kind] && !!mediaFormatsFor(this.provider, this.opts.bedrockApi)[kind]?.has(format);
+  }
+
+  private _receivable(media: MediaBlock[] | undefined): MediaBlock[] | undefined {
+    const kept = media?.filter((block) => (block.type === "image" ? this.supportsVision : this.takes(block.type, block.source.media_type)));
+    return kept?.length ? kept : undefined;
+  }
+
   /** The user-facing notice for images the model did not receive, or null once already given
    *  this turn. `what` is the subject of the sentence ("2 attached images were"). */
   private _visionWithheldNotice(what: string, described: boolean): string | null {
@@ -1161,7 +1191,7 @@ export class AgentSession {
       verificationEnforcementCount: this._verificationEnforcementCount || undefined,
       createdFiles: this._createdFiles.size > 0 ? [...this._createdFiles] : undefined,
     };
-    if (includeFullHistory) state.fullHistory = stripImagesForPersistence(this._fullHistory);
+    if (includeFullHistory) state.fullHistory = stripMediaForPersistence(this._fullHistory);
     return state;
   }
 
@@ -1641,7 +1671,7 @@ export class AgentSession {
         const canonical = this._canonicalPath(file);
         return path.isAbsolute(canonical) || /^[a-zA-Z]:/.test(canonical) ? null : canonical;
       },
-      isScratch: isScratchPath,
+      isScratch: isOwnPath,
     };
     const out = outOfScope(active.contract, targets, active.granted, context);
     if (out.length === 0) return null;
@@ -1826,11 +1856,11 @@ export class AgentSession {
     return { rounds, tools };
   }
 
-  private _appendUserText(text: string, images?: ImageBlock[]): void {
-    // Images ride in the same user turn as sibling blocks (a separate message would create
+  private _appendUserText(text: string, media?: MediaBlock[]): void {
+    // Media rides in the same user turn as sibling blocks (a separate message would create
     // consecutive same-role turns, which providers reject) — mirroring _appendToolResults.
-    const content: string | ContentBlock[] = images?.length
-      ? [{ type: "text", text }, ...images]
+    const content: string | ContentBlock[] = media?.length
+      ? [{ type: "text", text }, ...media]
       : text;
     this.messages.push({ role: "user", content });
     this._fullHistory.push({ role: "user", content });
@@ -1861,9 +1891,8 @@ export class AgentSession {
   private _deliverSteers(): string[] {
     if (this._steers.length === 0) return [];
     const steers = this._steers.splice(0);
-    const supportsVision = this.supportsVision;
     for (const steer of steers) {
-      this._providerTurnSession.appendUserText(steerPrompt(steer.text), supportsVision ? steer.images : undefined);
+      this._providerTurnSession.appendUserText(steerPrompt(steer.text), this._receivable(steer.media));
       const typed = steer.userText?.trim();
       if (typed) {
         this._userPrompts.push(typed.length > MAX_RECORDED_PROMPT_CHARS ? `${typed.slice(0, MAX_RECORDED_PROMPT_CHARS)}…` : typed);
@@ -1888,8 +1917,8 @@ export class AgentSession {
     this._pressure.grow(this._calibrated(estimateContentTokens(message.content)));
   }
 
-  private _appendToolResults(results: ToolResultBlock[], images?: ImageBlock[]): void {
-    const content: ContentBlock[] = images?.length ? [...results, ...images] : results;
+  private _appendToolResults(results: ToolResultBlock[], media?: MediaBlock[]): void {
+    const content: ContentBlock[] = media?.length ? [...results, ...media] : results;
     this.messages.push({ role: "user", content });
     this._fullHistory.push({ role: "user", content });
     this._pressure.grow(this._calibrated(estimateContentTokens(content)));
@@ -2027,8 +2056,8 @@ export class AgentSession {
 
   private _createBuiltinProviderTurnSession(): ProviderTurnSession {
     return {
-      appendUserText: (text, images) => this._appendUserText(text, images),
-      appendToolResults: (results, images) => this._appendToolResults(results, images),
+      appendUserText: (text, media) => this._appendUserText(text, media),
+      appendToolResults: (results, media) => this._appendToolResults(results, media),
       runTurn: (sink: ProviderTurnSink): Promise<ProviderTurnResult> => this._runProviderTurnWithRetry(sink),
     };
   }
@@ -2072,7 +2101,8 @@ export class AgentSession {
       contextTail: attached.live,
       ...(attached.stable ? { contextStable: attached.stable } : {}),
       ...(attached.sections ? { contextSections: attached.sections } : {}),
-      messages: this.messages,
+      // Clips an earlier model in this conversation could take, which this one may not.
+      messages: forModelMedia(this.messages, this.opts.mediaSupport?.() ?? {}),
       tools: { wire: toolPlan.wire, deferred: toolPlan.deferred, references: this._toolReferenceResults },
       thinking: this._planThinking(),
       hostedSearch: this._hostedSearch(),
@@ -2638,7 +2668,7 @@ export class AgentSession {
     toolName: string,
     result: Record<string, unknown>,
     field: string,
-    pendingImages: ImageBlock[],
+    pendingMedia: MediaBlock[],
     describeInstruction: string,
   ): Promise<Record<string, unknown>> {
     const dataUrl = result[field];
@@ -2660,7 +2690,7 @@ export class AgentSession {
     }
 
     if (this.supportsVision) {
-      pendingImages.push({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } });
+      pendingMedia.push({ type: "image", source: { type: "base64", media_type: image.mediaType, data: image.data } });
       return { ...rest, imageAttached: true };
     }
     if (this.opts.visionFallbackProvider) {
@@ -2701,18 +2731,20 @@ export class AgentSession {
    * If they come back broken a second time the question is asked without them: a missing picture
    * is a smaller loss than a question the user never gets.
    */
-  private async _prepareQuestionPreviews(questions: QCardQuestion[]): Promise<{ problems: PreviewProblem[]; reject: boolean }> {
+  private async _prepareQuestionPreviews(questions: QCardQuestion[]): Promise<{ problems: PreviewProblem[]; reject: boolean; pictures: Array<ReadonlyMap<string, string>> }> {
     const diagrams = this.opts.diagramProvider;
+    const pictures = questions.map(() => new Map<string, string>());
     const problems = await prepareQuestionPreviews(questions, {
       workspaceRoot: this.opts.workspaceRoot,
       projectCss: this._previewProjectCss().css,
       ...(diagrams ? { checkDiagram: (source, language) => diagrams.dispatch("check", { source, language }) } : {}),
       ...(this.opts.browserRunner && !this._browserUnavailable ? { runner: this.opts.browserRunner } : {}),
       signal: this._signal,
+      onPicture: (question, option, dataUrl) => pictures[question]!.set(option ?? "", dataUrl),
     });
     const reject = problems.length > 0 && !this._previewsRejected;
     this._previewsRejected = reject;
-    return { problems, reject };
+    return { problems, reject, pictures };
   }
 
   /**
@@ -2723,7 +2755,7 @@ export class AgentSession {
   private async _extractMcpImages(
     toolName: string,
     result: Record<string, unknown>,
-    pendingImages: ImageBlock[],
+    pendingMedia: MediaBlock[],
   ): Promise<Record<string, unknown>> {
     const images = (result["images"] as Array<{ mimeType?: unknown; data?: unknown }>).filter(
       (image) => typeof image.data === "string" && typeof image.mimeType === "string",
@@ -2734,7 +2766,7 @@ export class AgentSession {
         toolName,
         { mimeType: image.mimeType, dataUrl: `data:${String(image.mimeType)};base64,${String(image.data)}` },
         "dataUrl",
-        pendingImages,
+        pendingMedia,
         "Describe this image an MCP tool returned in detail — visible text, layout, UI elements, colors, and anything relevant to the task.",
       ));
     }
@@ -2746,7 +2778,7 @@ export class AgentSession {
       stay positionally correlated with their step in the returned step list. */
   private async _extractRunScriptImages(
     result: Record<string, unknown>,
-    pendingImages: ImageBlock[],
+    pendingMedia: MediaBlock[],
   ): Promise<Record<string, unknown>> {
     const steps = Array.isArray(result["steps"]) ? result["steps"] as Record<string, unknown>[] : null;
     if (!steps) return result;
@@ -2754,7 +2786,7 @@ export class AgentSession {
     const mapped: Record<string, unknown>[] = [];
     for (const step of steps) {
       mapped.push(step["action"] === "screenshot"
-        ? await this._extractImageForModel("browser_run_script", step, "dataUrl", pendingImages, describeInstruction)
+        ? await this._extractImageForModel("browser_run_script", step, "dataUrl", pendingMedia, describeInstruction)
         : step);
     }
     return { ...result, steps: mapped };
@@ -3673,7 +3705,7 @@ export class AgentSession {
       iteration: this._iteration,
       model: this.opts.model,
       workspaceRoot: this.opts.workspaceRoot,
-      messages: stripImagesForPersistence(this.messages),
+      messages: stripMediaForPersistence(this.messages),
       state: this.exportState(includeFullHistory),
       createdAt: this._checkpointCreatedAt,
       updatedAt: now,
@@ -3798,6 +3830,7 @@ export class AgentSession {
       prepareQuestionPreviews: (questions) => this._prepareQuestionPreviews(questions),
       // Stops the agent retrying a guaranteed failure, so it pivots (starts a local server and hands
       // the user the URL, per the system prompt).
+      takes: (kind, mediaType) => this.takes(kind, mediaType),
       noteBrowserResult: (result) => { if (this._isBrowserUnavailableResult(result)) this._browserUnavailable = true; },
       browserUnavailable: () => this._browserUnavailable,
       hostedSearchRoute: () => this._hostedSearchRoute(),
@@ -3874,7 +3907,7 @@ export class AgentSession {
 
   /** Runs one round of the model's calls and returns their results in the order it made them.
    *  Neighbouring lanes marked parallel overlap; everything else runs one at a time. */
-  private async *_runToolCalls(toolCalls: ToolUseBlock[], pendingImages: ImageBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock[]> {
+  private async *_runToolCalls(toolCalls: ToolUseBlock[], pendingMedia: MediaBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock[]> {
     if (this._signal?.aborted) {
       yield { type: "execution_diagnostic", level: "info", message: "Cancelled before batch review." };
       throw new Error("Cancelled.");
@@ -3892,7 +3925,7 @@ export class AgentSession {
         results.push(...yield* this._runLanes(toolCalls.slice(at, end)));
         at = end;
       } else {
-        results.push(yield* this._runToolCall(toolCalls[at]!, batch, pendingImages));
+        results.push(yield* this._runToolCall(toolCalls[at]!, batch, pendingMedia));
         at++;
       }
     }
@@ -3968,7 +4001,7 @@ export class AgentSession {
   }
 
   /** One call from start to finish: the checks before it, the tool itself, and what follows. */
-  private async *_runToolCall(tc: ToolUseBlock, batch: BatchReview, pendingImages: ImageBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock> {
+  private async *_runToolCall(tc: ToolUseBlock, batch: BatchReview, pendingMedia: MediaBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock> {
     const { runtimeType, payload: requested } = this._dispatch(tc);
     let payload = requested;
     const startedAt = Date.now();
@@ -4025,7 +4058,7 @@ export class AgentSession {
     result = this._trackVerification(tc.name, tc.input, result, ok);
     if (ok && tc.name === "file_write") result = await this._withWriteDiagnostics(result);
 
-    const forModel = await this._modelCopy(tc, runtimeType, result, ok, pendingImages);
+    const forModel = await this._modelCopy(tc, runtimeType, result, ok, pendingMedia);
     result = forModel.shown;
     const summary = browserTool(tc.name)
       ? `${tc.name}: ${ok ? "completed" : String((result as Record<string, unknown> | undefined)?.["code"] ?? "failed")}`
@@ -4088,11 +4121,53 @@ export class AgentSession {
    * described by the fallback model) instead of being JSON.stringify'd as unreadable, cap-eating
    * base64. `shown` is what the transcript gets, which needs the raw data URL to draw a thumbnail.
    */
-  private async _modelCopy(tc: ToolUseBlock, runtimeType: string, result: unknown, ok: boolean, pendingImages: ImageBlock[]): Promise<{ model: unknown; shown: unknown }> {
+  /**
+   * Takes the sounds a tool returned out of its result and plays them to a model that can hear.
+   * For one that cannot, what the tool measured is already in the result.
+   */
+  private _extractClips(value: Record<string, unknown>, pendingMedia: MediaBlock[]): Record<string, unknown> {
+    const { clips, ...rest } = value;
+    if (!Array.isArray(clips)) return value;
+    const names: string[] = [];
+    for (const { name, mediaType, data } of clips as Array<{ name: string; mediaType: string; data: string }>) {
+      if (!this.takes("audio", mediaType)) continue;
+      pendingMedia.push({ type: "audio", source: { type: "base64", media_type: mediaType, data }, name });
+      names.push(name);
+    }
+    return names.length ? { ...rest, soundAttached: names } : rest;
+  }
+
+  /** Files an MCP result carried, written to the scratch folder and named by path. */
+  private _keepReceivedFiles(toolName: string, value: Record<string, unknown>, pendingMedia: MediaBlock[]): Record<string, unknown> {
+    const { files, ...rest } = value;
+    if (!Array.isArray(files) || !files.length) return value;
+    try {
+      const saved = saveReceived(this.opts.workspaceRoot, toolName, files as ReceivedFile[]);
+      saved.forEach((file, index) => {
+        const kind = file.mimeType.startsWith("audio/") ? "audio" as const : undefined;
+        if (!kind || file.bytes > MAX_CLIP_BYTES || !this.takes(kind, file.mimeType)) return;
+        pendingMedia.push({ type: kind, source: { type: "base64", media_type: file.mimeType, data: (files[index] as ReceivedFile).data }, name: path.basename(file.path) });
+      });
+      return { ...rest, savedFiles: saved };
+    } catch (error) {
+      return { ...rest, filesError: `The files in this result could not be saved: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+
+  private async _modelCopy(tc: ToolUseBlock, runtimeType: string, result: unknown, ok: boolean, pendingMedia: MediaBlock[]): Promise<{ model: unknown; shown: unknown }> {
     const value = result as Record<string, unknown>;
-    if (tc.name === "browser_run_script") return { model: await this._extractRunScriptImages(value, pendingImages), shown: result };
+    if (tc.name === "browser_run_script") return { model: await this._extractRunScriptImages(value, pendingMedia), shown: result };
+    if ((runtimeType === "mcp.call_tool" || runtimeType === "mcp.read_resource") && Array.isArray(value?.["files"])) {
+      const kept = this._keepReceivedFiles(tc.name, value, pendingMedia);
+      return this._modelCopy(tc, runtimeType, kept, ok, pendingMedia);
+    }
+    if (Array.isArray(value?.["clips"])) {
+      const { clips: _clips, ...shown } = value;
+      const { model } = await this._modelCopy(tc, runtimeType, this._extractClips(value, pendingMedia), ok, pendingMedia);
+      return { model, shown };
+    }
     if ((runtimeType === "mcp.call_tool" || runtimeType === "mcp.read_resource") && Array.isArray(value?.["images"])) {
-      const model = await this._extractMcpImages(tc.name, value, pendingImages);
+      const model = await this._extractMcpImages(tc.name, value, pendingMedia);
       // The transcript keeps a note of each image, not megabytes of base64.
       const images = (value["images"] as Array<{ mimeType?: string }>).map((image) => ({ mimeType: image.mimeType, omitted: true }));
       return { model, shown: { ...value, images } };
@@ -4100,7 +4175,7 @@ export class AgentSession {
     if (!ok) return { model: result, shown: result };
     const image = RESULT_IMAGES[tc.name];
     if (image && (!image.optional || typeof value[image.field] === "string")) {
-      return { model: await this._extractImageForModel(tc.name, value, image.field, pendingImages, image.describe), shown: result };
+      return { model: await this._extractImageForModel(tc.name, value, image.field, pendingMedia, image.describe), shown: result };
     }
     // Clean retained evidence adds no prompt overhead. Only a result that the host's deterministic
     // inspection classified as review-required gets this compact nudge.
@@ -4123,17 +4198,16 @@ export class AgentSession {
     // them. A non-vision model gets the text only — the caller substitutes a text note and the
     // reference_* tools (with the vision fallback) remain the inspection path.
     const supportsVision = this.supportsVision;
-    const userImages = supportsVision ? sendOpts?.images : undefined;
     this._visionNoticeIssued = false;
     this._withheldToolImages = [];
-    const withheldAttachments = (sendOpts?.withheldImages ?? 0) + (supportsVision ? 0 : sendOpts?.images?.length ?? 0);
+    const withheldAttachments = (sendOpts?.withheldImages ?? 0) + (supportsVision ? 0 : sendOpts?.media?.filter((block) => block.type === "image").length ?? 0);
     const attachmentNotice = withheldAttachments > 0
       ? this._visionWithheldNotice(
         `${withheldAttachments} attached image${withheldAttachments === 1 ? " was" : "s were"}`,
         !!this.opts.visionFallbackProvider,
       )
       : null;
-    this._providerTurnSession.appendUserText(userContent, userImages);
+    this._providerTurnSession.appendUserText(userContent, this._receivable(sendOpts?.media));
     this._lastStopReason = undefined;
     this._pendingGate = undefined;
     this._autoContinueCount = 0;
@@ -4734,9 +4808,9 @@ export class AgentSession {
       // silently killing the generator and leaving the UI stuck in "streaming" state.
       try {
 
-      // Images a tool returned, appended as sibling content in the same tool-result turn.
-      const pendingImages: ImageBlock[] = [];
-      const toolResults = yield* this._runToolCalls(turnResult.toolCalls, pendingImages);
+      // Pictures and sounds a tool returned, appended as sibling content in the same tool-result turn.
+      const pendingMedia: MediaBlock[] = [];
+      const toolResults = yield* this._runToolCalls(turnResult.toolCalls, pendingMedia);
 
       if (this._withheldToolImages.length) {
         const withheld = this._withheldToolImages;
@@ -4748,7 +4822,7 @@ export class AgentSession {
         );
         if (notice) yield { type: "execution_diagnostic", level: "warn", message: notice };
       }
-      this._providerTurnSession.appendToolResults(toolResults, pendingImages.length ? pendingImages : undefined);
+      this._providerTurnSession.appendToolResults(toolResults, pendingMedia.length ? pendingMedia : undefined);
       yield { type: "runtime_state", state: this.runtimeState };
 
       // Trigger compression when the context window is getting full. Below the critical

@@ -6,7 +6,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
 import type { LocalRuntime, InstallHint } from "@blacksite/local-runtime";
-import { AgentSession, stripImagesForPersistence, type SteerMessage, type TurnOrigin } from "./agent-session.js";
+import { AgentSession, stripMediaForPersistence, type SteerMessage, type TurnOrigin } from "./agent-session.js";
 import {
   type AgentMessage,
   BEDROCK_MANTLE_MODELS,
@@ -24,8 +24,10 @@ import {
   getFallbackModels,
   getMaxOutputTokens,
   getModelPricing,
+  getMediaSupport,
   getVisionSupport,
-  type ImageBlock,
+  type MediaBlock,
+  type MediaSupport,
   listAvailableBedrockModels,
   type ModelInfo,
   type ModelPricing,
@@ -108,7 +110,7 @@ import { confirmProjectAutoApprove, readCommandPolicy, setProjectTrusted } from 
 import { describeRunProblem } from "./run-problem.js";
 import { clearCheckpoint } from "./checkpoint.js";
 import type { Checkpoint } from "./checkpoint.js";
-import { restorePersistedImages } from "./agent/transcript-hygiene.js";
+import { restorePersistedMedia } from "./agent/transcript-hygiene.js";
 import { findSubagentProfile, mergeBuiltinSubagentProfiles } from "./builtin-subagent-profiles.js";
 import { SkillStore, buildSkillRoster } from "./skills/skill-store.js";
 import { SkillToolProvider as SkillToolService } from "./skills/skill-tools.js";
@@ -402,7 +404,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _modelCache = new Map<ProviderName, ModelInfo[]>();
   /** The transcript last written to the session store, images intact. The store keeps none, and
    *  most settings changes rebuild the session from it; this is where a rebuild in the same window
-   *  gets the pictures back (see restorePersistedImages). Shares the live session's message
+   *  gets the pictures back (see restorePersistedMedia). Shares the live session's message
    *  objects, so it costs nothing while that session is alive. */
   private _liveTranscript: { sessionId: string; messages: SessionMessage[]; fullHistory: SessionMessage[] } | null = null;
   private _modelFetchInFlight = new Map<ProviderName, Promise<ModelInfo[]>>();
@@ -479,7 +481,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       ensureSession: () => this._ensureSession(),
       startSession: (apiKey) => this._startSession(apiKey),
       restoreSession: (session, messages, state, sessionId) => this._restoreSessionFromState(session, messages, state, sessionId),
-      send: (content, meta, images, request) => this._continueSend(content, meta, images, request),
+      send: (content, meta, media, request) => this._continueSend(content, meta, media, request),
     });
     return this._runController;
   }
@@ -1478,6 +1480,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       skillProvider: this._buildSkillToolProvider(),
       agentMemoryIndex: this._memoryIndex ?? undefined,
       supportsVision: () => this._resolveSupportsVision(settings.provider, pSettings.model),
+      mediaSupport: () => this._resolveMediaSupport(settings.provider, pSettings.model),
       visionFallbackProvider: this._buildVisionFallbackProvider(),
       providerOutageWaitMs: () => this.runs.service?.providerOutageWaitMs() ?? 0,
     });
@@ -1500,6 +1503,13 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const cached = this._lookupModelInfo(modelId, this._modelCache.get(provider));
     if (typeof cached?.supportsVision === "boolean") return cached.supportsVision;
     return getVisionSupport(provider, modelId) ?? false;
+  }
+
+  /** Whether the model takes sound and video, from the same sources in the same order. */
+  private _resolveMediaSupport(provider: ProviderName, modelId: string): MediaSupport {
+    const cached = this._lookupModelInfo(modelId, this._modelCache.get(provider));
+    const known = getMediaSupport(provider, modelId);
+    return { audio: cached?.supportsAudio ?? known.audio, video: cached?.supportsVideo ?? known.video };
   }
 
   /** Load the provider's live catalog in the background when nothing has this window. Bedrock is
@@ -1740,10 +1750,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const live = sessionId && this._liveTranscript?.sessionId === sessionId ? this._liveTranscript : null;
     session.restoreState({
       sessionId,
-      messages: live ? restorePersistedImages(messages as AgentMessage[], live.messages as AgentMessage[]) : messages,
+      messages: live ? restorePersistedMedia(messages as AgentMessage[], live.messages as AgentMessage[]) : messages,
       ...(state ?? {}),
       fullHistory: live && storedFullHistory
-        ? restorePersistedImages(storedFullHistory as AgentMessage[], live.fullHistory as AgentMessage[])
+        ? restorePersistedMedia(storedFullHistory as AgentMessage[], live.fullHistory as AgentMessage[])
         : storedFullHistory,
     });
     if (sessionId) {
@@ -1858,7 +1868,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       // Same stripping the checkpoint path applies: multi-MB base64 image blocks would bloat
       // every save. A rebuild in this window restores them from _liveTranscript; after a reload
       // they are gone.
-      messages: stripImagesForPersistence(session.history),
+      messages: stripMediaForPersistence(session.history),
       state,
     };
     if (this._sessions.isAbandoned(session)) {
@@ -1866,12 +1876,12 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       // saving it as the active conversation would bring the old chat back under the new one.
       if (stored?.sessionId !== session.sessionId) {
         this._sessionStore.archive(record);
-        this._sessionStore.saveFullHistory(session.sessionId, stripImagesForPersistence(session.fullHistory));
+        this._sessionStore.saveFullHistory(session.sessionId, stripMediaForPersistence(session.fullHistory));
       }
       return;
     }
     this._sessionStore.saveActive(record);
-    this._sessionStore.saveFullHistory(session.sessionId, stripImagesForPersistence(session.fullHistory));
+    this._sessionStore.saveFullHistory(session.sessionId, stripMediaForPersistence(session.fullHistory));
     this._liveTranscript = { sessionId: session.sessionId, messages: session.history, fullHistory: session.fullHistory };
   }
 
@@ -2859,7 +2869,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           // Preview rendering needs no approver, so a lane can check its own previews. Without
           // this the lane fell back to the approval-gated dispatch path, and the first preview
           // render aborted the whole lane as "blocked on human approval".
-          renderDocument: (request, signal) => childChromium.renderDocument(request, signal),
+          withDocument: (request, use, signal) => childChromium.withDocument(request, use, signal),
         },
         editProvider: claimedEditProvider,
         diagnosticsProvider: this._diagnostics,
@@ -2910,6 +2920,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         transcriptDocumentProvider,
         diagramProvider: this._diagramProvider(),
         supportsVision: () => this._resolveSupportsVision(subProvider, resolvedSubModel),
+        mediaSupport: () => this._resolveMediaSupport(subProvider, resolvedSubModel),
         visionFallbackProvider: this._buildVisionFallbackProvider(),
         checkpointingEnabled: false,
       });
@@ -3428,7 +3439,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           this._expireGate(toolCallId, "question", "This question is no longer waiting for an answer — the run that asked it has ended.");
           break;
         }
-        this._questionPanel.open(toolCallId, entry.questions, this._previewProjectCss(), Array.isArray(msg.drafts) ? msg.drafts : []);
+        this._questionPanel.open(toolCallId, entry.questions, this.previewProjectCss(), Array.isArray(msg.drafts) ? msg.drafts : []);
         break;
       }
 
@@ -4021,7 +4032,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
     const settings  = this._readSettings();
     const pSettings = this._providerSettings(settings.provider, settings);
-    const { fullContent, images, withheld, attachmentDocumentIds, attachmentNames } = await this._attachments.compose(session, content, context, mentions, attachmentIds);
+    const { fullContent, media, withheld, attachmentDocumentIds, attachmentNames } = await this._attachments.compose(session, content, context, mentions, attachmentIds);
 
     this._persistConversationLog(session, "user", fullContent, {
       provider: settings.provider,
@@ -4034,7 +4045,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       promptPreview: content,
       mentionCount: mentions.length,
       contextLabel: context?.label,
-    }, images, {
+    }, media, {
       requestMode,
       // The words the user typed, apart from the mentions, context and attachment notes folded in
       // above — the reviewers that judge intent read these (see AgentSession.send).
@@ -4062,16 +4073,16 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       await this._handleSend(content, context, mentions, attachmentIds, requestMode);
       return;
     }
-    const { fullContent, images, attachmentNames } = await this._attachments.compose(session, content, context, mentions, attachmentIds);
+    const { fullContent, media, attachmentNames } = await this._attachments.compose(session, content, context, mentions, attachmentIds);
     // Composing can await (attachments, transcription); the run may have ended meanwhile.
     if (!this._liveTurnId || this._session !== session) {
       this._post({ type: "steer_state", ids: [steerId], state: "sent_as_turn" });
-      await this._continueSteersAsTurn(session, [{ id: steerId, text: fullContent, images, userText: content.trim() }]);
+      await this._continueSteersAsTurn(session, [{ id: steerId, text: fullContent, media, userText: content.trim() }]);
       return;
     }
     const userText = content.trim() || (attachmentNames.length ? `(sent attachments: ${attachmentNames.join(", ")})` : "");
     this._steerLog.set(steerId, fullContent);
-    session.enqueueSteer({ id: steerId, text: fullContent, images, userText });
+    session.enqueueSteer({ id: steerId, text: fullContent, media, userText });
     this._post({ type: "steer_state", ids: [steerId], state: "queued" });
   }
 
@@ -4104,24 +4115,24 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const settings = this._readSettings();
     const model = this._providerSettings(settings.provider, settings).model;
     const text = steers.map((steer) => steer.text).join("\n\n");
-    const images = steers.flatMap((steer) => steer.images ?? []);
+    const media = steers.flatMap((steer) => steer.media ?? []);
     for (const steer of steers) this._steerLog.delete(steer.id);
     this._persistConversationLog(session, "user", text, { provider: settings.provider, model });
     const typed = steers.map((steer) => steer.userText ?? "").filter(Boolean).join("\n\n");
-    await this._continueSend(text, { inputChars: text.length, promptPreview: typed || text, mentionCount: 0 }, images.length ? images : undefined, { userText: typed });
+    await this._continueSend(text, { inputChars: text.length, promptPreview: typed || text, mentionCount: 0 }, media.length ? media : undefined, { userText: typed });
   }
 
   private async _continueSend(
     content: string,
     meta?: { inputChars: number; promptPreview: string; mentionCount: number; contextLabel?: string },
-    images?: ImageBlock[],
+    media?: MediaBlock[],
     request?: { requestMode?: RequestMode; preserveRequestMode?: boolean; userText?: string; withheldImages?: number; origin?: TurnOrigin; seam?: string },
   ): Promise<void> {
     const session = await this._ensureSession();
     if (!session) return;
     for (let live = this._liveTurn; live; live = this._liveTurn) {
       if (live.session === session) {
-        this._joinLiveTurn(session, content, images, request);
+        this._joinLiveTurn(session, content, media, request);
         return;
       }
       // The run belongs to a conversation the user has left, and leaving it cancelled it. Wait for
@@ -4132,7 +4143,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._liveTurn = { session, done: new Promise<void>((resolve) => { wound = resolve; }) };
     let next: (() => void) | undefined;
     try {
-      next = await this._runTurn(session, content, meta, images, request);
+      next = await this._runTurn(session, content, meta, media, request);
     } finally {
       this._liveTurn = undefined;
       this._sessions.settle();
@@ -4147,7 +4158,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _joinLiveTurn(
     session: AgentSession,
     content: string,
-    images: ImageBlock[] | undefined,
+    media: MediaBlock[] | undefined,
     request: { userText?: string; origin?: TurnOrigin } | undefined,
   ): void {
     if (request?.userText === undefined && (request?.origin ?? "user") !== "user") {
@@ -4156,7 +4167,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     }
     const id = `join_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     this._steerLog.set(id, content);
-    session.enqueueSteer({ id, text: content, images, userText: request?.userText ?? "" });
+    session.enqueueSteer({ id, text: content, media, userText: request?.userText ?? "" });
   }
 
   /** Run one turn to its end. Returns what should follow it, for the caller to start once the turn
@@ -4165,7 +4176,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     session: AgentSession,
     content: string,
     meta?: { inputChars: number; promptPreview: string; mentionCount: number; contextLabel?: string },
-    images?: ImageBlock[],
+    media?: MediaBlock[],
     request?: { requestMode?: RequestMode; preserveRequestMode?: boolean; userText?: string; withheldImages?: number; origin?: TurnOrigin; seam?: string },
   ): Promise<(() => void) | undefined> {
     const origin: TurnOrigin = request?.origin ?? "user";
@@ -4234,7 +4245,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           this.runs.observe(event);
           this._handleAgentEvent(event, turnId);
         },
-        { images, requestMode: request?.requestMode, preserveRequestMode: request?.preserveRequestMode, userText: request?.userText, withheldImages: request?.withheldImages, origin },
+        { media, requestMode: request?.requestMode, preserveRequestMode: request?.preserveRequestMode, userText: request?.userText, withheldImages: request?.withheldImages, origin },
       );
     } catch (err) {
       // Safety net: covers (a) isRunning guard throw, (b) any unhandled rejection
@@ -4895,7 +4906,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   /** The project's compiled stylesheet, resolved host-side so every surface that draws a preview
    *  uses the same one. See src/preview-assets.ts. Empty when it cannot be read: previews then
    *  carry the editor's theme alone. */
-  private _previewProjectCss(): string {
+  previewProjectCss(): string {
     try {
       return resolvePreviewProjectCss({
         extensionOutWebviewDir: path.join(this._context.extensionUri.fsPath, "out", "webview"),
@@ -4906,7 +4917,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   private _postPreviewAssets(): void {
-    this._post({ type: "preview_assets", projectCss: this._previewProjectCss() });
+    this._post({ type: "preview_assets", projectCss: this.previewProjectCss() });
   }
 
   /** User-level value only. The result seeds settings that are stored for every workspace, so
@@ -5103,7 +5114,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _restoreSessionToWebview(): void {
     const stored = this._sessionStore.loadActive();
     // Saved only when a turn ends, so mid-turn the live session knows more than the store does.
-    const live = this._liveTurnId && this._session ? stripImagesForPersistence(this._session.history) : [];
+    const live = this._liveTurnId && this._session ? stripMediaForPersistence(this._session.history) : [];
     const messages = live.length ? live : stored?.messages ?? [];
     if (!messages.length) return;
 

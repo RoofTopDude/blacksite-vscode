@@ -29,6 +29,16 @@ const required = [
   // The Hooks page ("Blacksite: Manage Hooks"); its command answered "not found" before 1.32.0.
   "extension/out/webview/hooks.js",
   "extension/out/webview/question.js",
+  "extension/out/webview/library.js",
+  // What previews of scenes, models and sounds run on, and the 3D library they draw with.
+  "extension/out/preview-runtime/stage.js",
+  "extension/out/preview-runtime/models.js",
+  "extension/out/preview-runtime/capture.js",
+  "extension/out/preview-runtime/encode.js",
+  "extension/node_modules/three/build/three.module.js",
+  "extension/node_modules/three/build/three.core.js",
+  "extension/node_modules/three/examples/jsm/loaders/GLTFLoader.js",
+  "extension/node_modules/three/examples/jsm/libs/fflate.module.js",
   // The Markdown-preview Mermaid fallback: loader, its styles, and the library it loads on demand.
   "extension/out/markdown-preview/mermaid-preview.js",
   "extension/out/markdown-preview/mermaid-preview.css",

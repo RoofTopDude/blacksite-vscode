@@ -12,7 +12,7 @@ vi.mock("vscode", () => ({
   window: { showWarningMessage: async () => "Deny" },
 }));
 import { ResearchHost } from "../../src/browser/research-host.js";
-import { stripImagesForPersistence } from "../../src/agent-session.js";
+import { stripMediaForPersistence } from "../../src/agent-session.js";
 import type { BrowserGateEvent } from "../../src/browser/research-host.js";
 import type { ResearchUiState } from "../../src/browser/approval-types.js";
 
@@ -127,7 +127,7 @@ describe("trusted browser host UI", () => {
 
   it("redacts browser inputs and results in persisted transcripts without mutating executor history", () => {
     const messages: any = [{ role: "assistant", content: [{ type: "tool_use", id: "t", name: "browser_type", input: { selector: "#q", text: "secret value" } }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: '{"executedValues":["secret value"]}' }] }];
-    expect(JSON.stringify(stripImagesForPersistence(messages))).not.toContain("secret value");
+    expect(JSON.stringify(stripMediaForPersistence(messages))).not.toContain("secret value");
     expect(messages[0].content[0].input.text).toBe("secret value");
   });
 });

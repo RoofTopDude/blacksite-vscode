@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "03344ef926541252",
+    "bodySha256": "6d6cb06a6e7db1df",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -85,9 +85,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "f1710948c9849bcd"
+        "sha256": "74b43e614cf9bcc0"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -105,7 +108,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "5526c8c155b01439",
+    "bodySha256": "ec2bc29373f370f5",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -204,9 +207,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "f1710948c9849bcd"
+        "sha256": "74b43e614cf9bcc0"
       },
       "tool_choice": "auto",
       "stream": true,

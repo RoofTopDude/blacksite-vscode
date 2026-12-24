@@ -45,9 +45,9 @@ export function MultimodalPanel() {
     <Section>
       <Field label="Attachment routing">
         <Note>
-          Images are sent directly to the active model when it supports vision. Text-only models can receive a
-          separate model&apos;s description instead. Audio is transcribed to shared text context, so it works with
-          Anthropic, OpenRouter, OpenAI, and Bedrock conversations alike.
+          Images, audio and video go straight to the active model when it takes them; the model list marks which do.
+          For one that does not, images can be described by another model, audio is transcribed, and the agent looks
+          at still pictures from a video.
         </Note>
       </Field>
 
@@ -102,9 +102,9 @@ export function MultimodalPanel() {
       <div className="rounded-lg border border-border bg-white/[0.018] p-2.5">
         <Field label="Audio transcription bridge">
           <Note>
-            On send, attached audio is uploaded to OpenAI&apos;s transcription endpoint using your OpenAI key. Its
-            transcript is added to the agent turn and indexed with the original audio file. Audio never leaves the
-            workspace when this is disabled or no key is configured.
+            For models that cannot take audio: on send, it is uploaded to OpenAI&apos;s transcription endpoint using
+            your OpenAI key, and the transcript is added to the agent turn and indexed with the original file. Nothing
+            is transcribed when this is off or no key is configured.
           </Note>
         </Field>
 

@@ -5,7 +5,7 @@ import {
   type ImageBlock,
   type ModelInfo,
 } from "@blacksite-agent/llm";
-import { PERSISTED_IMAGE_STUB, stripImagesForPersistence } from "../../src/agent/transcript-hygiene.js";
+import { persistedStub, stripMediaForPersistence } from "../../src/agent/transcript-hygiene.js";
 
 /* The host decides whether a session's model can see images and hands a rebuilt session its
    transcript. Both used to drop pictures the model could have seen: the first by reading a
@@ -78,7 +78,7 @@ describe("ChatProvider session rebuild", () => {
     const host = makeHost();
     host._liveTranscript = { sessionId: "s1", messages: live, fullHistory: live };
     const session = { restoreState: vi.fn() };
-    host._restoreSessionFromState(session, stripImagesForPersistence(live), { fullHistory: stripImagesForPersistence(live) }, "s1");
+    host._restoreSessionFromState(session, stripMediaForPersistence(live), { fullHistory: stripMediaForPersistence(live) }, "s1");
 
     const restored = session.restoreState.mock.calls[0]![0] as { messages: AgentMessage[]; fullHistory: AgentMessage[] };
     expect(restored.messages[0]!.content).toEqual([{ type: "text", text: "what is wrong here?" }, IMAGE]);
@@ -89,9 +89,9 @@ describe("ChatProvider session rebuild", () => {
     const host = makeHost();
     host._liveTranscript = { sessionId: "other", messages: live, fullHistory: live };
     const session = { restoreState: vi.fn() };
-    host._restoreSessionFromState(session, stripImagesForPersistence(live), undefined, "s1");
+    host._restoreSessionFromState(session, stripMediaForPersistence(live), undefined, "s1");
 
     const restored = session.restoreState.mock.calls[0]![0] as { messages: AgentMessage[] };
-    expect(restored.messages[0]!.content).toEqual([{ type: "text", text: "what is wrong here?" }, { type: "text", text: PERSISTED_IMAGE_STUB }]);
+    expect(restored.messages[0]!.content).toEqual([{ type: "text", text: "what is wrong here?" }, { type: "text", text: persistedStub("image") }]);
   });
 });

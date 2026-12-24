@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "a626da32e6ef7b58",
+    "bodySha256": "5f5cfe3a3ab0388b",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -105,9 +105,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "aff1cb4818083cda"
+        "sha256": "94cfd81261ff80e3"
       },
       "stream": true,
       "thinking": {

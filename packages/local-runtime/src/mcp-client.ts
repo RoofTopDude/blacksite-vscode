@@ -48,6 +48,8 @@ const MAX_INLINE_BLOB_CHARS = 8 * 1024;
  *  The host downscales what it keeps; this only bounds what crosses the process boundary. */
 const MAX_RESULT_IMAGES = 4;
 const MAX_RESULT_IMAGE_CHARS = 8 * 1024 * 1024;
+const MAX_RESULT_FILES = 8;
+const MAX_RESULT_FILE_CHARS = 48 * 1024 * 1024;
 /** stderr lines forwarded to the MCP log per connection. Servers log freely while healthy;
  *  past this the log notes the cut once instead of flooding the channel. */
 const MAX_LOGGED_STDERR_LINES = 400;
@@ -1290,33 +1292,38 @@ function redactLargeBlobs(value: unknown, depth = 0): unknown {
 }
 
 export interface McpImage { mimeType: string; data: string }
+/** Any other file a result carried: a sound, a video, a 3D model. */
+export interface McpFile { mimeType: string; data: string }
 
 /**
- * Image payloads in a result, taken out before redaction so the host can show them to the model.
+ * Files in a result, taken out before redaction: pictures for the host to show the model, and the
+ * rest for it to save, since a model can do nothing with their bytes and everything with a path.
  *
  * Redaction alone left a screenshot or design server effectively blind: the model saw only
  * "[image/png payload omitted]". Images are carried beside the redacted content instead, and the
  * host turns them into real vision blocks (or a fallback description) the way it does for
  * browser screenshots. Covers plain image blocks and embedded image resources.
  */
-function collectImages(content: unknown): McpImage[] {
-  if (!Array.isArray(content)) return [];
+function collectFiles(content: unknown): { images?: McpImage[]; files?: McpFile[] } {
+  if (!Array.isArray(content)) return {};
   const images: McpImage[] = [];
+  const files: McpFile[] = [];
   for (const block of content) {
-    if (images.length >= MAX_RESULT_IMAGES) break;
     if (!block || typeof block !== "object") continue;
     const b = block as Record<string, unknown>;
-    const source = b["type"] === "image" ? b
+    const source = b["type"] === "image" || b["type"] === "audio" ? b
       : (b["type"] === "resource" && b["resource"] && typeof b["resource"] === "object") ? b["resource"] as Record<string, unknown>
         : typeof b["blob"] === "string" ? b
           : undefined;
     if (!source) continue;
     const mimeType = typeof source["mimeType"] === "string" ? source["mimeType"] : "";
     const data = typeof source["data"] === "string" ? source["data"] : typeof source["blob"] === "string" ? source["blob"] : "";
-    if (!/^image\//i.test(mimeType) || !data || data.length > MAX_RESULT_IMAGE_CHARS) continue;
-    images.push({ mimeType, data });
+    if (!mimeType || !data) continue;
+    if (/^image\//i.test(mimeType)) {
+      if (images.length < MAX_RESULT_IMAGES && data.length <= MAX_RESULT_IMAGE_CHARS) images.push({ mimeType, data });
+    } else if (files.length < MAX_RESULT_FILES && data.length <= MAX_RESULT_FILE_CHARS) files.push({ mimeType, data });
   }
-  return images;
+  return { ...(images.length ? { images } : {}), ...(files.length ? { files } : {}) };
 }
 
 /** Flatten `content` blocks into the text an agent can actually reason over. */
@@ -1430,6 +1437,7 @@ export interface McpToolCallResult {
   isError?: boolean;
   /** Images from the result, for the host to attach as vision input. Never sent back as text. */
   images?: McpImage[];
+  files?: McpFile[];
 }
 
 export async function callMcpTool(
@@ -1464,7 +1472,8 @@ export async function callMcpTool(
       tool && connection.toolCallHeaders ? connection.toolCallHeaders(tool, args) : undefined,
     );
     const result = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-    const images = collectImages(result["content"]);
+    const attached = collectFiles(result["content"]);
+    const { images = [] } = attached;
     const content = redactLargeBlobs(result["content"]);
     const isError = result["isError"] === true;
     const text = summarizeContent(content);
@@ -1476,7 +1485,7 @@ export async function callMcpTool(
       ok: true,
       content,
       structuredContent: result["structuredContent"] !== undefined ? redactLargeBlobs(result["structuredContent"]) : undefined,
-      ...(images.length ? { images } : {}),
+      ...attached,
     };
   } catch (error) {
     logMcp(logTarget, signal?.aborted ? "info" : "error", `tools/call ${toolName} → ${signal?.aborted ? "cancelled" : `failed after ${Date.now() - started} ms: ${error instanceof Error ? error.message : String(error)}`}`.slice(0, 800));
@@ -1627,10 +1636,11 @@ export interface McpResourceReadResult {
   ok: true;
   contents: McpResourceContent[];
   images?: McpImage[];
+  files?: McpFile[];
 }
 
 /** Read one resource. Text is returned as-is (the host caps it); binary content is described,
- *  except images, which travel beside it like a tool result's. */
+ *  except files, which travel beside it like a tool result's. */
 export async function readMcpResource(server: McpServer, uri: string, signal?: AbortSignal): Promise<McpResourceReadResult | McpFailure> {
   const started = Date.now();
   try {
@@ -1638,7 +1648,7 @@ export async function readMcpResource(server: McpServer, uri: string, signal?: A
     const raw = await connection.request("resources/read", { uri }, normalized.timeoutMs ?? TOOL_CALL_TIMEOUT_MS, signal);
     const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
     const list = Array.isArray(r["contents"]) ? r["contents"] as unknown[] : [];
-    const images = collectImages(list);
+    const attached = collectFiles(list);
     const contents: McpResourceContent[] = [];
     for (const entry of list) {
       if (!entry || typeof entry !== "object") continue;
@@ -1649,7 +1659,7 @@ export async function readMcpResource(server: McpServer, uri: string, signal?: A
       contents.push(item);
     }
     logMcp(normalized, "info", `resources/read ${uri.slice(0, 200)} → ok in ${Date.now() - started} ms`);
-    return { ok: true, contents, ...(images.length ? { images } : {}) };
+    return { ok: true, contents, ...attached };
   } catch (error) {
     logMcp(normalizeServer(server), "error", `resources/read ${uri.slice(0, 200)} failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 800));
     if (!signal?.aborted) evict(server);

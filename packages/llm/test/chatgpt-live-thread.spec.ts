@@ -110,6 +110,15 @@ describe("ChatGPT live conversation thread", () => {
     expect(events).toContainEqual({ type: "usage_update", inputTokens: 30_000, outputTokens: 300, cacheReadTokens: 60_000, cacheWriteTokens: 0, contextTokens: 31_000 });
   });
 
+  it("plays a tool's sound to the model with the result, under its name", async () => {
+    const s = server();
+    s.steps((t) => s.toolCall(t, "c1", "read_file", {}, 5), (t) => s.finish(t, "ok"));
+    await collect(s.service.stream(request([ask("go")])));
+    const done: AgentMessage = { role: "user", content: [{ type: "tool_result", tool_use_id: "c1", content: "{\"ok\":true}" }, { type: "audio", name: "The finished mix", source: { type: "base64", media_type: "audio/wav", data: "AAAA" } }] };
+    await collect(s.service.stream(request([ask("go"), { role: "assistant", content: [{ type: "tool_use", id: "c1", name: "read_file", input: {} }] }, done])));
+    expect(s.respond).toHaveBeenCalledWith(5, { contentItems: [{ type: "inputText", text: "{\"ok\":true}" }, { type: "inputText", text: "The finished mix:" }, { type: "inputAudio", audioUrl: "data:audio/wav;base64,AAAA" }], success: true });
+  });
+
   it("reports a failed tool as unsuccessful and passes screenshots back as images", async () => {
     const s = server();
     s.steps((t) => s.toolCall(t, "c1", "read_file", {}, 5), (t) => s.finish(t, "ok"));

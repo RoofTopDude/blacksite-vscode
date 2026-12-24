@@ -29,6 +29,14 @@ export interface BedrockImageBlock {
   };
 }
 
+export interface BedrockAudioBlock {
+  audio: { format: string; source: { bytes: string } };
+}
+
+export interface BedrockVideoBlock {
+  video: { format: string; source: { bytes: string } };
+}
+
 export type BedrockToolResultContentBlock =
   | { text: string }
   | BedrockImageBlock;
@@ -47,6 +55,8 @@ export interface BedrockCachePoint {
 export type BedrockContentBlock =
   | { text: string }
   | BedrockImageBlock
+  | BedrockAudioBlock
+  | BedrockVideoBlock
   | BedrockCachePoint
   | { reasoningContent: { reasoningText: { text: string; signature?: string } } }
   /** Converse's shape for a safety-encrypted thinking block. Opaque, but replayed verbatim —

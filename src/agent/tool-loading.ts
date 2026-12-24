@@ -66,7 +66,7 @@ const TOOL_FAMILIES: ReadonlyArray<{ label: string; tools: readonly ToolDefiniti
   { label: "Browser automation", tools: BROWSER_TOOLS },
   { label: "Web research (domain-approved reads and search)", tools: RESEARCH_TOOLS },
   { label: "External services (configured integrations)", tools: SERVICE_TOOLS },
-  { label: "User interface (questions, design tokens, preview rendering)", tools: UI_TOOLS },
+  { label: "User interface, scenes and sound (questions, design tokens, looking at previews and saving them to files, the library of earlier work)", tools: UI_TOOLS },
 ];
 
 export function isCoreTool(name: string): boolean {

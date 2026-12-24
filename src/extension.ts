@@ -32,6 +32,7 @@ import { BaseContextProvider } from "./base-context-provider.js";
 import { SkillStore } from "./skills/skill-store.js";
 import { SkillsProvider } from "./skills-provider.js";
 import { PlanningProvider } from "./planning-provider.js";
+import { LibraryProvider } from "./library/library-provider.js";
 import { createDataWorkbench, DataProvider } from "./data-provider.js";
 import { ExtensionUpdater } from "./update-service.js";
 import { GraphIndexer } from "./graph/graph-indexer.js";
@@ -367,8 +368,13 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     () => chatProvider?.skillCapabilities() ?? new Set<string>(),
     (text, label) => chatProvider?.injectContext(text, label),
   );
+  const libraryProvider = new LibraryProvider(context, workspaceRoot, {
+    projectCss: () => chatProvider?.previewProjectCss() ?? "",
+    injectChatContext: (text, label) => chatProvider?.injectContext(text, label),
+  });
   chatProvider.setSkillsChangedListener(() => skillsProvider.refresh());
   const planningProvider = new PlanningProvider(context, planning, workspaceRoot, getGraphRoots);
+  planningProvider.setPreviewCss(() => chatProvider?.previewProjectCss() ?? "");
   /* The plan vocabulary the ticket surfaces link against. Titles come along so the picker
      offers "Retire the legacy gateway" rather than an opaque id the user has to recognize. */
   const linkablePlans = (): Array<{ id: string; title: string; status?: string }> =>
@@ -561,7 +567,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   runTheater?.setAnomalyTicketFiler(fileRunAnomaly);
   context.subscriptions.push(notesTimeline, ticketBoard);
   graphIndexer.start();
-  context.subscriptions.push(baseContextProvider, skillsProvider, planningProvider, ticketProvider, dataProvider, graphIndexer, graphProvider);
+  context.subscriptions.push(baseContextProvider, skillsProvider, libraryProvider, planningProvider, ticketProvider, dataProvider, graphIndexer, graphProvider);
   if (runProvider) context.subscriptions.push(runProvider);
 
   // The database assistant reuses the chat provider's configured model + secrets.
@@ -585,6 +591,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     { id: "loops", label: "Ticket Loops", provider: { resolveWebviewView: (view) => loopViewRef.current?.resolveWebviewView(view) } },
     { id: "runs", label: "Execution Runs", provider: runProvider ?? unavailableSurface("Execution runs need the workspace database, which could not be opened.") },
     { id: "skills", label: "Skills", provider: skillsProvider },
+    { id: "assets", label: "Assets", provider: libraryProvider },
     { id: "baseContext", label: "Base Context", provider: baseContextProvider },
     { id: "data", label: "Data", provider: dataProvider },
     { id: "pau", label: "PAU (Beta)", provider: pauMetricsProvider },

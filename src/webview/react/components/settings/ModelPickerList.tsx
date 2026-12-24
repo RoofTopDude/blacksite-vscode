@@ -120,7 +120,7 @@ export function ModelPickerList({
 }: ModelPickerListProps) {
   const [query, setQuery] = useState("");
   const [orgFilter, setOrgFilter] = useState<string | null>(null);
-  const [capFilter, setCapFilter] = useState<Set<"thinking" | "vision" | "audio" | "tools">>(new Set());
+  const [capFilter, setCapFilter] = useState<Set<"thinking" | "vision" | "audio" | "video" | "tools">>(new Set());
   const [sort, setSort] = useState<SortKey>("name");
 
   // Build sorted org list from models (only when provider is openrouter / multi-org)
@@ -146,13 +146,14 @@ export function ModelPickerList({
     if (capFilter.has("thinking")) list = list.filter((m) => m.supportsThinking);
     if (capFilter.has("vision"))   list = list.filter((m) => m.supportsVision);
     if (capFilter.has("audio"))    list = list.filter((m) => m.supportsAudio);
+    if (capFilter.has("video"))    list = list.filter((m) => m.supportsVideo);
     if (capFilter.has("tools"))    list = list.filter((m) => m.supportsTools);
     return sortModels(list, sort);
   }, [models, query, orgFilter, capFilter, sort]);
 
   const hasActiveFilter = !!orgFilter || capFilter.size > 0 || query;
 
-  const toggleCap = (cap: "thinking" | "vision" | "audio" | "tools") => {
+  const toggleCap = (cap: "thinking" | "vision" | "audio" | "video" | "tools") => {
     setCapFilter((prev) => {
       const next = new Set(prev);
       if (next.has(cap)) next.delete(cap);
@@ -211,6 +212,7 @@ export function ModelPickerList({
           <Chip active={capFilter.has("thinking")} onClick={() => toggleCap("thinking")}>Thinking</Chip>
           <Chip active={capFilter.has("vision")} onClick={() => toggleCap("vision")}>Vision</Chip>
           <Chip active={capFilter.has("audio")} onClick={() => toggleCap("audio")}>Audio</Chip>
+          <Chip active={capFilter.has("video")} onClick={() => toggleCap("video")}>Video</Chip>
           <Chip active={capFilter.has("tools")} onClick={() => toggleCap("tools")}>Tools</Chip>
         </div>
         <div className="workspace-segmented ml-auto">
@@ -285,11 +287,12 @@ export function ModelPickerList({
                 )}
               </div>
               {meta && <div className="mt-0.5 text-xs text-muted-foreground">{meta}</div>}
-              {(model.supportsThinking || model.supportsVision || model.supportsAudio || model.supportsTools || model.source === "api") && (
+              {(model.supportsThinking || model.supportsVision || model.supportsAudio || model.supportsVideo || model.supportsTools || model.source === "api") && (
                 <div className="mt-1 flex flex-wrap gap-1">
                   {model.supportsThinking && <ModelBadge tone="var(--primary)">Thinking</ModelBadge>}
                   {model.supportsVision && <ModelBadge tone="var(--s-info)">Vision</ModelBadge>}
                   {model.supportsAudio && <ModelBadge tone="var(--s-warn)">Audio</ModelBadge>}
+                  {model.supportsVideo && <ModelBadge tone="var(--s-warn)">Video</ModelBadge>}
                   {model.supportsTools && <ModelBadge tone="var(--s-ok)">Tools</ModelBadge>}
                   {model.source === "api" && <ModelBadge tone="var(--s-warn)">Live</ModelBadge>}
                 </div>

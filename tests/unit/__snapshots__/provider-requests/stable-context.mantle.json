@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "79c430f5934e4267",
+    "bodySha256": "c4d02af4edce2a31",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -105,9 +105,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "aff1cb4818083cda"
+        "sha256": "94cfd81261ff80e3"
       },
       "stream": true,
       "thinking": {
@@ -126,7 +129,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "5aaca1aec9186f2e",
+    "bodySha256": "2a940487661517ef",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -255,9 +258,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "aff1cb4818083cda"
+        "sha256": "94cfd81261ff80e3"
       },
       "stream": true,
       "thinking": {

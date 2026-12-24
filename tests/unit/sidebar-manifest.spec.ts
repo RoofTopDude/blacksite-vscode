@@ -32,7 +32,7 @@ describe("sidebar", () => {
 
   it("puts the pages of a tab together, and gives a page with its own tab no second row", () => {
     expect(workspaceTabs("runs").map((tab) => tab.id)).toEqual(["plans", "tickets", "loops", "runs"]);
-    expect(workspaceTabs("skills").map((tab) => tab.id)).toEqual(["skills", "context", "data", "pau"]);
+    expect(workspaceTabs("skills").map((tab) => tab.id)).toEqual(["skills", "assets", "context", "data", "pau"]);
     for (const id of ["chat", "map", "mcp", "hooks"] as const) expect(workspaceTabs(id)).toEqual([]);
     expect(WORKSPACE_GROUPS.map((group) => group.id)).toEqual(["chat", "map", "work", "library"]);
     expect(new Set(WORKSPACE_DESTINATIONS.map((entry) => workspaceGroupOf(entry.id)))).toEqual(new Set(WORKSPACE_GROUPS.map((group) => group.id)));

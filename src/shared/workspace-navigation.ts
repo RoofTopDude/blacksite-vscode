@@ -19,6 +19,7 @@ export const WORKSPACE_DESTINATIONS = [
   { id: "loops", label: "Ticket loops", short: "Loops", command: "blacksite.loops.focus", group: "work", description: "Tickets worked by supervised subagents" },
   { id: "runs", label: "Execution runs", short: "Runs", command: "blacksite.runs.focus", group: "work", description: "Replay every run, step by step" },
   { id: "skills", label: "Skills", short: "Skills", command: "blacksite.skills.focus", group: "library", description: "Procedures the agent loads on demand" },
+  { id: "assets", label: "Assets", short: "Assets", command: "blacksite.assets.focus", group: "library", description: "Interfaces, scenes, models, and sounds kept to use again" },
   { id: "context", label: "Base context", short: "Context", command: "blacksite.baseContext.focus", group: "library", description: "Knowledge loaded into every run" },
   { id: "data", label: "Data", short: "Data", command: "blacksite.data.focus", group: "library", description: "Query structured project knowledge" },
   { id: "pau", label: "PAU (Beta)", short: "PAU", command: "blacksite.pau.focus", group: "library", description: "What fills the agent's context window" },
@@ -33,7 +34,7 @@ export const WORKSPACE_GROUPS: readonly { id: WorkspaceGroup; label: string; des
   { id: "chat", label: "Chat", description: "Ask, plan, edit, and run tasks" },
   { id: "map", label: "Map", description: "Folders, imports, and change impact" },
   { id: "work", label: "Work", description: "Plans, tickets, loops, and runs" },
-  { id: "library", label: "Library", description: "Skills, context, and data" },
+  { id: "library", label: "Library", description: "Skills, assets, context, and data" },
 ];
 
 const ENTRIES: readonly WorkspaceEntry[] = WORKSPACE_DESTINATIONS;

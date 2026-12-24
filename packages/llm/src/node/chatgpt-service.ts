@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import type { AgentMessage, ContentBlock, ImageBlock, ProviderTurnStreamEvent, ToolResultBlock } from "../types.js";
+import type { AgentMessage, AudioBlock, ContentBlock, ImageBlock, ProviderTurnStreamEvent, ToolResultBlock } from "../types.js";
 import { toResponsesInputItems } from "../wire/openai.js";
 import { codexSearchResults, codexWebSearchConfig, isCodexSearchCell } from "../hosted-search.js";
 import { CodexAppServer, type CodexMessage } from "./codex-app-server.js";
 import type { ChatGptLimit, ChatGptState } from "../chatgpt-types.js";
-import { modelFamilySupportsVision, type ModelInfo } from "../model-fetcher.js";
+import { modelFamilyMedia, modelFamilySupportsVision, type ModelInfo } from "../model-fetcher.js";
 import { ProviderStreamError, isAbortError } from "../provider-retry.js";
 import { subscriptionTransport, type SubscriptionRequest, type SubscriptionStream, type SubscriptionTransportOptions } from "../subscription.js";
 import type { ModelTransport } from "../client.js";
@@ -58,7 +58,7 @@ const ZERO_TOTALS: Totals = { totalTokens: 0, inputTokens: 0, cachedInputTokens:
 /** How the next round continues a live thread. */
 type ResumeStep =
   | { kind: "turn"; input: Array<Record<string, unknown>> }
-  | { kind: "results"; results: Map<string, ToolResultBlock>; images: ImageBlock[]; steer?: string };
+  | { kind: "results"; results: Map<string, ToolResultBlock>; media: Array<ImageBlock | AudioBlock>; steer?: string };
 /** One conversation's Codex thread, kept between rounds. */
 interface LiveThread {
   key: string;
@@ -100,13 +100,16 @@ function userBlocks(message: AgentMessage): ContentBlock[] {
   if (typeof message.content !== "string") return message.content;
   return message.content ? [{ type: "text", text: message.content }] : [];
 }
+const isCodexMedia = (block: ContentBlock): block is ImageBlock | AudioBlock => block.type === "image" || block.type === "audio";
+const dataUrl = (block: ImageBlock | AudioBlock): string => `data:${block.source.media_type};base64,${block.source.data}`;
 /** A user message as a Codex turn input, with the workspace block after it when one is due. */
 function promptInput(message: AgentMessage, tail?: string): Array<Record<string, unknown>> {
   const blocks = userBlocks(message);
-  const images = blocks.filter((block): block is ImageBlock => block.type === "image")
-    .map((image) => ({ type: "image", url: `data:${image.source.media_type};base64,${image.source.data}` }));
+  const media = blocks.filter(isCodexMedia).flatMap((block) => (block.type === "image"
+    ? [{ type: "image", url: dataUrl(block) }]
+    : [...(block.name ? [textInput(`${block.name}:`)] : []), { type: "audio", url: dataUrl(block) }]));
   const text = blocks.flatMap((block) => (block.type === "text" && block.text ? [block.text] : [])).join("\n");
-  const input = [...images, ...(text ? [textInput(text)] : []), ...(tail ? [textInput(tail)] : [])];
+  const input = [...media, ...(text ? [textInput(text)] : []), ...(tail ? [textInput(tail)] : [])];
   return input.length ? input : [textInput(CONTINUE_TEXT)];
 }
 /** Codex does not echo the tier that served a call, so usage carries the one asked for. */
@@ -445,6 +448,7 @@ export class ChatGptService {
           name: retirement ? `${model.displayName} (retires ${retirement.toLocaleDateString("en-US", { month: "short", day: "numeric" })})` : model.displayName,
           source: "api", supportsTools: true, supportsThinking: true,
           supportsVision: model.inputModalities ? model.inputModalities.includes("image") : modelFamilySupportsVision(model.model),
+          supportsAudio: model.inputModalities?.includes("audio") ?? modelFamilyMedia(model.model).audio,
           contextLength: this.contextWindow(model.model),
           ...(efforts.length ? { reasoningEfforts: efforts } : {}),
           ...(model.defaultReasoningEffort ? { defaultReasoningEffort: model.defaultReasoningEffort } : {}),
@@ -779,8 +783,10 @@ export class ChatGptService {
         live.open = undefined;
         open.calls.forEach((call, index) => {
           const result = step!.kind === "results" ? step!.results.get(call.callId)! : undefined;
-          const images = index === open.calls.length - 1 && step!.kind === "results" ? step!.images : [];
-          this.rpc.respond(call.requestId, { contentItems: [{ type: "inputText", text: result!.content }, ...images.map((image) => ({ type: "inputImage", imageUrl: `data:${image.source.media_type};base64,${image.source.data}` }))], success: toolSucceeded(result!.content) });
+          const media = index === open.calls.length - 1 && step!.kind === "results" ? step!.media : [];
+          this.rpc.respond(call.requestId, { contentItems: [{ type: "inputText", text: result!.content }, ...media.flatMap((block): Array<Record<string, unknown>> => (block.type === "image"
+            ? [{ type: "inputImage", imageUrl: dataUrl(block) }]
+            : [...(block.name ? [{ type: "inputText", text: `${block.name}:` }] : []), { type: "inputAudio", audioUrl: dataUrl(block) }]))], success: toolSucceeded(result!.content) });
         });
         // After the results, never before: a turn steered while a call is still open moves on
         // without that call's result.
@@ -886,15 +892,15 @@ export class ChatGptService {
     const blocks = userBlocks(user);
     const results = blocks.filter((block): block is ToolResultBlock => block.type === "tool_result");
     const text = blocks.flatMap((block) => (block.type === "text" && block.text.trim() ? [block.text] : [])).join("\n");
-    const images = blocks.filter((block): block is ImageBlock => block.type === "image");
+    const media = blocks.filter(isCodexMedia);
     if (live.open) {
       // Every open call needs its answer, and a stray result has no call to go to.
       if (results.length !== live.open.calls.length) return undefined;
       const byId = new Map(results.map((result) => [result.tool_use_id, result]));
       if (!live.open.calls.every((call) => byId.has(call.callId))) return undefined;
-      return { kind: "results", results: byId, images, ...(text ? { steer: text } : {}) };
+      return { kind: "results", results: byId, media, ...(text ? { steer: text } : {}) };
     }
-    if (results.length || (!text && !images.length)) return undefined;
+    if (results.length || (!text && !media.length)) return undefined;
     // The workspace block rides along only when it changed: every copy stays in the thread.
     return { kind: "turn", input: promptInput(user, this.dueContext(live, request)) };
   }

@@ -10,7 +10,7 @@ export interface UiPreferenceRecord {
 }
 
 function showsInterface(preview: QCardPreview | undefined): boolean {
-  return !!preview && ["html", "script", "component", "image", "colors"].includes(previewType(preview));
+  return !!preview && (!!preview.library || ["html", "script", "component", "image", "colors", "model", "audio", "video"].includes(previewType(preview)));
 }
 
 /** Slug fallback for a question with no `preferenceKey` — stable across identical wording, which
@@ -37,6 +37,8 @@ export function uiPreferenceKeyFor(question: QCardQuestion): string {
 export function recordUiPreferenceFromAnswer(
   question: QCardQuestion,
   answer: QuestionAnswer,
+  /** Names the chosen previews were kept under in the project's library. */
+  kept: readonly string[] = [],
 ): UiPreferenceRecord | null {
   if (![question.preview, ...question.options.map((option) => option.preview)].some(showsInterface)) return null;
   if (answer.declined) return null;
@@ -45,6 +47,7 @@ export function recordUiPreferenceFromAnswer(
   if (!chosen.length && answer.value === undefined && !answer.text) return null;
 
   const notes = chosen.map((o) => o.description).filter((d): d is string => !!d);
+  if (kept.length) notes.unshift(`in the library as ${kept.join(", ")}`);
   return {
     elementKey: uiPreferenceKeyFor(question),
     elementType: "question_card",

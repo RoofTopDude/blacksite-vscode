@@ -3,10 +3,37 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 2.1.0
+
+Stable release. The agent can now build 3D scenes, animation, sound and 3D models with you, shot by
+shot, and keeps what it made and what you chose in a library in your project. ChatGPT sign-in also
+uses less of your plan.
 
 ### Added
 
+- **Scenes, animation and cinematics.** The agent can build a 2D or 3D scene with shots, camera
+  moves and a soundtrack, and show several versions side by side on a question card. Play them, drag
+  to any moment, mute a track, and comment on the exact moment you mean. The same source becomes the
+  finished video, drawn frame by frame at full quality. Nothing has to be installed: three.js ships
+  with Blacksite.
+- **Sound effects and soundtracks.** Built in code or taken from files, any number at once, as
+  tracks mixed together or as alternatives to choose between. The agent sees each one's waveform,
+  spectrogram and measurements, and listens to it when its model can.
+- **3D models, several at a time.** `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` and `.ply`, shown next to
+  each other and to scale. A model made in code can be saved as `.glb`.
+- **A library of what was made.** Every option you are shown is kept in the project with what you
+  chose, under **Library > Assets**, so a later chat can find it, show it again or build on it. The
+  agent keeps its own reusable code there too: a camera rig, a sound generator, a set.
+- **Plans that show what they mean.** A plan block can draw library items, and there is a storyboard
+  block for scenes.
+- **Sound and video as input.** Attach several recordings or videos and models that take them get
+  the files themselves, through OpenRouter, Amazon Bedrock and, for sound, OpenAI. The model picker
+  marks and filters them. Other models are told what they can't receive, with another way to look.
+- **GPT-6 family** models have the right prices, limits and input types, including the higher rate
+  for prompts over 272,000 tokens.
+- **Files from MCP servers.** Sound, video and 3D models that a tool returns are saved in the project
+  so the agent can use them.
+- A `scenes-and-sound` skill with working examples of all of the above.
 - **ChatGPT sign-in: see what a chat has used.** Session details now show an estimate of the credits
   the chat has used, including subagents and helper calls, and how much of your plan is left. The
   estimate comes from the chat's tokens and OpenAI's published rates, because OpenAI does not report

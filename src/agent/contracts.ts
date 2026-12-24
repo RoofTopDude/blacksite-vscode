@@ -8,7 +8,7 @@ import type * as vscode from "vscode";
 import type { AgentSession } from "../agent-session.js";
 import type { ProgressThresholds } from "../orchestration/progress-monitor.js";
 import type { HookProvider } from "../hooks.js";
-import type { AgentMessage, BedrockCredentials, CacheTtl, HostedSearchPolicy, HostedSearchRoute, ImageBlock, ModelPricing, ModelTransport, OpenAIReasoningEffort, OpenAIServiceTier, OpenRouterProviderPreferences, ProviderActivityEvent, ProviderName, RetryPolicy, SamplingKey, SubscriptionStream, ThinkingConfig } from "@blacksite-agent/llm";
+import type { AgentMessage, BedrockCredentials, CacheTtl, HostedSearchPolicy, HostedSearchRoute, MediaBlock, MediaSupport, ModelPricing, ModelTransport, OpenAIReasoningEffort, OpenAIServiceTier, OpenRouterProviderPreferences, ProviderActivityEvent, ProviderName, RetryPolicy, SamplingKey, SubscriptionStream, ThinkingConfig } from "@blacksite-agent/llm";
 import type { LocalRuntime, McpServer } from "@blacksite/local-runtime";
 import type { QCardQuestion, QuestionAnswer } from "../shared/questions.js";
 import type { PreviewProblem } from "../question-previews.js";
@@ -113,7 +113,7 @@ export interface SteerMessage {
   id: string;
   /** The full content as it should reach the model: mentions, context and attachment notes folded in. */
   text: string;
-  images?: ImageBlock[];
+  media?: MediaBlock[];
   /** Only the words the user typed, for the reviewers that judge intent. */
   userText?: string;
 }
@@ -545,6 +545,8 @@ export interface AgentSessionOptions {
    *  use, so capability metadata that arrives after the session was built (a live model catalog)
    *  still applies to it. */
   supportsVision?: boolean | (() => boolean);
+  /** Whether the active model takes sound and video, read on every use like {@link supportsVision}. */
+  mediaSupport?: () => MediaSupport;
   /** Describes an image via a secondary model, for reference_zoom_image when supportsVision is false. */
   visionFallbackProvider?: VisionFallbackProvider;
   /** Backs the file_edit tool with a diff-preview-and-apply flow in the editor. */
@@ -753,7 +755,8 @@ export interface DiagramProvider {
 export type TurnOrigin = "user" | "run" | "conductor" | "resume" | "stop_hook" | "steer";
 
 export interface SendOptions {
-  images?: ImageBlock[];
+  /** Pictures, sounds and videos to put in the turn. What the model cannot take is left out. */
+  media?: MediaBlock[];
   requestMode?: RequestMode;
   preserveRequestMode?: boolean;
   /** Who started this turn. Absent means a user message. */

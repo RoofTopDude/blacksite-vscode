@@ -6,7 +6,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "63ffc59f7af2ba94",
+    "bodySha256": "3d981624d61d6bfd",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -100,9 +100,12 @@
           "salesforce_list_objects",
           "ui_design_tokens",
           "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save",
           "web_search"
         ],
-        "sha256": "1bb8b71e534023a7"
+        "sha256": "3d1d5d318a73d212"
       },
       "stream": true,
       "thinking": {

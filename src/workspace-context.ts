@@ -8,6 +8,7 @@ import { summarizePlanningStateForPrompt } from "./planning-store.js";
 import { summarizeTicketsForPrompt } from "./ticket-store.js";
 import { isStaleDiagnosticUri, workspaceRootPaths } from "./post-edit-diagnostics.js";
 import { buildStaticSystemPrompt } from "./agent/system-prompt.js";
+import { summarizeLibrary } from "./library/library.js";
 import { isStableSection, type WorkspaceContextParts, type WorkspaceSectionKey } from "./context/layout.js";
 
 const CONTEXT_FILE = ".blacksite/context.md";
@@ -48,6 +49,8 @@ export interface WorkspaceSnapshot {
   workspaceRules: string;
   projectMemory: string;
   uiPreferenceSummary: string;
+  /** What the project's library holds — see src/library/library.ts. */
+  librarySummary?: string;
   planningSummary: string;
   /** Open tickets whose territory intersects the files currently in play, plus queue posture. */
   ticketSummary: string;
@@ -411,6 +414,7 @@ export async function gatherWorkspaceSnapshot(
   const projectMemory = readNarrativeFileCached(path.join(workspaceRoot, MEMORY_FILE), 4000, "tail");
 
   const uiPreferenceSummary = readUiPreferenceSummary(workspaceRoot);
+  const librarySummary = summarizeLibrary(workspaceRoot);
   const planningSummary = summarizePlanningStateForPrompt(workspaceRoot);
   /* Deliberately scoped to the files in play: this runs every turn, so it answers "is there
      already a ticket about what I'm touching" without becoming a whole queue dump. */
@@ -437,6 +441,7 @@ export async function gatherWorkspaceSnapshot(
     workspaceRules,
     projectMemory,
     uiPreferenceSummary,
+    librarySummary,
     planningSummary,
     ticketSummary,
     projectInstructions,
@@ -569,6 +574,11 @@ export function workspaceContextSections(snapshot: WorkspaceSnapshot): Array<{ k
   section("uiPreferences");
   if (snapshot.uiPreferenceSummary) {
     parts.push("", "UI preference memory (.blacksite/ui-preferences.json):", snapshot.uiPreferenceSummary);
+  }
+
+  section("library");
+  if (snapshot.librarySummary) {
+    parts.push("", "Library (.blacksite/library: previews, models, sounds and code kept from earlier work. Show one in a preview with `library`, import code and files from \"library/<name>\", and look through it with library_find):", snapshot.librarySummary);
   }
 
   section("plans");

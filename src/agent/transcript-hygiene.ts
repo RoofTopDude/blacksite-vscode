@@ -4,7 +4,7 @@
   redaction, oversized preview payloads). The provider-neutral passes live in
   @blacksite-agent/llm and are re-exported here for existing imports.
 */
-import { sanitizeOversizedToolInputs, type AgentMessage, type ContentBlock } from "@blacksite-agent/llm";
+import { sanitizeOversizedToolInputs, type AgentMessage, type ContentBlock, type MediaBlock } from "@blacksite-agent/llm";
 import { browserTool, redactBrowserPayload } from "../browser/privacy.js";
 import type { PendingGateState } from "../session-state.js";
 
@@ -73,10 +73,10 @@ export function sanitizePendingGateForPersistence(gate: PendingGateState | undef
  * The pixels are dead weight once persisted anyway: compression and the memory index both
  * drop image blocks, so a restored session would never show them to the model again.
  */
-/** The text block {@link stripImagesForPersistence} leaves where an image block was. */
-export const PERSISTED_IMAGE_STUB = "[image omitted from persisted transcript]";
+/** The text {@link stripMediaForPersistence} leaves where a picture, sound or video was. */
+export const persistedStub = (type: MediaBlock["type"]): string => `[${type} omitted from persisted transcript]`;
 
-export function stripImagesForPersistence(messages: AgentMessage[]): AgentMessage[] {
+export function stripMediaForPersistence(messages: AgentMessage[]): AgentMessage[] {
   const browserIds = new Set<string>();
   for (const message of messages) {
     if (Array.isArray(message.content)) for (const block of message.content) {
@@ -88,7 +88,7 @@ export function stripImagesForPersistence(messages: AgentMessage[]): AgentMessag
     return {
       ...msg,
       content: msg.content.map((b): ContentBlock => {
-        if (b.type === "image") return { type: "text", text: PERSISTED_IMAGE_STUB };
+        if (isMedia(b)) return { type: "text", text: persistedStub(b.type) };
         if (b.type === "tool_use" && browserTool(b.name)) return { ...b, input: redactBrowserPayload(b.input) as Record<string, unknown> };
         if (b.type === "tool_result" && browserIds.has(b.tool_use_id)) return { ...b, content: "[Browser/research result omitted from persisted transcript. Inspect current state and request fresh approval before entry.]" };
         return b;
@@ -97,12 +97,11 @@ export function stripImagesForPersistence(messages: AgentMessage[]): AgentMessag
   });
 }
 
-function isImageStub(block: ContentBlock): boolean {
-  return block.type === "text" && block.text === PERSISTED_IMAGE_STUB;
-}
+const isMedia = (block: ContentBlock | undefined): block is MediaBlock => block?.type === "image" || block?.type === "audio" || block?.type === "video";
+const isStub = (block: ContentBlock): boolean => block.type === "text" && (["image", "audio", "video"] as const).some((type) => block.text === persistedStub(type));
 
 /**
- * Put back the images {@link stripImagesForPersistence} removed, taking them from the live
+ * Put back the media {@link stripMediaForPersistence} removed, taking them from the live
  * transcript the persisted copy was made from.
  *
  * Most settings changes rebuild the session, and the rebuilt one restores from the session store.
@@ -115,14 +114,14 @@ function isImageStub(block: ContentBlock): boolean {
  * its persisted form, including browser results the store redacts. Stripping maps blocks one to
  * one, which is what makes the positional swap safe. Returns `stored` itself when nothing changes.
  */
-export function restorePersistedImages(stored: AgentMessage[], live: AgentMessage[]): AgentMessage[] {
+export function restorePersistedMedia(stored: AgentMessage[], live: AgentMessage[]): AgentMessage[] {
   if (stored.length === 0 || live.length === 0) return stored;
-  const strippedLive = stripImagesForPersistence(live);
+  const strippedLive = stripMediaForPersistence(live);
   let changed = false;
   const out = stored.map((msg, index) => {
     const liveMsg = live[index];
     if (typeof msg.content === "string" || !liveMsg || typeof liveMsg.content === "string") return msg;
-    if (!msg.content.some(isImageStub)) return msg;
+    if (!msg.content.some(isStub)) return msg;
     if (JSON.stringify(msg) !== JSON.stringify(strippedLive[index])) return msg;
     const liveBlocks = liveMsg.content;
     changed = true;
@@ -130,7 +129,7 @@ export function restorePersistedImages(stored: AgentMessage[], live: AgentMessag
       ...msg,
       content: msg.content.map((block, blockIndex) => {
         const liveBlock = liveBlocks[blockIndex];
-        return isImageStub(block) && liveBlock?.type === "image" ? liveBlock : block;
+        return isStub(block) && isMedia(liveBlock) ? liveBlock : block;
       }),
     };
   });

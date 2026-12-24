@@ -3,6 +3,7 @@
 */
 import { openRouterCitations, openRouterServerToolCall, openRouterWebSearchTool } from "../hosted-search.js";
 import { normalizeForProvider } from "../history.js";
+import { OPENAI_MEDIA, OPENROUTER_MEDIA } from "../media.js";
 import { isOpenAIReasoningModel, resolveReasoningEffort, toOpenRouterReasoningEffort } from "../model-limits.js";
 import { FLEX_STREAM_IDLE_TIMEOUT_MS, ProviderStreamError, STREAM_IDLE_TIMEOUT_MS } from "../provider-retry.js";
 import { buildSamplingBody } from "../sampling-parameters.js";
@@ -52,7 +53,7 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
   // appendWorkspaceContextTail): a breakpoint on per-turn content re-writes the whole
   // conversation at the cache-write premium every request and never gets a read hit.
   // So: convert history → mark stable breakpoints → append the volatile tail last.
-  let msgs = toOpenAIMessages(normalizeForProvider(req.messages), effectiveSystem);
+  let msgs = toOpenAIMessages(normalizeForProvider(req.messages, provider === "openrouter" ? OPENROUTER_MEDIA : OPENAI_MEDIA), effectiveSystem);
   // Without the tool-result anchor, for the one-shot retry if OpenRouter rejects that anchor.
   let msgsWithoutToolAnchor: ReturnType<typeof toOpenAIMessages> | undefined;
   // Claude/Gemini models behind OpenRouter honour explicit cache breakpoints — mark the

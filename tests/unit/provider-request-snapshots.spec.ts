@@ -222,7 +222,7 @@ function capture(call: unknown[], sessionId: string): CapturedRequest {
 }
 
 async function run(session: AgentSession, prompt: string, images?: ImageBlock[]): Promise<void> {
-  for await (const _event of session.send(prompt, images ? { images } : undefined)) { /* drain */ }
+  for await (const _event of session.send(prompt, images ? { media: images } : undefined)) { /* drain */ }
 }
 
 function snapshotPath(scenario: string, route: Route): string {

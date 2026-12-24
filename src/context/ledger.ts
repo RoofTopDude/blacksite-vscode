@@ -13,7 +13,7 @@
  * Pure: no VS Code, no I/O. The reporter, the aging policy, the compactor and the agent-facing
  * view all read snapshots from here.
  */
-import type { AgentMessage, ContentBlock } from "@blacksite-agent/llm";
+import { estimateMediaTokens, type AgentMessage, type ContentBlock } from "@blacksite-agent/llm";
 import {
   CONTEXT_CLASSES,
   estimateTokens,
@@ -89,6 +89,8 @@ function blockChars(block: ContentBlock): number {
     case "text": return block.text.length;
     case "thinking": return block.thinking.length;
     case "image": return IMAGE_CHAR_EQUIVALENT;
+    case "audio":
+    case "video": return Math.round(estimateMediaTokens(block) * 3.6);
     case "tool_result": return block.content.length;
     default: return JSON.stringify(block).length;
   }

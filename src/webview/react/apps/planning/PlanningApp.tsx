@@ -20,7 +20,9 @@ import {
   type Step,
   type TodoRun,
 } from "./types";
+import { LibraryItemsContext, LibraryStrip } from "@/components/library/LibraryItems";
 import { Unfold } from "@/components/ui/unfold";
+import type { LibraryPageItem } from "../../../../shared/library-item";
 
 /** Plan documents run to 50,000 characters. The panel expansion is a preview; the "Edit"
  *  button opens the real file in an editor tab, which is where a document that long is
@@ -142,7 +144,8 @@ function BlockList({ blocks }: { blocks?: Block[] }) {
       {blocks.map((block) => (
         <div key={block.id}>
           <div className="text-xs font-semibold text-muted-foreground">{block.label || titleCaseKind(block.kind)}</div>
-          <PlanMarkdown raw={block.body} className="mt-0.5 text-sm text-foreground" />
+          {block.body && <PlanMarkdown raw={block.body} className="mt-0.5 text-sm text-foreground" />}
+          {!!block.library?.length && <LibraryStrip names={block.library} />}
         </div>
       ))}
     </div>
@@ -743,6 +746,7 @@ export function PlanningApp() {
   }, [focusId, doc.plans.length]);
   const [counts, setCounts] = useState<Counts>({ activePlans: 0, activeTodos: 0, totalPlans: 0, totalTodos: 0 });
   const [docContent, setDocContent] = useState<Record<string, DocContentState>>({});
+  const [library, setLibrary] = useState<Record<string, LibraryPageItem>>({});
 
   useEffect(() => {
     const off = onMessage((msg) => {
@@ -754,6 +758,7 @@ export function PlanningApp() {
           post({ type: "plan_focus_received", planId: msg.focusPlanId });
         }
         if (msg.counts) setCounts(msg.counts);
+        setLibrary((msg.library as Record<string, LibraryPageItem> | undefined) ?? {});
       } else if (msg.type === "plan_doc_content") {
         const docId = String(msg.docId ?? "");
         if (!docId) return;
@@ -786,6 +791,7 @@ export function PlanningApp() {
         <button type="button" className="workspace-action" title="Read the plans again from disk" aria-label="Refresh plans" onClick={() => post({ type: "refresh" })}><RefreshCw /></button>
       </PageActions>
 
+      <LibraryItemsContext.Provider value={library}>
       <main className="planning-content flex-1 overflow-y-auto px-3 py-3">
         <div className="flex flex-col gap-4">
           <ExecutionFocus plans={activePlans} runs={doc.todoRuns} />
@@ -839,6 +845,7 @@ export function PlanningApp() {
           </section>
         </div>
       </main>
+      </LibraryItemsContext.Provider>
     </div>
   );
 }

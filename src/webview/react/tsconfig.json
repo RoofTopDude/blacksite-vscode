@@ -18,7 +18,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./*"]
+      "@/*": ["./*"],
+      "blacksite/stage": ["./preview-runtime/stage.ts"]
     },
     "types": []
   },

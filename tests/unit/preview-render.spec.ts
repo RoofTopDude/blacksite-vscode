@@ -9,8 +9,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
-import type { BrowserDispatchScope, BrowserRunner } from "../../src/chromium-runner.js";
+import type { BrowserDispatchScope, BrowserRunner, DocumentRequest } from "../../src/chromium-runner.js";
+import { chooseMoments, momentFindings } from "../../src/preview-capture.js";
 import { CARD_PREVIEW_WIDTH, renderPreview } from "../../src/preview-render.js";
+import { fakeWithDocument } from "./helpers/fake-document.js";
 
 interface Call { action: string; payload: Record<string, unknown>; scope?: BrowserDispatchScope }
 
@@ -238,23 +240,19 @@ describe("renderPreview with an isolated document renderer", () => {
   /** The shared-page route raised approval cards for the host's own document, lost the requested
    *  size on about:blank, and aborted delegated lanes. A runner that can render in isolation
    *  must be used instead, with no dispatch against the agent's page at all. */
-  it("renders through renderDocument at the requested size without touching dispatch", async () => {
+  it("renders in isolation at the requested size without touching dispatch", async () => {
     const dispatched: string[] = [];
-    const requests: Array<{ url: string; width: number; height: number; settleMs: number; inspect?: string }> = [];
+    const opened: DocumentRequest[] = [];
     let served = "";
     const runner: BrowserRunner = {
       dispatch: async (action) => { dispatched.push(action); return { ok: true }; },
       dispose: async () => { /* nothing to release */ },
-      renderDocument: async (request) => {
-        requests.push(request);
-        served = await fetch(request.url).then((response) => response.text());
-        return { ok: true, dataUrl: "data:image/png;base64,QUJD", inspected: JSON.stringify({ errors: ["TypeError: boom"], warnings: ["blocked"], blank: false, height: 212 }) };
-      },
+      withDocument: fakeWithDocument((html) => { served = html; return { errors: ["TypeError: boom"], warnings: ["blocked"], height: 212 }; }, opened),
     };
     const result = await renderPreview(runner, { code: "document.body.textContent = 'isolated'", width: 500, height: 200, settleMs: 0 }, {});
     expect(dispatched).toEqual([]);
-    expect(requests).toEqual([expect.objectContaining({ width: 500, height: 200, settleMs: 0 })]);
-    expect(new URL(requests[0]!.url).hostname).toBe("127.0.0.1");
+    expect(opened).toEqual([expect.objectContaining({ width: 500, height: 200, holdClock: false })]);
+    expect(new URL(opened[0]!.url).hostname).toBe("127.0.0.1");
     expect(served).toContain("isolated");
     expect(result).toMatchObject({
       ok: true,
@@ -267,13 +265,49 @@ describe("renderPreview with an isolated document renderer", () => {
     });
   });
 
-  it("reports the renderer's failure as a render error", async () => {
+  it("holds the clock when moments are asked for, and refuses one it could never reach", async () => {
+    const opened: DocumentRequest[] = [];
+    const runner: BrowserRunner = { dispatch: async () => ({ ok: true }), dispose: async () => undefined, withDocument: fakeWithDocument(undefined, opened) };
+    await renderPreview(runner, { code: "x", moments: [1, "0.5"] }, {});
+    expect(opened[0]).toMatchObject({ holdClock: true });
+    expect(await renderPreview(runner, { code: "x", moments: ["Reveal"] }, {})).toMatchObject({ ok: false, error: expect.stringContaining("blacksite/stage") });
+    expect(await renderPreview(runner, { code: "x", moments: [4_000] }, {})).toMatchObject({ ok: false, error: expect.stringContaining("30 s") });
+  });
+
+  it("reports the browser's failure as a render error", async () => {
     const runner: BrowserRunner = {
       dispatch: async () => ({ ok: true }),
       dispose: async () => { /* nothing to release */ },
-      renderDocument: async () => ({ ok: false, error: "No Chrome, Edge, or Chromium installation was found." }),
+      withDocument: async () => { throw new Error("No Chrome, Edge, or Chromium installation was found."); },
     };
     const result = await renderPreview(runner, { code: "x" }, {});
     expect(result).toMatchObject({ ok: false, error: expect.stringContaining("No Chrome") });
+  });
+});
+
+describe("choosing which moments to look at", () => {
+  const timeline = (shots: Array<{ name: string; at: number }>, duration = 10) => ({ kind: "scene" as const, duration, fps: 30, shots, sound: false });
+  const times = (chosen: ReturnType<typeof chooseMoments>) => (chosen as Array<{ time: number }>).map(({ time }) => time);
+
+  it("looks at each shot twice, or once when there are many", () => {
+    expect(times(chooseMoments(timeline([{ name: "A", at: 0 }, { name: "B", at: 5 }])))).toEqual([1, 4, 6, 9]);
+    const many = Array.from({ length: 20 }, (_, i) => ({ name: `Shot ${i}`, at: i }));
+    expect(times(chooseMoments(timeline(many, 20)))).toHaveLength(12);
+    expect(times(chooseMoments(timeline([])))).toHaveLength(6);
+  });
+
+  it("reads seconds, percentages and shot names, and keeps them inside the piece", () => {
+    const shots = [{ name: "Wide", at: 0 }, { name: "Close up", at: 6 }];
+    expect(chooseMoments(timeline(shots), [2, "3s", "50%", "close UP", 99])).toEqual([
+      { time: 2, shot: "Wide" }, { time: 3, shot: "Wide" }, { time: 5, shot: "Wide" }, { time: 8, shot: "Close up" }, { time: 10, shot: "Close up" },
+    ]);
+    expect(chooseMoments(timeline([]), ["Reveal"])).toEqual({ error: expect.stringContaining("names no shots") });
+  });
+
+  it("says what the pictures show: flat, still, or neither", () => {
+    expect(momentFindings([{ time: 1, flat: "#000000" }, { time: 2, changed: 0.4 }], true)[0]).toMatch(/^At 1s the picture is one flat colour/);
+    expect(momentFindings([{ time: 1 }, { time: 2, changed: 0 }], true)).toEqual(["Nothing visibly changes between these moments."]);
+    expect(momentFindings([{ time: 1, flat: "#ffffff" }], false)).toEqual([]);
+    expect(momentFindings([{ time: 1 }, { time: 2, changed: 0.1 }], true)).toEqual([]);
   });
 });

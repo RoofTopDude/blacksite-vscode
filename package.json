@@ -3,7 +3,7 @@
   "publisher": "blacksite",
   "displayName": "Blacksite",
   "description": "AI coding assistant with deep workspace integration",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "icon": "media/extension-icon.png",
   "repository": {
     "type": "git",
@@ -1447,6 +1447,7 @@
     "radix-ui": "^1.5.0",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
+    "three": "^0.188.0",
     "tldts": "^7.4.13"
   },
   "overrides": {
@@ -1467,6 +1468,7 @@
     "@types/node": "^20.0.0",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@types/three": "^0.188.0",
     "@types/vscode": "~1.138.0",
     "@vitest/coverage-v8": "^4.1.11",
     "@vscode/test-electron": "^2.5.2",
@@ -1475,11 +1477,13 @@
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^14.0.0",
+    "mp4-muxer": "^5.2.2",
     "tailwindcss": "^4.3.0",
     "typescript": "^5.4.0",
     "typescript-eslint": "^8.64.0",
     "vite": "^6.0.0",
     "vite-plugin-css-injected-by-js": "^4.0.1",
-    "vitest": "^4.1.5"
+    "vitest": "^4.1.5",
+    "webm-muxer": "^5.1.4"
   }
 }

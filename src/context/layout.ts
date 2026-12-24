@@ -32,6 +32,7 @@ export type WorkspaceSectionKey =
   | "structuredBaseContext"
   | "projectMemory"
   | "uiPreferences"
+  | "library"
   | "plans"
   | "tickets"
   | "skillRoster"
@@ -64,6 +65,7 @@ export const WORKSPACE_SECTION_STABILITY: Readonly<Record<WorkspaceSectionKey, C
   structuredBaseContext: "session",
   projectMemory: "session",
   uiPreferences: "session",
+  library: "session",
   plans: "call",
   tickets: "call",
   skillRoster: "session",

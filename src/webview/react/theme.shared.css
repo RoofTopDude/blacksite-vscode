@@ -671,6 +671,17 @@
   .preview-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; transition: opacity var(--dur-2) var(--ease-out); }
   .preview-box-waiting > .preview-frame { opacity: 0; }
   .preview-drawn { min-width: 0; max-width: 100%; }
+
+  /* Playback: one quiet line under a preview that has a timeline. */
+  .transport { container-type: inline-size; display: flex; flex: none; align-items: center; gap: 4px; padding-top: 4px; color: var(--muted-foreground); font-size: var(--text-xs); }
+  .transport-track { position: relative; display: flex; min-width: 40px; flex: 1; align-items: center; margin-inline: 4px; }
+  .transport-track > i { position: absolute; top: 50%; width: 1px; height: 9px; background: color-mix(in srgb, var(--foreground) 45%, transparent); transform: translateY(-50%); pointer-events: none; }
+  .transport .question-slider::-webkit-slider-thumb { width: 10px; height: 10px; margin-top: -3.5px; }
+  .transport-shot { max-width: 30%; flex: none; overflow: hidden; color: var(--foreground); text-overflow: ellipsis; white-space: nowrap; }
+  @container (max-width: 340px) { .transport-shot { display: none; } }
+  .transport-tracks { z-index: 60; display: flex; width: 210px; max-height: 260px; flex-direction: column; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-md); padding: 4px; background: var(--popover); font-size: var(--text-xs); }
+  .transport-tracks > label { display: flex; align-items: center; gap: 8px; border-radius: var(--radius-sm); padding: 5px 6px; cursor: pointer; }
+  .transport-tracks > label:hover { background: color-mix(in srgb, var(--foreground) 6%, transparent); }
   .preview-drawn .cb { margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -690,6 +701,41 @@
     animation: preview-wait 1.4s linear infinite;
   }
   @keyframes preview-wait { from { background-position: 180% 0; } to { background-position: -40% 0; } }
+}
+
+/* ── Library ───────────────────────────────────────────────────────────── */
+@layer components {
+  .library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
+  .library-card {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    text-align: left;
+    transition: border-color var(--dur-1) var(--ease-out);
+  }
+  .library-card:hover { border-color: rgba(255, 255, 255, 0.22); }
+  .library-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+  .library-card.is-passed .library-picture { opacity: 0.55; }
+  .library-picture {
+    display: flex;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--foreground) 4%, transparent);
+    color: var(--muted-foreground);
+  }
+  .library-picture > img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .library-picture:is([data-kind="scene"], [data-kind="model"], [data-kind="video"], [data-kind="image"]) > img { object-position: center; }
+  .library-picture[data-kind="sound"] > img { object-fit: contain; object-position: center; }
+  .library-strip { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; padding-top: 6px; }
+  .library-strip > .library-card { width: 112px; }
+  .library-gone { border: 1px dashed var(--border); border-radius: var(--radius-md); padding: 3px 7px; color: var(--muted-foreground); font-family: var(--font-mono); font-size: var(--text-2xs); }
+  .library-picture > svg { width: 20px; height: 20px; opacity: 0.6; }
 }
 
 /* A label over a region. Quiet: the content under it carries the weight. */

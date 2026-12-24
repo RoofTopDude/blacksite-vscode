@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "759dfed16ebe029d",
+    "bodySha256": "e3666018fb632d2a",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -84,9 +84,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "7eb838fd47089c12"
+        "sha256": "e68afee299704554"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -109,7 +112,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "181a72db1c932aab",
+    "bodySha256": "db62899ad94fc0fd",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -210,9 +213,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "7eb838fd47089c12"
+        "sha256": "e68afee299704554"
       },
       "tool_choice": "auto",
       "stream": true,

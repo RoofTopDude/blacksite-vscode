@@ -74,9 +74,12 @@
         "salesforce_list_objects",
         "question_card",
         "ui_design_tokens",
-        "ui_preview_render"
+        "ui_preview_render",
+        "ui_preview_export",
+        "library_find",
+        "library_save"
       ],
-      "sha256": "833413887866a2ef"
+      "sha256": "242a011312f203ef"
     },
     "hostedSearch": {
       "scope": "approved",
@@ -195,9 +198,12 @@
         "salesforce_list_objects",
         "question_card",
         "ui_design_tokens",
-        "ui_preview_render"
+        "ui_preview_render",
+        "ui_preview_export",
+        "library_find",
+        "library_save"
       ],
-      "sha256": "833413887866a2ef"
+      "sha256": "242a011312f203ef"
     },
     "hostedSearch": {
       "scope": "approved",

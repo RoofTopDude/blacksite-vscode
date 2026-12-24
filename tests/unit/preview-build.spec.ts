@@ -349,7 +349,7 @@ describe("buildCodePreview", () => {
       code: `document.body.dataset.payload=${JSON.stringify("x".repeat(4 * 1024 * 1024 + 32))};`,
     });
     expect(result.ok).toBe(false);
-    expect(result.error).toMatch(/4 MB sandbox budget/i);
+    expect(result.error).toMatch(/code is \d.*above the 4\.0 MB it may hold/i);
     expect(result.error).toMatch(/renderer memory/i);
     // Bundling 4 MB is real work, and slower still beside the rest of the suite.
   }, 20_000);

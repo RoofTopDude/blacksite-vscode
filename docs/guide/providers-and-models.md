@@ -196,6 +196,28 @@ sequential decisions where an early mistake compounds. The heuristics that hold 
   provider-neutral, a broad file-triage subagent can use something cheap while the orchestrating
   loop stays on something strong. You do not have to pick one model for everything.
 
+### Pictures, sound and video
+
+What reaches the model depends on both the model and the provider's API. The model picker marks
+models that take each kind, and can list only those.
+
+| Provider | Pictures | Sound | Video |
+| --- | --- | --- | --- |
+| Anthropic | Yes | No | No |
+| OpenAI (API key or ChatGPT) | Yes | WAV and MP3, on the models that hear | No |
+| OpenRouter | On models that see | On models that hear, such as Gemini | On models that watch, such as Gemini |
+| AWS Bedrock (Converse) | On models that see | On models that hear, such as Nova | On models that watch, such as Nova |
+| AWS Bedrock (Mantle) | Yes | No | No |
+
+Up to 14 MB of sound and video goes with one message. When a model or provider can't take a file,
+it is told so instead of the file being dropped quietly, and the agent can still work with it: a
+transcript of speech, a waveform, spectrogram and measurements of a sound, and stills from a video.
+
+Making them does not depend on any of this. Every model writes scenes, models and sound as code, and
+a model that hears also listens to what it made. Image, music, speech and video generators can be
+added as [MCP servers](#mcp-servers). The files they return are saved in the project, where the
+agent can place them in a preview.
+
 ---
 
 ## Thinking and reasoning effort

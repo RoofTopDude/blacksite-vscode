@@ -4,6 +4,7 @@
 import { streamBedrockConverse, type ConverseOptions } from "../bedrock-client.js";
 import type { BedrockConverseStreamEvent } from "../bedrock-types.js";
 import { normalizeForProvider } from "../history.js";
+import { BEDROCK_MEDIA } from "../media.js";
 import { bedrockSupportsCacheTtl1h } from "../model-limits.js";
 import { ProviderStreamError } from "../provider-retry.js";
 import { parseClaudeVersion } from "../thinking-modes.js";
@@ -31,7 +32,7 @@ export async function* streamBedrockConverseTurn(ctx: TransportContext, req: Mod
   // Inject the live workspace block at the message tail, kept out of the systemPrompt field
   // so the Bedrock system/tools cache breakpoints stay stable. Critically, the block is
   // appended AFTER the rolling cache breakpoint (see appendBedrockWorkspaceContextTail).
-  const baseBedrockMessages = toBedrockMessages(normalizeForProvider(req.messages));
+  const baseBedrockMessages = toBedrockMessages(normalizeForProvider(req.messages, BEDROCK_MEDIA));
   const anchorPreviousTurn = parseClaudeVersion(req.model) !== null;
   // The session's cache TTL used to stop at the Anthropic and Mantle paths: Converse sent bare
   // cache points, so a "1h" session (the default) quietly ran on 5-minute entries and paid to

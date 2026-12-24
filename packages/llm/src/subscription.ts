@@ -6,6 +6,7 @@
 import type { ModelTransport } from "./client.js";
 import type { ContextSection } from "./context-update.js";
 import { normalizeForProvider } from "./history.js";
+import { OPENAI_MEDIA } from "./media.js";
 import type { ModelRequest } from "./transport/request.js";
 import type {
   AgentMessage,
@@ -69,7 +70,7 @@ export function toSubscriptionRequest(req: ModelRequest, options: SubscriptionTr
       : req.system,
     // The workspace block travels apart from the conversation: the service decides whether it
     // is sent at all, because every copy it sends stays in a reused thread.
-    messages: normalizeForProvider(req.messages),
+    messages: normalizeForProvider(req.messages, OPENAI_MEDIA),
     // No system cache to put stable context behind: a reused thread keeps its instructions, so a
     // change there would mean a new thread. It rides with the tail instead, which the service
     // re-sends only when it changes — the same bytes this route carried before the split.

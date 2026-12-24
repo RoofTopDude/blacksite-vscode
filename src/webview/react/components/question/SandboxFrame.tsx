@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
-import { buildPreviewBaselineCss, buildPreviewDocument, readPreviewSignal } from "../../../../shared/preview-baseline";
+import { buildPreviewBaselineCss, buildPreviewDocument, PREVIEW_ALLOW, PREVIEW_SANDBOX, readPreviewSignal, type PreviewTimeline } from "../../../../shared/preview-baseline";
 import type { QCardPreview } from "../../../../shared/questions";
 import { usePreviewHost } from "./preview-host";
+import { Transport, type OnMoment, type Playable, type TimelineState } from "./Transport";
 
 const MIN_HEIGHT = 40;
 const MAX_FIXED_HEIGHT = 900;
@@ -33,14 +34,15 @@ function buildDocument(preview: QCardPreview, projectCss: string): string {
  *
  * With `preview.width` set the frame is laid out at that width and scaled down to the space there
  * is, so a whole page reads as a page and not as its own phone layout. `fill` gives it all the
- * room its parent has instead.
+ * room its parent has instead. A preview with a timeline gets playback controls under it.
  */
-export function SandboxFrame({ preview, label, maxHeight = 420, fill = false, value, onProblem }: {
+export function SandboxFrame({ preview, label, maxHeight = 420, fill = false, value, onMoment, onProblem }: {
   preview: QCardPreview;
   label: string;
   maxHeight?: number;
   fill?: boolean;
   value?: PreviewValue;
+  onMoment?: OnMoment;
   onProblem?: (message: string) => void;
 }) {
   const { projectCss } = usePreviewHost();
@@ -49,6 +51,18 @@ export function SandboxFrame({ preview, label, maxHeight = 420, fill = false, va
   const [room, setRoom] = useState(0);
   const [content, setContent] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  const [timeline, setTimeline] = useState<PreviewTimeline | null>(null);
+  const last = useRef<TimelineState | null>(null);
+  const ears = useRef(new Set<(state: TimelineState) => void>());
+  const playable = useMemo<Playable | null>(() => timeline && {
+    timeline,
+    send: (command) => frameRef.current?.contentWindow?.postMessage(command, "*"),
+    listen: (hear) => {
+      ears.current.add(hear);
+      if (last.current) hear(last.current);
+      return () => { ears.current.delete(hear); };
+    },
+  }, [timeline]);
 
   useLayoutEffect(() => {
     const box = boxRef.current;
@@ -74,6 +88,8 @@ export function SandboxFrame({ preview, label, maxHeight = 420, fill = false, va
     if (!box) return;
     setContent(null);
     setFailed(false);
+    setTimeline(null);
+    last.current = null;
     const errors: string[] = [];
     let blank = true;
 
@@ -81,7 +97,8 @@ export function SandboxFrame({ preview, label, maxHeight = 420, fill = false, va
     const frame = document.createElement("iframe");
     frame.className = "preview-frame";
     frame.title = label;
-    frame.setAttribute("sandbox", "allow-scripts");
+    frame.setAttribute("sandbox", PREVIEW_SANDBOX);
+    frame.setAttribute("allow", PREVIEW_ALLOW);
     frame.src = url;
     frameRef.current = frame;
 
@@ -90,6 +107,11 @@ export function SandboxFrame({ preview, label, maxHeight = 420, fill = false, va
       const signal = readPreviewSignal(event.data);
       if (!signal) return;
       if (signal.status === "error") errors.push(signal.message);
+      if (signal.status === "timeline") setTimeline(signal);
+      if (signal.status === "time") {
+        last.current = signal;
+        for (const hear of ears.current) hear(signal);
+      }
       if (signal.status === "size") {
         blank = signal.blank;
         if (!blank) { setContent(signal.height); setFailed(false); }
@@ -135,11 +157,14 @@ export function SandboxFrame({ preview, label, maxHeight = 420, fill = false, va
   }, [scale, width, html, code, mountCss, projectCss, label]);
 
   return (
-    <div
-      ref={boxRef}
-      className={cn("preview-box", content === null && !failed && "preview-box-waiting", fill && "h-full")}
-      style={fill ? undefined : { height: failed ? 0 : shown }}
-      hidden={failed && !fill}
-    />
+    <div className={cn("flex min-w-0 flex-col", fill && "h-full")}>
+      <div
+        ref={boxRef}
+        className={cn("preview-box", content === null && !failed && "preview-box-waiting", fill && "min-h-0 flex-1")}
+        style={fill ? undefined : { height: failed ? 0 : shown }}
+        hidden={failed && !fill}
+      />
+      {playable && !failed && <Transport playable={playable} label={label} onMoment={onMoment} />}
+    </div>
   );
 }

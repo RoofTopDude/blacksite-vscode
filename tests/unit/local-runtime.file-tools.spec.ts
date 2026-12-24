@@ -125,6 +125,12 @@ describe("readFile — windowed reads", () => {
     expect(res.mediaDataUrl.startsWith("data:image/png;base64,")).toBe(true);
   });
 
+  it("says what will play a sound or show a model instead of only refusing it", () => {
+    fs.writeFileSync(path.join(root, "door.wav"), Buffer.from([82, 73, 70, 70, 0, 0, 0, 0]));
+    const res = readFile(root, "door.wav");
+    expect((res as { error: string }).error).toContain('ui_preview_render takes it as {"type":"audio","content":"door.wav"}');
+  });
+
   it("refuses a binary file with a clear reason rather than returning garbage text", () => {
     fs.writeFileSync(path.join(root, "blob.bin"), Buffer.from([0x00, 0x01, 0x02, 0x00, 0xff]));
     const res = readFile(root, "blob.bin");

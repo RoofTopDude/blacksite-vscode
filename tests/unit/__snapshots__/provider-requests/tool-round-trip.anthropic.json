@@ -6,7 +6,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "05db1e8f7ce7cead",
+    "bodySha256": "2008943d1a2c1c45",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -96,9 +96,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "aff1cb4818083cda"
+        "sha256": "94cfd81261ff80e3"
       },
       "stream": true,
       "thinking": {
@@ -116,7 +119,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "4063164e794809c6",
+    "bodySha256": "6288dd3fd8bf3d3c",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -237,9 +240,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "aff1cb4818083cda"
+        "sha256": "94cfd81261ff80e3"
       },
       "stream": true,
       "thinking": {

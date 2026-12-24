@@ -3,12 +3,15 @@ import { ArrowDown, ArrowUp, Check, ChevronLeft, GripVertical } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/ui/markdown";
 import { cn } from "@/lib/utils";
-import { currentDraft, draftAnswer, moveKey, toggleOption } from "@/lib/question-form";
+import { addRemark, currentDraft, draftAnswer, moveKey, toggleOption } from "@/lib/question-form";
 import { formatScaleValue, questionKind, type QCardOption, type QCardQuestion, type QuestionAnswer } from "../../../../shared/questions";
 import { usePreviewHost } from "./preview-host";
 import { QuestionPreview } from "./QuestionPreview";
 
 type OnProblem = (questionIndex: number, optionKey: string | undefined, message: string) => void;
+
+/** Starts a remark about one moment of a preview: an option's, or the question's own. */
+type OnRemark = (about: { key?: string; label?: string }, moment: string) => void;
 
 interface QuestionProps {
   index: number;
@@ -24,12 +27,14 @@ const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
 /** A text box that is one line until it needs to be more. */
-function AnswerText({ value, onChange, placeholder, label, rows = 1, onDone, className }: {
+function AnswerText({ value, onChange, placeholder, label, rows = 1, remarks, onDone, className }: {
   value: string;
   onChange: (value: string) => void;
   placeholder: string;
   label: string;
   rows?: number;
+  /** Remarks begun on a preview. Each puts its first words here and hands over the caret. */
+  remarks: number;
   onDone?: () => void;
   className?: string;
 }) {
@@ -40,6 +45,7 @@ function AnswerText({ value, onChange, placeholder, label, rows = 1, onDone, cla
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
   }, [value]);
+  useEffect(() => { if (remarks) ref.current?.focus(); }, [remarks]);
   return (
     <textarea
       ref={ref}
@@ -106,7 +112,7 @@ function Mark({ selected, many }: { selected: boolean; many: boolean }) {
   );
 }
 
-function Choose({ index, question, draft, onDraft, onProblem, wide, onDone }: QuestionProps & { onDone: () => void }) {
+function Choose({ index, question, draft, onDraft, onProblem, wide, onDone, remarks, onRemark }: QuestionProps & { onDone: () => void; remarks: number; onRemark: OnRemark }) {
   const many = question.multiSelect === true;
   const pictured = question.options.some((option) => option.preview);
   return (
@@ -147,6 +153,7 @@ function Choose({ index, question, draft, onDraft, onProblem, wide, onDone }: Qu
                   preview={option.preview}
                   label={option.label}
                   maxHeight={wide ? 640 : 340}
+                  onMoment={(moment) => onRemark(option, moment)}
                   onProblem={(message) => onProblem?.(index, option.key, message)}
                 />
               </div>
@@ -154,15 +161,17 @@ function Choose({ index, question, draft, onDraft, onProblem, wide, onDone }: Qu
           </div>
         );
       })}
-      <div className={cn("question-option question-own", draft.text && "question-option-selected")}>
+      <div className={cn("question-option question-own", draft.text && (many || !draft.keys.length) && "question-option-selected")}>
         <label className="flex cursor-text items-start gap-2.5 px-3 py-2.5">
-          <Mark selected={!!draft.text} many={many} />
+          <Mark selected={!!draft.text && (many || !draft.keys.length)} many={many} />
           <AnswerText
             value={draft.text ?? ""}
+            remarks={remarks}
             label={many ? "Add something else" : "Answer in your own words"}
             placeholder="Something else…"
-            // Typing an answer of your own to a single choice is choosing it.
-            onChange={(text) => onDraft({ keys: many ? draft.keys : text ? [] : draft.keys, ...(text ? { text } : {}) })}
+            // Typing an answer of your own to a single choice is choosing it, unless it was begun
+            // as a remark on the choice already made.
+            onChange={(text) => onDraft({ keys: many || !text || (draft.text && draft.keys.length) ? draft.keys : [], ...(text ? { text } : {}) })}
             onDone={onDone}
           />
         </label>
@@ -250,6 +259,8 @@ function QuestionBody(props: QuestionProps & { onDone: () => void }) {
   const kind = questionKind(question);
   const scale = kind === "scale" ? question.scale : undefined;
   const value = draft.value ?? scale?.min ?? 0;
+  const [remarks, setRemarks] = useState(0);
+  const onRemark: OnRemark = (about, moment) => { onDraft(addRemark(question, draft, about, moment)); setRemarks((count) => count + 1); };
   return (
     <div className="flex flex-col gap-2.5">
       <div>
@@ -266,15 +277,17 @@ function QuestionBody(props: QuestionProps & { onDone: () => void }) {
           label={question.question}
           maxHeight={wide ? 640 : 340}
           value={scale && { value, percent: ((value - scale.min) / (scale.max - scale.min)) * 100, text: formatScaleValue(scale, value) }}
+          onMoment={kind === "choose" || kind === "text" ? (moment) => onRemark({}, moment) : undefined}
           onProblem={(message) => onProblem?.(index, undefined, message)}
         />
       )}
-      {kind === "choose" && <Choose {...props} />}
+      {kind === "choose" && <Choose {...props} remarks={remarks} onRemark={onRemark} />}
       {kind === "rank" && <Rank {...props} />}
       {scale && <Scale {...props} />}
       {kind === "text" && (
         <AnswerText
           value={draft.text ?? ""}
+          remarks={remarks}
           label={question.question}
           placeholder={question.placeholder ?? "Your answer"}
           rows={2}

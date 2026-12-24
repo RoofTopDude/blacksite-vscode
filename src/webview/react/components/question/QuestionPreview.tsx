@@ -5,6 +5,8 @@ import { cn } from "@/lib/utils";
 import { isDrawnPreview, parseSwatches, previewType, type QCardPreview } from "../../../../shared/questions";
 import { usePreviewHost } from "./preview-host";
 import { SandboxFrame, type PreviewValue } from "./SandboxFrame";
+import type { OnMoment } from "./Transport";
+import { VideoPreview } from "./VideoPreview";
 
 /** A fence longer than any inside the content, so nothing in it can close the block early. */
 function fenced(language: string, content: string): string {
@@ -52,11 +54,13 @@ function DrawnPreview({ preview, label }: { preview: QCardPreview; label: string
  * One preview, whichever way it was written. A preview that cannot be shown takes up one quiet
  * line and says why on hover: the option it belongs to can still be chosen.
  */
-export function QuestionPreview({ preview, label, maxHeight, value, onProblem, className }: {
+export function QuestionPreview({ preview, label, maxHeight, value, onMoment, onProblem, className }: {
   preview: QCardPreview;
   label: string;
   maxHeight?: number;
   value?: PreviewValue;
+  /** The user has something to say about one moment of a scene, sound or video. */
+  onMoment?: OnMoment;
   onProblem?: (message: string) => void;
   className?: string;
 }) {
@@ -65,14 +69,18 @@ export function QuestionPreview({ preview, label, maxHeight, value, onProblem, c
   if (problem) {
     return <div className={cn("text-xs text-muted-foreground", className)} title={problem}>No preview — it did not render.</div>;
   }
+  const fail = (message: string) => { setProblem(message); onProblem?.(message); };
+  const type = previewType(preview);
   const drawn = isDrawnPreview(preview);
   // Diagrams and charts carry their own controls for opening them larger.
-  const expandable = host.expand && (!drawn || previewType(preview) === "image");
+  const expandable = host.expand && (!drawn || type === "image" || type === "video");
   return (
     <div className={cn("group/preview relative", className)}>
-      {drawn
-        ? <DrawnPreview preview={preview} label={label} />
-        : <SandboxFrame preview={preview} label={label} maxHeight={maxHeight} value={value} onProblem={(message) => { setProblem(message); onProblem?.(message); }} />}
+      {type === "video" && preview.src
+        ? <VideoPreview src={preview.src} label={label} onMoment={onMoment} onProblem={fail} />
+        : drawn
+          ? <DrawnPreview preview={preview} label={label} />
+          : <SandboxFrame preview={preview} label={label} maxHeight={maxHeight} value={value} onMoment={onMoment} onProblem={fail} />}
       {expandable && (
         <button
           type="button"

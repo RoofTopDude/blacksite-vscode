@@ -7,7 +7,7 @@
       "http-referer": "https://blacksite.dev",
       "x-title": "Blacksite"
     },
-    "bodySha256": "4dae0709bd681113",
+    "bodySha256": "4fcd178975a33119",
     "body": {
       "model": "anthropic/claude-sonnet-4.6",
       "messages": [
@@ -99,9 +99,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "f1710948c9849bcd"
+        "sha256": "74b43e614cf9bcc0"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -122,7 +125,7 @@
       "http-referer": "https://blacksite.dev",
       "x-title": "Blacksite"
     },
-    "bodySha256": "10e50eabd072768f",
+    "bodySha256": "6dcae4b5639f7367",
     "body": {
       "model": "anthropic/claude-sonnet-4.6",
       "messages": [
@@ -241,9 +244,12 @@
           "salesforce_list_objects",
           "question_card",
           "ui_design_tokens",
-          "ui_preview_render"
+          "ui_preview_render",
+          "ui_preview_export",
+          "library_find",
+          "library_save"
         ],
-        "sha256": "f1710948c9849bcd"
+        "sha256": "74b43e614cf9bcc0"
       },
       "tool_choice": "auto",
       "stream": true,

@@ -7,6 +7,7 @@
   in this file touches session state, which is what makes it testable in isolation.
 */
 import { EMPTY_TURN_PLACEHOLDER } from "../history.js";
+import { mediaFormat } from "../media.js";
 import { ProviderStreamError } from "../provider-retry.js";
 import type { AgentMessage, ContentBlock, ModelStopReason, ToolSchema } from "../types.js";
 import type {
@@ -43,6 +44,10 @@ export function toBedrockMessages(messages: AgentMessage[]): BedrockMessage[] {
         blocks.push({ toolResult: { toolUseId: block.tool_use_id, content: [{ text: block.content }] } });
       } else if (block.type === "image") {
         blocks.push({ image: { format: bedrockImageFormat(block.source.media_type), source: { bytes: block.source.data } } });
+      } else if (block.type === "audio" || block.type === "video") {
+        const clip = { format: mediaFormat(block.type, block.source.media_type) ?? "", source: { bytes: block.source.data } };
+        if (block.name) blocks.push({ text: `${block.name}:` });
+        blocks.push(block.type === "audio" ? { audio: clip } : { video: clip });
       } else if (block.type === "thinking") {
         // Converse requires the generated reasoning text *and* its signature to be replayed
         // verbatim on subsequent turns. Omitting it discards the model's interleaved-thought

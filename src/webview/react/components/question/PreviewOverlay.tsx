@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import { X } from "lucide-react";
-import type { QCardPreview } from "../../../../shared/questions";
+import { previewType, type QCardPreview } from "../../../../shared/questions";
 import { SandboxFrame } from "./SandboxFrame";
+import { VideoPreview } from "./VideoPreview";
 
 /** One preview over the whole panel, with room to be used. */
 export function PreviewOverlay({ label, preview, onClose }: { label: string; preview: QCardPreview; onClose: () => void }) {
@@ -21,7 +22,9 @@ export function PreviewOverlay({ label, preview, onClose }: { label: string; pre
         <button type="button" onClick={onClose} title="Close" aria-label="Close" className="icon-button size-7"><X className="size-4" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {preview.src
+        {preview.src && previewType(preview) === "video"
+          ? <VideoPreview src={preview.src} label={label} fill />
+          : preview.src
           ? <img src={preview.src} alt={label} className="mx-auto block max-w-full" />
           : <SandboxFrame preview={{ ...preview, width: undefined }} label={label} fill />}
       </div>

@@ -151,13 +151,82 @@ export type PreviewSignal =
   /** Something was refused or missing; the preview still ran. */
   | { status: "warning"; message: string }
   /** What the content measures, and whether there is anything to see. */
-  | { status: "size"; height: number; blank: boolean };
+  | { status: "size"; height: number; blank: boolean }
+  /** The preview is a scene or a sound with a timeline (src/webview/react/preview-runtime/stage.ts). */
+  | ({ status: "timeline" } & PreviewTimeline)
+  /** Where that timeline is now. */
+  | { status: "time"; time: number; playing: boolean; audible: boolean };
+
+/** The sandbox every preview runs in, and what it is allowed to do inside it. Here once, so the
+ *  card and the check that runs before it cannot drift apart. `autoplay` lets a sound start from
+ *  the card's own play button, which is a click outside the frame. */
+export const PREVIEW_SANDBOX = "allow-scripts";
+export const PREVIEW_ALLOW = "autoplay";
+
+/** What a preview says about the timeline it runs on. */
+export interface PreviewTimeline {
+  kind: "scene" | "sound";
+  duration: number;
+  fps: number;
+  /** Width divided by height, for a scene. */
+  aspect?: number;
+  shots: Array<{ name: string; at: number }>;
+  /** Whether there is anything to hear. */
+  sound: boolean;
+  /** The sounds it is made of, each of which can be muted on its own. */
+  tracks: Array<{ name: string; at: number; seconds?: number }>;
+  /** The tracks are alternatives heard one after another, not parts heard together. */
+  compared?: boolean;
+}
+
+/** What the page around a preview tells its timeline to do. */
+export interface PreviewTransport {
+  __qcardTransport: "play" | "pause" | "seek";
+  time?: number;
+  audible?: boolean;
+  /** Tracks to silence, by position. */
+  muted?: number[];
+}
+
+/** Names and times off a timeline that crossed from a preview, which can send anything. */
+function readMarks(value: unknown): Array<{ name: string; at: number; seconds?: number }> {
+  return (Array.isArray(value) ? value : []).slice(0, 60).flatMap((mark: unknown) => {
+    const { name, at, seconds } = (mark ?? {}) as Record<string, unknown>;
+    return typeof name === "string" && typeof at === "number" && Number.isFinite(at)
+      ? [{ name: name.slice(0, 80), at, ...(typeof seconds === "number" && seconds > 0 ? { seconds } : {}) }]
+      : [];
+  });
+}
+
+export function readPreviewTimeline(value: unknown): PreviewTimeline | null {
+  if (!value || typeof value !== "object") return null;
+  const { kind, duration, fps, aspect, shots, sound, tracks, compared } = value as Record<string, unknown>;
+  if (typeof duration !== "number" || !(duration > 0) || !Number.isFinite(duration)) return null;
+  return {
+    kind: kind === "sound" ? "sound" : "scene",
+    duration,
+    fps: typeof fps === "number" && fps > 0 ? fps : 30,
+    ...(typeof aspect === "number" && aspect > 0 ? { aspect } : {}),
+    shots: readMarks(shots).map(({ name, at }) => ({ name, at })),
+    sound: sound === true,
+    tracks: readMarks(tracks),
+    ...(compared === true ? { compared: true } : {}),
+  };
+}
 
 export function readPreviewSignal(data: unknown): PreviewSignal | null {
   if (!data || typeof data !== "object" || (data as Record<string, unknown>)["__qcardPreview"] !== true) return null;
   const { status, message, height, blank } = data as Record<string, unknown>;
   if (status === "error" || status === "warning") return { status, message: String(message ?? "Script error").slice(0, 600) };
   if (status === "size" && typeof height === "number" && Number.isFinite(height)) return { status, height, blank: blank === true };
+  if (status === "timeline") {
+    const timeline = readPreviewTimeline(data);
+    return timeline && { status, ...timeline };
+  }
+  if (status === "time") {
+    const { time, playing, audible } = data as Record<string, unknown>;
+    if (typeof time === "number" && Number.isFinite(time)) return { status, time, playing: playing === true, audible: audible === true };
+  }
   return null;
 }
 
@@ -270,6 +339,8 @@ export function buildPreviewBoot(): string {
     var style = getComputedStyle(body);
     var height = range.getBoundingClientRect().bottom + window.scrollY + (parseFloat(style.paddingBottom) || 0) + (parseFloat(style.marginBottom) || 0);
     if (root.scrollHeight > root.clientHeight + 1) height = Math.max(height, root.scrollHeight);
+    // A scene fills whatever frame it is given, so it says itself how tall that should be.
+    if (window.__previewStage) height = window.__previewStage.height();
     var next = { status: 'size', height: Math.ceil(height), blank: isBlank(body) };
     var key = next.height + ':' + next.blank;
     if (key === last) return;
@@ -308,6 +379,8 @@ export interface PreviewDocumentParts {
   extraCss?: string;
   /** Content-policy nonce of the page hosting the frame, which the frame inherits. */
   nonce?: string;
+  /** The preview is being looked at one chosen moment at a time, so a timeline holds still. */
+  capture?: boolean;
 }
 
 const HEAD = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">";
@@ -335,7 +408,7 @@ export function buildPreviewDocument(parts: PreviewDocumentParts): string {
   const authored = nonceAttr ? markup.replace(/<script\b(?![^>]*\snonce=)/gi, (tag) => `${tag}${nonceAttr}`) : markup;
   const base = !markup ? EMPTY_SHELL : fragment ? `${HEAD}</head><body>${authored}</body></html>` : authored;
 
-  const boot = BOOT_OPEN + "\n" + buildPreviewBoot() + "\n" + CLOSE;
+  const boot = BOOT_OPEN + "\n" + (parts.capture ? "window.__previewCapture = true;\n" : "") + buildPreviewBoot() + "\n" + CLOSE;
   const styles = (markup ? `<style>${PREVIEW_KIT_CSS}</style>` : "")
     + (parts.projectCss ? `<style>${parts.projectCss}</style>` : "")
     + `<style>${parts.baselineCss}${fragment ? "body{padding:14px;}" : ""}</style>`
