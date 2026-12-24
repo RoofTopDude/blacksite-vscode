@@ -3,18 +3,19 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## 2.0.0
+## 2.0.1
 
-Stable release. It includes every change from 1.33.0-pre.1 through 1.33.0-pre.9, listed below, and
-the new work described in this section.
+Stable release, and the first of the 2.0 series: 2.0.0 was tagged but never published. It includes
+every change from 1.33.0-pre.1 through 1.33.0-pre.9, listed below, and the new work described in
+this section.
 
 This release is about stability, about interrupting you less, and about a quieter interface that
 keeps you close to the code. Commands are judged by what they do, errors say what to do next,
 questions can be answered by looking, and everything lives under one icon in the activity bar.
 
 **Before you update:** chats move to a new storage format the first time you open a project.
-Versions before 2.0.0 can't see them after that. If you go back to 1.x they stay on disk, and they are
-listed again, together with any chats you had meanwhile, when you return to 2.0.0.
+Versions before 2.0 can't see them after that. If you go back to 1.x they stay on disk, and they are
+listed again, together with any chats you had meanwhile, when you return to 2.0.
 
 If you are updating from 1.32.0, the larger changes are:
 
@@ -105,6 +106,8 @@ If you are updating from 1.32.0, the larger changes are:
   extension shares, and a search pattern that never finishes is stopped.
 - **The Map stopped repeating its suggestion** to install a language extension. It came back each time
   a file was added, and the Map's language status waited until someone answered it.
+- **Number boxes in Settings dropped digits typed quickly**, in the limits on iterations and on output
+  tokens.
 - **A reply is saved before it is drawn**, so a window that crashes while drawing it no longer loses
   it. A reply that was being drawn when the window went down comes back as plain text, with a button
   to draw it.

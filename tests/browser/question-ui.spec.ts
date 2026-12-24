@@ -114,6 +114,33 @@ describe("a question in the chat", () => {
     expect(await answers(id)).toEqual([{ keys: [], text: "Neither, a flat file" }]);
   });
 
+  it("keeps every letter typed at speed, and the caret where it was put", async () => {
+    const id = await ask({ question: "Which store?", options: [{ key: "pg", label: "Postgres" }, { key: "lite", label: "SQLite" }] });
+    const box = page.getByLabel("Answer in your own words");
+    await box.click();
+    // One key at a time: fill() sets the whole text at once and hid that letters were being lost.
+    await page.keyboard.type("flat file");
+    expect(await box.inputValue()).toBe("flat file");
+    await box.press("Home");
+    await page.keyboard.type("a big ");
+    expect(await box.inputValue()).toBe("a big flat file");
+    await page.keyboard.press("Enter");
+    expect(await answers(id)).toEqual([{ keys: [], text: "a big flat file" }]);
+  });
+
+  it("sends what is on screen when Enter follows the last letter at once", async () => {
+    const id = await ask({ question: "Which store?", options: [{ key: "pg", label: "Postgres" }, { key: "lite", label: "SQLite" }] });
+    await page.getByRole("radio", { name: /Postgres/ }).click();
+    await page.getByRole("radio", { name: /Postgres/, checked: true }).waitFor();
+    // Both in one task, so nothing can redraw in between.
+    await page.getByLabel("Answer in your own words").evaluate((el: HTMLTextAreaElement) => {
+      el.focus();
+      document.execCommand("insertText", false, "A flat file");
+      el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(await answers(id)).toEqual([{ keys: [], text: "A flat file" }]);
+  });
+
   it("goes through several kinds of question one at a time and sends them together", async () => {
     const id = await ask(
       { question: "First?", options: [{ key: "a", label: "Alpha" }, { key: "b", label: "Beta" }] },

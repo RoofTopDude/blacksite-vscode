@@ -233,13 +233,7 @@ let invalidateAll = false;
  * (approvals, settings, rewind, an expanded row).
  */
 function bump(targets?: ReadonlyArray<ChatState["turns"][number] | undefined>): void {
-  if (targets) {
-    for (const turn of targets) {
-      if (turn) turn.rev = (turn.rev ?? 0) + 1;
-    }
-  } else {
-    invalidateAll = true;
-  }
+  markChanged(targets);
   // Host streams can deliver many token events in one frame. Coalesce store
   // notifications so React renders at most roughly once per animation-sized
   // slice instead of once per token.
@@ -247,11 +241,32 @@ function bump(targets?: ReadonlyArray<ChatState["turns"][number] | undefined>): 
   bumpScheduled = true;
   setTimeout(() => {
     bumpScheduled = false;
-    version += 1;
-    if (invalidateAll) store.renderRev += 1;
-    invalidateAll = false;
-    for (const l of listeners) l();
+    notify();
   }, 16);
+}
+
+/**
+ * Tell subscribers now, inside the event being handled. Anything the user types into must use this.
+ * A controlled input whose value has not changed by the end of its own event is put back to the old
+ * one, so with bump() the next letter lands in the old text, and Enter submits the old answer.
+ */
+function bumpNow(targets?: ReadonlyArray<ChatState["turns"][number] | undefined>): void {
+  markChanged(targets);
+  notify();
+}
+
+function markChanged(targets?: ReadonlyArray<ChatState["turns"][number] | undefined>): void {
+  if (!targets) { invalidateAll = true; return; }
+  for (const turn of targets) {
+    if (turn) turn.rev = (turn.rev ?? 0) + 1;
+  }
+}
+
+function notify(): void {
+  version += 1;
+  if (invalidateAll) store.renderRev += 1;
+  invalidateAll = false;
+  for (const l of listeners) l();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -1101,7 +1116,7 @@ export const actions = {
     if (!turn) return;
     if (turn.questionCards.find((card) => card.toolCallId === toolCallId)?.expiredReason) return;
     setQuestionDraft(turn, toolCallId, questionIndex, draft);
-    bump();
+    bumpNow([turn]);
   },
   /** Send a card's answers, one per question. */
   submitQuestionCard(turnId: string, toolCallId: string, answers: QuestionAnswer[]): void {
@@ -1158,7 +1173,7 @@ export const actions = {
   },
   setMaxTokens(provider: ProviderName, maxTokens: number): void {
     store.settings = { ...store.settings, providerSettings: { ...store.settings.providerSettings, [provider]: { ...curProvider(provider), maxTokens } } };
-    bump();
+    bumpNow();
     post({ type: "set_max_tokens", provider, maxTokens });
   },
   /** Set one sampling control, or clear it (null) back to the model's own default. */
@@ -1239,7 +1254,7 @@ export const actions = {
   },
   setMaxIterations(maxIterations: number): void {
     store.settings = { ...store.settings, maxIterations };
-    bump();
+    bumpNow();
     post({ type: "set_max_iterations", maxIterations });
   },
   setCostGuardrails(sessionMaxUsd: number | undefined, warningPct: number, hardStop: boolean): void {

@@ -97,6 +97,18 @@ describe("interface navigation and density", () => {
     await page.close();
   });
 
+  it("keeps every digit typed into a limit in Settings", async () => {
+    const page = await open();
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Agent & delegation" }).click();
+    const limit = page.locator('[data-setting="max-iterations"] input');
+    await limit.press("End");
+    // One key at a time, the way a person types.
+    await page.keyboard.type("25");
+    expect(await limit.inputValue()).toBe("4025");
+    await page.close();
+  });
+
   it("moves starter prompts into the conversation and keeps advanced controls in a keyboard-dismissable popover", async () => {
     const page = await open();
     await page.getByRole("button", { name: "Plan a change", exact: true }).click();
