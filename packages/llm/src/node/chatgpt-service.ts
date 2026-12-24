@@ -7,8 +7,10 @@ import { CodexAppServer, type CodexMessage } from "./codex-app-server.js";
 import type { ChatGptLimit, ChatGptState } from "../chatgpt-types.js";
 import { modelFamilySupportsVision, type ModelInfo } from "../model-fetcher.js";
 import { ProviderStreamError, isAbortError } from "../provider-retry.js";
-import { subscriptionTransport, type SubscriptionRequest, type SubscriptionTransportOptions } from "../subscription.js";
+import { subscriptionTransport, type SubscriptionRequest, type SubscriptionStream, type SubscriptionTransportOptions } from "../subscription.js";
 import type { ModelTransport } from "../client.js";
+import type { CompletionUsage } from "../complete-text.js";
+import { contextUpdate, type ContextSection } from "../context-update.js";
 
 export type { SubscriptionRequest, SubscriptionStream } from "../subscription.js";
 
@@ -56,7 +58,7 @@ const ZERO_TOTALS: Totals = { totalTokens: 0, inputTokens: 0, cachedInputTokens:
 /** How the next round continues a live thread. */
 type ResumeStep =
   | { kind: "turn"; input: Array<Record<string, unknown>> }
-  | { kind: "results"; results: Map<string, ToolResultBlock>; images: ImageBlock[] };
+  | { kind: "results"; results: Map<string, ToolResultBlock>; images: ImageBlock[]; steer?: string };
 /** One conversation's Codex thread, kept between rounds. */
 interface LiveThread {
   key: string;
@@ -85,7 +87,10 @@ interface LiveThread {
   latest: Totals;
   /** Input of the thread's most recent request alone: how full the context is. */
   contextTokens?: number;
+  /** The workspace block as the thread last had it, whole and in parts. Undefined once Codex has
+   *  compacted the thread, when what is left of it is unknown. */
   contextSent?: string;
+  sectionsSent?: readonly ContextSection[];
   unsubscribe: () => void;
 }
 
@@ -104,6 +109,8 @@ function promptInput(message: AgentMessage, tail?: string): Array<Record<string,
   const input = [...images, ...(text ? [textInput(text)] : []), ...(tail ? [textInput(tail)] : [])];
   return input.length ? input : [textInput(CONTINUE_TEXT)];
 }
+/** Codex does not echo the tier that served a call, so usage carries the one asked for. */
+const servedTier = (request: SubscriptionRequest): { serviceTier?: string } => (request.serviceTier ? { serviceTier: request.serviceTier } : {});
 function emittedDigest(text: string, callIds: string[]): string { return sha(JSON.stringify([text, callIds])); }
 function assistantDigest(message: AgentMessage): string {
   const blocks = typeof message.content === "string" ? [{ type: "text", text: message.content } as ContentBlock] : message.content;
@@ -146,6 +153,20 @@ export function resolveCodexEffort(requested: string | undefined, supported?: re
   return undefined;
 }
 
+/**
+ * Keeps Codex from describing its own environment to the model. Threads run in a read-only sandbox
+ * so Codex's native tools can write nothing, and by default Codex says so in the prompt. Models took
+ * that to be about the user's workspace and refused to edit with Blacksite's tools, which the sandbox
+ * never limited. The skills list and the image viewer likewise refer to files Codex cannot reach.
+ */
+const CODEX_QUIET_CONFIG = { include_permissions_instructions: false, "skills.include_instructions": false, "features.view_image": false };
+/** Models with sub-agents built in ignore `features.multi_agent`; this removes the tools and the
+ *  team role. Codex releases where `agents` is only a table of roles refuse the thread over it. */
+const AGENTS_SWITCH = "agents.enabled";
+/** Said in words as well, for what no setting removes: newer Codex still offers `apply_patch`, and
+ *  a chat may already hold a claim of being read-only from before. */
+const CODEX_SANDBOX_NOTE = " Codex's own sandbox and built-in tools such as apply_patch are not connected to the user's workspace, so nothing they report says what you may do here. The blacksite_ tools are not limited by that sandbox: do not describe the session as read-only unless Blacksite's instructions or a blacksite_ tool result say so.";
+
 /** Codex reports the window it will actually use: 95% of the model's, which is 258,400 of 272,000.
  *  The gpt-6 and gpt-5.6 families accept up to 872,000 when asked; nothing older does. */
 const CODEX_EFFECTIVE_PERCENT = 0.95;
@@ -161,8 +182,22 @@ export function codexContextWindow(model: string, extended: boolean): number {
 const CODE_MODE_CALL = /^exec-/;
 const EXEC_PREFIX = "Script completed\nWall time 0.0 seconds\nOutput:\n";
 
-function execSource(tool: string, args: unknown): string {
-  const name = `blacksite_${tool}`;
+/**
+ * Tools the model may call but is not shown. Codex puts the tool list at the very start of the
+ * prompt, so adding one mid-conversation re-bills everything after it, at up to 20 times the cached
+ * rate. A deferred tool is declared from the first request and stays out of the prompt; tool_search
+ * returns its definition as an ordinary result, which only ever adds to the end.
+ */
+const DEFERRED_NAMESPACE = "blacksite_more";
+const DEFERRED_DESCRIPTION = "Further Blacksite tools. blacksite_tool_search lists them and returns how to call each one.";
+/** Releases before this were not built around code mode, where a deferred tool is callable by name. */
+const DEFERRED_MIN_VERSION = [0, 160] as const;
+/** Models that call tools directly rather than from code; a deferred tool is out of their reach. */
+const DIRECT_TOOL_MODEL = /^(?:o\d|gpt-[1-4]|gpt-5(?:\.[0-5])?(?![.\d]))/i;
+type ToolNamer = (tool: string) => string;
+const plainToolName: ToolNamer = (tool) => `blacksite_${tool}`;
+
+function execSource(name: string, args: unknown): string {
   const accessor = /^[A-Za-z_$][\w$]*$/.test(name) ? `tools.${name}` : `tools[${JSON.stringify(name)}]`;
   return `const r = await ${accessor}(${typeof args === "string" && args.trim() ? args : "{}"}); text(r)\n`;
 }
@@ -175,7 +210,7 @@ function execSource(tool: string, args: unknown): string {
  * rather than as a bare function call. Both matter: replayed the old way, gpt-5.6 models
  * re-issued a call they had already made instead of using its result.
  */
-export function toCodexInputItems(messages: AgentMessage[], continuity: boolean): Array<Record<string, unknown>> {
+export function toCodexInputItems(messages: AgentMessage[], continuity: boolean, toolName: ToolNamer = plainToolName): Array<Record<string, unknown>> {
   const codeCalls = new Set<string>();
   const items: Array<Record<string, unknown>> = [];
   const source = toResponsesInputItems(messages, { codexNative: continuity });
@@ -190,7 +225,7 @@ export function toCodexInputItems(messages: AgentMessage[], continuity: boolean)
       const callId = String(item.call_id ?? "");
       if (continuity && CODE_MODE_CALL.test(callId)) {
         codeCalls.add(callId);
-        items.push({ type: "custom_tool_call", call_id: callId, name: "exec", input: execSource(String(item.name), item.arguments) });
+        items.push({ type: "custom_tool_call", call_id: callId, name: "exec", input: execSource(toolName(String(item.name)), item.arguments) });
       } else items.push({ ...item, name: `blacksite_${String(item.name)}` });
     } else if (item.type === "function_call_output" && codeCalls.has(String(item.call_id ?? ""))) {
       items.push({ type: "custom_tool_call_output", call_id: item.call_id, output: [
@@ -247,6 +282,10 @@ export class ChatGptService {
   private observedWindows = new Map<string, number>();
   /** Set once the app-server rejects raw response events; reasoning continuity is then unavailable. */
   private rawEvents = true;
+  /** Cleared once the app-server refuses the sub-agent switch (see AGENTS_SWITCH). */
+  private agentsSwitch = true;
+  /** Cleared once the app-server refuses deferred tools (see DEFERRED_NAMESPACE). */
+  private deferral = true;
   private summaryRejected = new Set<string>();
   /** After Codex refuses carried reasoning, requests go plain for a while rather than failing first
    *  every round: whatever it objected to stays in the transcript until compaction removes it. */
@@ -437,7 +476,7 @@ export class ChatGptService {
    * thread: a tool call is left pending inside the open turn and answered with its result on the
    * next round, so the model keeps its own state (reasoning, cache) instead of being re-seeded
    * from the transcript every time. Anything that makes the thread disagree with Blacksite's
-   * transcript (compaction, an edit, a changed tool list, a steer) starts a fresh thread seeded
+   * transcript (compaction, an edit, a changed tool list) starts a fresh thread seeded
    * from the transcript, which is also how every round used to run.
    *
    * Reasoning state is captured from the raw response stream and replayed on a fresh thread. If
@@ -449,7 +488,8 @@ export class ChatGptService {
     await this.requireAccount(true);
     const info = await this.modelInfo(request.model);
     const continuity = !request.utility && Date.now() >= this.continuityPausedUntil;
-    const carried = continuity && toCodexInputItems(request.messages, true).some((item) => item.type === "reasoning" || item.type === "custom_tool_call");
+    const toolName = this.toolNamer(request);
+    const carried = continuity && toCodexInputItems(request.messages, true, toolName).some((item) => item.type === "reasoning" || item.type === "custom_tool_call");
     const key = !request.utility && this.options().reuseConversation ? request.conversationId : undefined;
     const produces = (event: ProviderTurnStreamEvent) => event.type === "text_delta" || event.type === "thinking_delta" || event.type === "thinking_block" || event.type === "tool_use_block";
 
@@ -481,7 +521,7 @@ export class ChatGptService {
     const history = request.contextTail ? [...request.messages, { role: "user" as const, content: request.contextTail }] : request.messages;
     let produced = false;
     try {
-      for await (const event of this.round(request, info, toCodexInputItems(history, continuity))) {
+      for await (const event of this.round(request, info, toCodexInputItems(history, continuity, toolName))) {
         if (produces(event)) produced = true;
         yield event;
       }
@@ -489,7 +529,7 @@ export class ChatGptService {
       if (!carried || produced || request.signal?.aborted || isAbortError(error) || (error instanceof CodexTurnError && FINAL_FAILURES.has(error.kind))) throw error;
       this.continuityPausedUntil = Date.now() + 10 * 60_000;
       yield { type: "notice", level: "info", message: "ChatGPT did not accept the earlier reasoning state; continuing without it." };
-      yield* this.round(request, info, toCodexInputItems(history, false));
+      yield* this.round(request, info, toCodexInputItems(history, false, toolName));
     }
   }
 
@@ -513,22 +553,64 @@ export class ChatGptService {
   }
 
   private async startThread(params: Record<string, unknown>, raw: boolean): Promise<{ thread: { id: string } }> {
+    const config: Record<string, unknown> = { ...(params.config as Record<string, unknown>) };
+    if (!this.agentsSwitch) delete config[AGENTS_SWITCH];
+    const declared = params.dynamicTools as Array<{ type: string }>;
+    const dynamicTools = this.deferral ? declared : declared.filter((tool) => tool.type !== "namespace");
+    const sent = { ...params, config, dynamicTools, ...(raw && this.rawEvents ? { experimentalRawEvents: true } : {}) };
     try {
-      return await this.rpc.request<{ thread: { id: string } }>("thread/start", raw ? { ...params, experimentalRawEvents: true } : params);
+      return await this.rpc.request<{ thread: { id: string } }>("thread/start", sent);
     } catch (error) {
-      if (!raw || !/experimentalRawEvents|unknown field|unexpected field/i.test(error instanceof Error ? error.message : String(error))) throw error;
-      this.rawEvents = false;
-      return this.rpc.request<{ thread: { id: string } }>("thread/start", params);
+      const message = error instanceof Error ? error.message : String(error);
+      // Each retry drops the setting that was refused, so neither branch can repeat.
+      if (AGENTS_SWITCH in config && /AgentRoleToml|failed to load configuration/i.test(message)) this.agentsSwitch = false;
+      else if ("experimentalRawEvents" in sent && /experimentalRawEvents|unknown field|unexpected field/i.test(message)) this.rawEvents = false;
+      else if (dynamicTools.some((tool) => tool.type === "namespace") && /dynamic ?tool|namespace|defer/i.test(message)) this.deferral = false;
+      else throw error;
+      return this.startThread(params, raw);
     }
+  }
+
+  /**
+   * What the model calls `tool` when it is declared but not shown, or undefined when this model or
+   * Codex release needs a tool in the prompt before it can be called.
+   */
+  deferredToolName(model: string, tool: string): string | undefined {
+    const version = this.rpc.version;
+    if (!this.deferral || !version || DIRECT_TOOL_MODEL.test(model)) return undefined;
+    const [major, minor] = DEFERRED_MIN_VERSION;
+    if (version[0] < major || (version[0] === major && version[1] < minor)) return undefined;
+    return `${DEFERRED_NAMESPACE}__${tool}`;
+  }
+
+  /** The service's stream as a session takes it, with what it says about deferred tools. */
+  subscriptionStream(): SubscriptionStream {
+    return Object.assign((request: SubscriptionRequest) => this.stream(request), {
+      deferredToolName: (model: string, tool: string) => this.deferredToolName(model, tool),
+    });
+  }
+
+  private toolNamer(request: SubscriptionRequest): ToolNamer {
+    const deferred = new Set(request.deferredTools);
+    return (tool) => (deferred.has(tool) ? this.deferredToolName(request.model, tool) : undefined) ?? plainToolName(tool);
   }
 
   /** Everything fixed when a thread starts: tools, instructions, and the settings Codex reads from
    *  thread config. A change to any of it needs a new thread (see threadSignature). */
   private threadParams(request: SubscriptionRequest): Record<string, unknown> {
     const options = this.options();
-    const tools = request.tools.map((tool) => ({ type: "function", name: `blacksite_${tool.name}`, description: tool.description, inputSchema: tool.input_schema }));
+    const hidden = new Set((request.deferredTools ?? []).filter((name) => this.deferredToolName(request.model, name)));
+    const spec = (tool: SubscriptionRequest["tools"][number], name: string) => ({ type: "function", name, description: tool.description, inputSchema: tool.input_schema });
+    const tools: Array<Record<string, unknown>> = request.tools.filter((tool) => !hidden.has(tool.name)).map((tool) => spec(tool, plainToolName(tool.name)));
+    if (hidden.size) {
+      tools.push({
+        type: "namespace", name: DEFERRED_NAMESPACE, description: DEFERRED_DESCRIPTION,
+        tools: request.tools.filter((tool) => hidden.has(tool.name)).map((tool) => ({ ...spec(tool, tool.name), deferLoading: true })),
+      });
+    }
     const config: Record<string, unknown> = {
-      "features.shell_tool": false, "features.unified_exec": false, "features.apps": false, "features.multi_agent": false, project_doc_max_bytes: 0,
+      "features.shell_tool": false, "features.unified_exec": false, "features.apps": false, "features.multi_agent": false, [AGENTS_SWITCH]: false, project_doc_max_bytes: 0,
+      ...CODEX_QUIET_CONFIG,
       // Codex's own search stays off unless the user turned it on for this chat; a helper call
       // never searches.
       ...codexWebSearchConfig(request.utility ? undefined : request.hostedSearch),
@@ -544,9 +626,10 @@ export class ChatGptService {
       model: request.model || null, modelProvider: "openai", ephemeral: true,
       cwd: this.home, environments: [], sandbox: "read-only", approvalPolicy: "never",
       baseInstructions: request.systemPrompt,
-      developerInstructions: config["web_search"] === "cached"
+      developerInstructions: (config["web_search"] === "cached"
         ? "Use only the blacksite_ tools and web search. Blacksite executes the blacksite_ tools and owns the conversation history."
-        : "Use only the blacksite_ tools. Blacksite executes tools and owns the conversation history.",
+        : "Use only the blacksite_ tools. Blacksite executes tools and owns the conversation history.")
+        + (request.tools.length ? CODEX_SANDBOX_NOTE : ""),
       dynamicTools: tools,
       ...(request.serviceTier ? { serviceTier: request.serviceTier } : {}),
       config,
@@ -556,7 +639,7 @@ export class ChatGptService {
   /** Fingerprint of the thread-level inputs. A live thread is reused only while this is unchanged. */
   private threadSignature(request: SubscriptionRequest): string {
     const options = this.options();
-    return sha(JSON.stringify([request.model, request.systemPrompt, request.tools, request.hostedSearch ?? null, request.serviceTier ?? null, options.extendedContext, options.reasoningSummary, options.verbosity, this.summaryRejected.has(request.model)]));
+    return sha(JSON.stringify([request.model, request.systemPrompt, request.tools, request.deferredTools ?? null, request.hostedSearch ?? null, request.serviceTier ?? null, options.extendedContext, options.reasoningSummary, options.verbosity, this.summaryRejected.has(request.model)]));
   }
 
   private turnParams(request: SubscriptionRequest, info: ModelInfo | undefined, threadId: string, input: Array<Record<string, unknown>>, withSummary: boolean): Record<string, unknown> {
@@ -626,7 +709,7 @@ export class ChatGptService {
       const detail = (p.error as { message?: string } | undefined)?.message;
       if (p.willRetry) yield { type: "provider_activity", phase: "retrying", message: `ChatGPT is retrying${detail ? `: ${detail}` : ""}` };
     } else if (message.method === "item/tool/call") {
-      const name = String(p.tool ?? "").replace(/^blacksite_/, "");
+      const name = p.namespace === DEFERRED_NAMESPACE ? String(p.tool ?? "") : String(p.tool ?? "").replace(/^blacksite_/, "");
       if (!request.tools.some((tool) => tool.name === name)) throw new Error("Codex requested an unavailable Blacksite tool.");
       const input = typeof p.arguments === "string" ? JSON.parse(p.arguments) : p.arguments;
       if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Codex returned invalid tool arguments.");
@@ -699,6 +782,9 @@ export class ChatGptService {
           const images = index === open.calls.length - 1 && step!.kind === "results" ? step!.images : [];
           this.rpc.respond(call.requestId, { contentItems: [{ type: "inputText", text: result!.content }, ...images.map((image) => ({ type: "inputImage", imageUrl: `data:${image.source.media_type};base64,${image.source.data}` }))], success: toolSucceeded(result!.content) });
         });
+        // After the results, never before: a turn steered while a call is still open moves on
+        // without that call's result.
+        if (step!.steer) await this.rpc.request("turn/steer", { threadId: live.threadId, expectedTurnId: live.turnId, input: [textInput(step!.steer)] });
       } else {
         live.queue.length = 0; // anything left over belongs to the turn that already finished
         const turn = await this.startTurn(request, info, live.threadId, step!.input);
@@ -716,7 +802,7 @@ export class ChatGptService {
       live.reported = { ...totals };
       const silent = this.silentReasoning(state, spent.reasoning);
       if (silent) yield silent;
-      if (spent.input > 0 || spent.output > 0) yield { type: "usage_update", inputTokens: Math.max(0, spent.input - spent.cached - spent.written), outputTokens: spent.output, cacheReadTokens: spent.cached, cacheWriteTokens: spent.written, ...(live.contextTokens ? { contextTokens: live.contextTokens } : {}) };
+      if (spent.input > 0 || spent.output > 0) yield { type: "usage_update", inputTokens: Math.max(0, spent.input - spent.cached - spent.written), outputTokens: spent.output, cacheReadTokens: spent.cached, cacheWriteTokens: spent.written, ...servedTier(request), ...(live.contextTokens ? { contextTokens: live.contextTokens } : {}) };
       // What the next round must find in the transcript for this thread to still be the right one.
       live.synced = request.messages.length;
       live.fingerprint = sha(JSON.stringify(request.messages));
@@ -765,6 +851,7 @@ export class ChatGptService {
         const extended = this.options().extendedContext;
         if (tokenUsage?.modelContextWindow) this.observedWindows.set(`${request.model}|${extended}`, tokenUsage.modelContextWindow);
       }
+      if (message.method === "item/completed" && (message.params.item as { type?: string } | undefined)?.type === "contextCompaction") live.contextSent = live.sectionsSent = undefined;
       live.queue.push(message);
       live.wake?.();
     }, (error) => { live.failure = error; live.dead = true; live.wake?.(); });
@@ -777,10 +864,11 @@ export class ChatGptService {
     const messages = request.messages;
     const last = messages[messages.length - 1];
     const prompt = last && last.role === "user" && !userBlocks(last).some((block) => block.type === "tool_result");
-    const items = toCodexInputItems(prompt ? messages.slice(0, -1) : messages, continuity);
+    const items = toCodexInputItems(prompt ? messages.slice(0, -1) : messages, continuity, this.toolNamer(request));
     if (items.length) await this.rpc.request("thread/inject_items", { threadId: live.threadId, items });
     const input = prompt ? promptInput(last!, request.contextTail) : [textInput(CONTINUE_TEXT), ...(request.contextTail ? [textInput(request.contextTail)] : [])];
     live.contextSent = request.contextTail ?? "";
+    live.sectionsSent = request.contextSections;
     return { kind: "turn", input };
   }
 
@@ -797,21 +885,29 @@ export class ChatGptService {
     const user = rest[0]!;
     const blocks = userBlocks(user);
     const results = blocks.filter((block): block is ToolResultBlock => block.type === "tool_result");
-    const hasText = blocks.some((block) => block.type === "text" && block.text.trim());
+    const text = blocks.flatMap((block) => (block.type === "text" && block.text.trim() ? [block.text] : [])).join("\n");
     const images = blocks.filter((block): block is ImageBlock => block.type === "image");
     if (live.open) {
-      // Anything beyond the answers to the open calls (a steer, a stray result) cannot be delivered
-      // into a turn that is waiting on tool output.
-      if (hasText || results.length !== live.open.calls.length) return undefined;
+      // Every open call needs its answer, and a stray result has no call to go to.
+      if (results.length !== live.open.calls.length) return undefined;
       const byId = new Map(results.map((result) => [result.tool_use_id, result]));
       if (!live.open.calls.every((call) => byId.has(call.callId))) return undefined;
-      return { kind: "results", results: byId, images };
+      return { kind: "results", results: byId, images, ...(text ? { steer: text } : {}) };
     }
-    if (results.length || (!hasText && !images.length)) return undefined;
+    if (results.length || (!text && !images.length)) return undefined;
     // The workspace block rides along only when it changed: every copy stays in the thread.
-    const tail = request.contextTail && request.contextTail !== live.contextSent ? request.contextTail : undefined;
-    if (tail) live.contextSent = tail;
-    return { kind: "turn", input: promptInput(user, tail) };
+    return { kind: "turn", input: promptInput(user, this.dueContext(live, request)) };
+  }
+
+  /** What to say about the workspace block on a thread that already holds one: nothing while it is
+   *  unchanged, the parts that changed when they are known, otherwise the whole block again. */
+  private dueContext(live: LiveThread, request: SubscriptionRequest): string | undefined {
+    const { contextTail: tail, contextSections: sections } = request;
+    if (!tail || tail === live.contextSent) return undefined;
+    const update = live.contextSent !== undefined && live.sectionsSent && sections ? contextUpdate(live.sectionsSent, sections) : tail;
+    live.contextSent = tail;
+    live.sectionsSent = sections;
+    return update && update.length < tail.length ? update : update && tail;
   }
 
   /** The next notification for a live thread. With `quietMs`, resolves undefined once that long
@@ -890,15 +986,18 @@ export class ChatGptService {
     request.signal?.throwIfAborted();
     const silent = this.silentReasoning(state, usage?.reasoningOutputTokens ?? 0);
     if (silent) yield silent;
-    if (usage) yield { type: "usage_update", inputTokens: Math.max(0, usage.inputTokens - usage.cachedInputTokens - (usage.cacheWriteInputTokens ?? 0)), outputTokens: usage.outputTokens, cacheReadTokens: usage.cachedInputTokens, cacheWriteTokens: usage.cacheWriteInputTokens ?? 0, ...(contextTokens ? { contextTokens } : {}) };
+    if (usage) yield { type: "usage_update", inputTokens: Math.max(0, usage.inputTokens - usage.cachedInputTokens - (usage.cacheWriteInputTokens ?? 0)), outputTokens: usage.outputTokens, cacheReadTokens: usage.cachedInputTokens, cacheWriteTokens: usage.cacheWriteInputTokens ?? 0, ...servedTier(request), ...(contextTokens ? { contextTokens } : {}) };
     const call = state.calls[0];
     if (call) yield { type: "tool_use_block", block: { type: "tool_use", id: call.callId, name: call.name, input: call.input } };
     yield { type: "stop_reason", reason: call ? "tool_use" : "end_turn" };
   }
 
-  async text(model: string, systemPrompt: string, messages: AgentMessage[], signal?: AbortSignal): Promise<string> {
+  async text(model: string, systemPrompt: string, messages: AgentMessage[], signal?: AbortSignal, onUsage?: (usage: CompletionUsage) => void): Promise<string> {
     let text = "";
-    for await (const event of this.stream({ model, systemPrompt, messages, tools: [], signal, utility: true })) if (event.type === "text_delta") text += event.text;
+    for await (const event of this.stream({ model, systemPrompt, messages, tools: [], signal, utility: true })) {
+      if (event.type === "text_delta") text += event.text;
+      else if (event.type === "usage_update") onUsage?.(event);
+    }
     return text;
   }
 
@@ -907,5 +1006,5 @@ export class ChatGptService {
 
 /** The ChatGPT subscription as a ModelTransport: the service's stream behind the shared request. */
 export function createChatGptTransport(service: ChatGptService, options: SubscriptionTransportOptions = {}): ModelTransport {
-  return subscriptionTransport((request) => service.stream(request), options);
+  return subscriptionTransport(service.subscriptionStream(), options);
 }

@@ -527,6 +527,14 @@ export function computeBackoffMs(attempt: number, policy: RetryPolicy, retryAfte
 export type ContentBlock = TextBlock | ThinkingBlock | RedactedThinkingBlock | ToolUseBlock | ToolResultBlock | ImageBlock | CompactionBlock | ProviderNativeBlock;
 
 // @public
+export interface ContextSection {
+    // (undocumented)
+    key: string;
+    // (undocumented)
+    text: string;
+}
+
+// @public
 export function converseBedrock(opts: ConverseOptions, signal?: AbortSignal): Promise<BedrockConverseResponse>;
 
 // @public
@@ -578,6 +586,9 @@ export const EMPTY_TURN_PLACEHOLDER = "(no response)";
 
 // @public (undocumented)
 export function ensureLeadingUserMessage(messages: AgentMessage[]): AgentMessage[];
+
+// @public
+export function estimateChatGptCredits(model: string, usage: CompletionUsage, serviceTier?: string): number | undefined;
 
 // @public
 export function estimateUsageCostUsd(pricing: ModelPricing | undefined, tokens: UsageTokens): UsageCostEstimate | undefined;
@@ -908,6 +919,7 @@ export type ModelPricing = Pick<ModelInfo, "inputPricePerM" | "outputPricePerM" 
 // @public
 export interface ModelRequest {
     anthropicBeta?: AnthropicBetaOptions;
+    contextSections?: readonly ContextSection[];
     contextStable?: string;
     contextTail: string;
     conversationId: string;
@@ -942,6 +954,7 @@ export interface ModelToolPlan {
 
 // @public
 export interface ModelTransport {
+    deferredToolName?(model: string, tool: string): string | undefined;
     readonly hostedSearchRoute?: HostedSearchRoute;
     // (undocumented)
     stream(req: ModelRequest, signal?: AbortSignal): AsyncGenerator<ProviderTurnStreamEvent>;
@@ -1439,6 +1452,9 @@ export function resolveReasoningEffort(model: string, effort: OpenAIReasoningEff
 export function resolveThinkingMode(modelId: string | null | undefined): ThinkingMode;
 
 // @public
+export function responsesInstructionsBelongInInput(model: string): boolean;
+
+// @public
 export function responsesStreamError(ev: Record<string, unknown>): ProviderStreamError;
 
 // @public
@@ -1564,8 +1580,10 @@ export function stripUnsignedThinking(messages: AgentMessage[]): AgentMessage[];
 
 // @public (undocumented)
 export interface SubscriptionRequest {
+    contextSections?: readonly ContextSection[];
     contextTail?: string;
     conversationId?: string;
+    deferredTools?: readonly string[];
     hostedSearch?: HostedSearchPolicy;
     // (undocumented)
     messages: AgentMessage[];
@@ -1588,7 +1606,11 @@ export interface SubscriptionRequest {
 }
 
 // @public (undocumented)
-export type SubscriptionStream = (request: SubscriptionRequest) => AsyncGenerator<ProviderTurnStreamEvent>;
+export interface SubscriptionStream {
+    // (undocumented)
+    (request: SubscriptionRequest): AsyncGenerator<ProviderTurnStreamEvent>;
+    deferredToolName?(model: string, tool: string): string | undefined;
+}
 
 // @public
 export function subscriptionTransport(stream: SubscriptionStream, options?: SubscriptionTransportOptions): ModelTransport;

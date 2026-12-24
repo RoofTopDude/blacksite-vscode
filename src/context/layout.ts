@@ -12,6 +12,7 @@
  * Converse cachePoint, OpenAI system prefix, ChatGPT tail) lives with each route's builder in
  * packages/llm, which reads `ModelRequest.contextStable`. Pure.
  */
+import type { ContextSection } from "@blacksite-agent/llm";
 import type { ContextStability } from "./model.js";
 
 /** Sections of the workspace block, in the order the block has always listed them. */
@@ -79,6 +80,8 @@ export interface WorkspaceContextParts {
   combined: string;
   stable: string;
   live: string;
+  /** `combined` in named parts, without its heading. Absent when the block came as one string. */
+  sections?: ContextSection[];
 }
 
 /** The pieces of the attached context the session owns, besides the workspace block. */
@@ -108,4 +111,16 @@ export function layoutAttachedContext(pieces: AttachedContextPieces, stableCachi
     stable: join([pieces.requestProfile, pieces.skills, pieces.workspace.stable]),
     live: join([pieces.workspace.live, pieces.runNotice, pieces.contextStatus ?? "", pieces.checklist]),
   };
+}
+
+/** The attached context in named parts, for a route that is sent only what changed. */
+export function attachedContextSections(pieces: AttachedContextPieces): ContextSection[] {
+  return [
+    { key: "requestProfile", text: pieces.requestProfile },
+    { key: "skills", text: pieces.skills },
+    ...(pieces.workspace.sections ?? [{ key: "workspace", text: pieces.workspace.combined }]),
+    { key: "runNotice", text: pieces.runNotice },
+    { key: "contextStatus", text: pieces.contextStatus ?? "" },
+    { key: "checklist", text: pieces.checklist },
+  ].filter((section) => section.text.trim());
 }

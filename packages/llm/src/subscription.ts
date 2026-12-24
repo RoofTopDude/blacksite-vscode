@@ -4,6 +4,7 @@
   module maps a ModelRequest onto it and wraps the app's stream as a ModelTransport.
 */
 import type { ModelTransport } from "./client.js";
+import type { ContextSection } from "./context-update.js";
 import { normalizeForProvider } from "./history.js";
 import type { ModelRequest } from "./transport/request.js";
 import type {
@@ -34,8 +35,16 @@ export interface SubscriptionRequest {
   /** The volatile workspace block. Kept apart from `messages` so it is never mistaken for part of
    *  the conversation the thread has to agree with. */
   contextTail?: string;
+  /** `contextTail` as named parts, so a reused thread can be sent only the ones that changed. */
+  contextSections?: readonly ContextSection[];
+  /** Names in `tools` the app should hold back from the prompt but still accept calls to. */
+  deferredTools?: readonly string[];
 }
-export type SubscriptionStream = (request: SubscriptionRequest) => AsyncGenerator<ProviderTurnStreamEvent>;
+export interface SubscriptionStream {
+  (request: SubscriptionRequest): AsyncGenerator<ProviderTurnStreamEvent>;
+  /** See {@link ModelTransport.deferredToolName}. */
+  deferredToolName?(model: string, tool: string): string | undefined;
+}
 
 export interface SubscriptionTransportOptions {
   reasoningEffort?: string;
@@ -65,8 +74,10 @@ export function toSubscriptionRequest(req: ModelRequest, options: SubscriptionTr
     // change there would mean a new thread. It rides with the tail instead, which the service
     // re-sends only when it changes — the same bytes this route carried before the split.
     ...(subscriptionTail(req) ? { contextTail: subscriptionTail(req) } : {}),
+    ...(req.contextSections?.length ? { contextSections: req.contextSections } : {}),
     conversationId: req.conversationId,
     tools: req.tools.wire,
+    ...(req.tools.deferred.size ? { deferredTools: [...req.tools.deferred] } : {}),
     ...(hosted ? { hostedSearch: { scope: hosted.scope, allowedDomains: hosted.allowedDomains, deniedDomains: hosted.deniedDomains } } : {}),
     signal,
     reasoningEffort: options.reasoningEffort,
@@ -81,6 +92,7 @@ export function toSubscriptionRequest(req: ModelRequest, options: SubscriptionTr
 export function subscriptionTransport(stream: SubscriptionStream, options: SubscriptionTransportOptions = {}): ModelTransport {
   return {
     hostedSearchRoute: CHATGPT_HOSTED_SEARCH_ROUTE,
+    deferredToolName: (model, tool) => stream.deferredToolName?.(model, tool),
     stream: (req, signal) => stream(toSubscriptionRequest(req, options, signal)),
   };
 }

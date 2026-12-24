@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { actions, useStore } from "@/lib/store";
+import { limitWindowName, percentLeft } from "@/lib/chatgpt-usage";
 import { Field, Note } from "./common";
 
 export function ChatGptAccount() {
@@ -30,11 +31,10 @@ export function ChatGptAccount() {
         {(["primary", "secondary"] as const).map((key) => {
           const window = limit[key];
           if (!window || !Number.isFinite(window.usedPercent)) return null;
-          const remaining = Math.max(0, Math.min(100, 100 - window.usedPercent));
-          const minutes = window.windowDurationMins;
-          const label = minutes ? minutes % 1440 === 0 ? `${minutes / 1440}-day window` : minutes % 60 === 0 ? `${minutes / 60}-hour window` : `${minutes}-minute window` : `${key === "primary" ? "Primary" : "Secondary"} window`;
+          const remaining = percentLeft(window);
+          const label = `${limitWindowName(window) || (key === "primary" ? "Primary" : "Secondary")} window`;
           return <div key={key} className="flex flex-col gap-1">
-            <div className="flex justify-between gap-2 text-sm"><span>{label}</span><span>{Math.round(remaining)}% remaining</span></div>
+            <div className="flex justify-between gap-2 text-sm"><span>{label}</span><span>{remaining}% remaining</span></div>
             <meter className="w-full" min={0} max={100} value={remaining} aria-label={`${label} remaining allowance`}>{remaining}%</meter>
             <Note>{window.resetsAt ? `Resets ${new Date(window.resetsAt * 1000).toLocaleString()}` : "Reset time not reported"}</Note>
           </div>;

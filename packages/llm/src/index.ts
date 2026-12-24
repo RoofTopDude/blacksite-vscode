@@ -33,3 +33,5 @@ export * from "./compressor.js";
 export * from "./complete-text.js";
 export * from "./subscription.js";
 export * from "./chatgpt-types.js";
+export * from "./chatgpt-credits.js";
+export type { ContextSection } from "./context-update.js";

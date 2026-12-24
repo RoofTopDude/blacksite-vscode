@@ -23,10 +23,10 @@ function createFakeContext() {
   };
 }
 
-function createResponsesSession(useResponsesApi = true) {
+function createResponsesSession(useResponsesApi = true, model = "o3") {
   return new AgentSession({
     apiKey: "test-key",
-    model: "o3",
+    model,
     systemPrompt: "Test system prompt",
     workspaceRoot: "C:/workspace",
     runtime: { handleMessage: vi.fn(async () => ({ result: { ok: true, files: ["a.txt"] } })) } as never,
@@ -157,6 +157,31 @@ describe("OpenAI Responses API — dispatch and round trip", () => {
     expect(body["include"]).toEqual(["reasoning.encrypted_content"]);
     expect(body["input"]).toBeDefined();
     expect(body["messages"]).toBeUndefined(); // Responses uses "input", never Chat Completions' "messages"
+  });
+
+  it.each([
+    ["gpt-6.2-sol", true], ["gpt-6.3-astra", true], ["gpt-7", true],
+    ["gpt-6.1-terra", false], ["gpt-5.6-sol", false], ["o3", false],
+  ])("puts the instructions for %s where that model can cache them", async (model, inInput) => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, body: responsesTextTurn("hi") });
+    vi.stubGlobal("fetch", fetchMock);
+    await collect(createResponsesSession(true, model), "hello");
+    const body = JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)) as { instructions?: string; input: Array<Record<string, unknown>> };
+    if (inInput) {
+      // Top-level instructions follow the input on these models and are billed uncached every time.
+      expect(body).not.toHaveProperty("instructions");
+      expect(body.input[0]).toEqual({ type: "message", role: "developer", content: [{ type: "input_text", text: "Test system prompt", prompt_cache_breakpoint: { mode: "explicit" } }] });
+    } else {
+      expect(body.instructions).toBe("Test system prompt");
+      expect(body.input.some((item) => item["role"] === "developer")).toBe(false);
+    }
+  });
+
+  it("puts no cache breakpoints on a model that predates them", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: true, body: responsesTextTurn("hi") });
+    vi.stubGlobal("fetch", fetchMock);
+    await collect(createResponsesSession(true, "gpt-5.5"), "hello");
+    expect(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body)).not.toContain("prompt_cache_breakpoint");
   });
 
   it("splits cached tokens out of the usage_update's inputTokens field, matching the Anthropic/Chat-Completions convention", async () => {

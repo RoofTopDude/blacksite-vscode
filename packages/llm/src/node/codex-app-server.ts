@@ -17,6 +17,8 @@ export class CodexAppServer {
   private pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private listeners = new Set<(message: CodexMessage) => void>();
   private failures = new Set<(error: Error) => void>();
+  /** The running Codex release as [major, minor], once it has introduced itself. */
+  version?: readonly [number, number];
 
   constructor(private readonly executable: string, private readonly home: string) {}
 
@@ -77,7 +79,9 @@ export class CodexAppServer {
       if (message.error) entry.reject(new Error(message.error.message));
       else entry.resolve(message.result);
     });
-    await this.request("initialize", { clientInfo: { name: "blacksite", title: "Blacksite", version: "1.0.0" }, capabilities: { experimentalApi: true } });
+    const hello = await this.request<{ userAgent?: unknown } | undefined>("initialize", { clientInfo: { name: "blacksite", title: "Blacksite", version: "1.0.0" }, capabilities: { experimentalApi: true } });
+    const release = /\/(\d+)\.(\d+)\./.exec(String(hello?.userAgent ?? ""));
+    this.version = release ? [Number(release[1]), Number(release[2])] : undefined;
     this.write({ method: "initialized", params: {} });
   }
 

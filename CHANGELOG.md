@@ -3,6 +3,31 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- **ChatGPT sign-in: see what a chat has used.** Session details now show an estimate of the credits
+  the chat has used, including subagents and helper calls, and how much of your plan is left. The
+  estimate comes from the chat's tokens and OpenAI's published rates, because OpenAI does not report
+  usage per chat. Chats from before this version start counting from now.
+
+### Fixed
+
+- **ChatGPT sign-in: only what changed in your workspace is sent again.** One changed line, such as
+  the git status, used to add another full copy of the workspace details to the conversation.
+- **ChatGPT sign-in uses less of your allowance.** When the agent loaded another tool, or you sent
+  it a message while a tool was running, Blacksite started the ChatGPT conversation over and sent
+  all of it again at the full rate, up to 20 times the rate for text ChatGPT already holds. It now
+  stays in one conversation for both. Needs Codex 0.160 or later; older versions work as before.
+- **OpenAI API keys: long tool runs are billed at the cached rate.** With the Responses API on,
+  tool results after your last message, and the conversation before it, were often billed as new.
+- **OpenAI API keys: instructions are cached on GPT-6.2 and later.** OpenAI changed where these
+  models read them, so Blacksite's were billed in full on every request.
+- **ChatGPT sign-in no longer claims to be read-only.** The agent could refuse to edit because Codex
+  described its own sandbox to it.
+- The execution log records token counts instead of hiding them.
+
 ## 2.0.1
 
 Stable release, and the first of the 2.0 series: 2.0.0 was tagged but never published. It includes

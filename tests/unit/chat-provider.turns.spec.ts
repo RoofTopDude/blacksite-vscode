@@ -50,7 +50,7 @@ function makeChat() {
   Object.assign(chat, {
     _runner: new BackgroundRunner(),
     _liveGates: new Map(), _pendingApprovals: new Map(), _pendingQuestionCards: new Map(),
-    _sessionSpend: new Map(), _sessionTokens: new Map(), _toolOutput: new Map(), _steerLog: new Map(), _retainedLanes: new Map(),
+    _sessionSpend: new Map(), _sessionTokens: new Map(), _sessionChatGpt: new Map(), _toolOutput: new Map(), _steerLog: new Map(), _retainedLanes: new Map(),
     _editDiffs: { sequence: 0, clear() {} },
     _rewind: { add() {}, clear() {}, list: () => [] },
     _research: { reset() {} },

@@ -14,6 +14,7 @@ import {
   bedrockSupportsCacheTtl1h,
   type CacheTtl,
   completeText,
+  estimateChatGptCredits,
   type CompletionUsage,
   compressHistory,
   defaultBedrockModel,
@@ -120,8 +121,8 @@ import { EmbeddingService, sparseEmbed } from "./embedding-service.js";
 import { AgentMemoryIndex } from "./agent-memory-index.js";
 import { ExecutionLogger } from "./execution-logger.js";
 import type { LogStats } from "./execution-logger.js";
-import { readSessionTokenTotals } from "./session-state.js";
-import type { PersistedSessionState, SessionMessage, SessionRestoreState, SessionRuntimeState, SessionTokenTotals } from "./session-state.js";
+import { readChatGptChatUsage, readSessionTokenTotals } from "./session-state.js";
+import type { ChatGptChatUsage, PersistedSessionState, SessionMessage, SessionRestoreState, SessionRuntimeState, SessionTokenTotals } from "./session-state.js";
 import { pickRestoreState } from "./session-restore.js";
 import type { DataAssistant } from "./data-provider.js";
 import { AssistantQueryPlanner } from "./data/assistant-query-planner.js";
@@ -328,7 +329,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
   private _subscriptionStream(provider: ProviderName, settings = this._readSettings()) {
     return this._usesChatGpt(provider, settings)
-      ? this._chatGptService().stream.bind(this._chatGptService()) : undefined;
+      ? this._chatGptService().subscriptionStream() : undefined;
   }
 
   /** The marker is only used by existing session readiness checks. Every subscription
@@ -508,6 +509,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private readonly _sessionSpend = new Map<string, { usd: number; partial: boolean; warned: boolean; exceeded: boolean }>();
   /** Billed tokens per conversation, kept beside the spend for the same reason. */
   private readonly _sessionTokens = new Map<string, SessionTokenTotals>();
+  private readonly _sessionChatGpt = new Map<string, ChatGptChatUsage>();
 
   constructor(
     private readonly _context: vscode.ExtensionContext,
@@ -1263,6 +1265,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     // Runs change as they progress, so they belong to the live half.
     const runs = `Execution Runs (up to three context-relevant retained runs; inspect by run ID instead of rerunning):\n${runSummary}`;
     return {
+      sections: [...(parts.sections ?? []), { key: "executionRuns", text: runs }],
       combined: parts.combined ? `${parts.combined}\n\n${runs}` : runs,
       stable: parts.stable,
       live: parts.live ? `${parts.live}\n\n${runs}` : runs,
@@ -1688,7 +1691,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       const content: AgentMessage["content"] = opts?.image
         ? [{ type: "text", text: userPrompt }, { type: "image", source: { type: "base64", media_type: opts.image.mediaType, data: opts.image.data } }]
         : userPrompt;
-      return this._chatGptService().text(model, systemPrompt, [{ role: "user", content }]);
+      return this._chatGptService().text(model, systemPrompt, [{ role: "user", content }], undefined, (usage) => this._recordAuxiliaryUsage(provider, model, usage));
     }
     const apiKey = await this._modelCredential(provider);
     if (!apiKey) throw new Error(`No API key configured for ${provider}.`);
@@ -1720,7 +1723,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    * which describes the conversation's own prompt, not these side calls.
    */
   private _recordAuxiliaryUsage(provider: ProviderName, model: string, usage: CompletionUsage): void {
-    if (this._usesChatGpt(provider)) return; // billed by subscription, not per token
+    if (this._usesChatGpt(provider)) { // billed by subscription, not per token
+      this._recordChatGptUsage(estimateChatGptCredits(model, usage));
+      return;
+    }
     this._recordSessionSpend(this._liveTurnId ?? "", this._priceUsage({ ...usage, provider, model }, "chat"));
   }
 
@@ -1749,6 +1755,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       });
       const tokens = readSessionTokenTotals(state?.tokenTotals);
       if (tokens) this._sessionTokens.set(sessionId, tokens);
+      const chatgpt = readChatGptChatUsage(state?.chatgptUsage);
+      if (chatgpt) this._sessionChatGpt.set(sessionId, chatgpt);
     }
   }
 
@@ -1792,6 +1800,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       spentUsd: state?.spentUsd,
       spendPartial: state?.spendPartial,
       tokenTotals: readSessionTokenTotals(state?.tokenTotals),
+      chatgptUsage: readChatGptChatUsage(state?.chatgptUsage),
       costBudget: this._runtimeCostBudget(state),
     };
   }
@@ -1807,6 +1816,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         spentUsd: spend?.usd ?? next.spentUsd,
         spendPartial: spend?.partial ?? next.spendPartial,
         tokenTotals: this._sessionTokens.get(next.sessionId) ?? next.tokenTotals,
+        chatgptUsage: this._sessionChatGpt.get(next.sessionId) ?? next.chatgptUsage,
         costBudget: this._runtimeCostBudget(undefined, spend),
       },
     });
@@ -1837,6 +1847,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     }
     const tokens = this._sessionTokens.get(session.sessionId);
     if (tokens) state.tokenTotals = { ...tokens };
+    const chatgpt = this._sessionChatGpt.get(session.sessionId);
+    if (chatgpt) state.chatgptUsage = { ...chatgpt };
     const record: StoredSession = {
       sessionId: session.sessionId,
       createdAt: stored?.sessionId === session.sessionId ? stored.createdAt : Date.now(),
@@ -1889,6 +1901,18 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       cacheRead: totals.cacheRead + count(usage.cacheReadTokens),
       cacheWrite: totals.cacheWrite + count(usage.cacheWriteTokens),
     });
+  }
+
+  /** Add one ChatGPT-plan call to the conversation's running estimate. Plans and runs still learn
+   *  that something without a dollar price was spent, because their ceilings are in dollars. */
+  private _recordChatGptUsage(credits: number | undefined): void {
+    const session = this._session;
+    if (!session) return;
+    const used = this._sessionChatGpt.get(session.sessionId) ?? { credits: 0, partial: false };
+    this._sessionChatGpt.set(session.sessionId, { credits: used.credits + (credits ?? 0), partial: used.partial || credits === undefined });
+    this._planning.recordSpendForSession(session.sessionId, undefined, true);
+    this.runs.service?.noteSpend(undefined, true);
+    this._postSessionRuntimeState();
   }
 
   private _recordSessionSpend(
@@ -2057,7 +2081,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       compress: async (messages) => {
         if (this._usesChatGpt(provider, settings)) {
           return compressHistory({ apiKey: "", model, provider,
-            generateText: (system, transcript, signal) => this._chatGptService().text(model, system, [{ role: "user", content: transcript }], signal),
+            generateText: (system, transcript, signal) => this._chatGptService().text(model, system, [{ role: "user", content: transcript }], signal, (usage) => this._recordAuxiliaryUsage(provider, model, usage)),
           }, messages);
         }
         // Resolve the live key on every pass: a key replaced during a long session
@@ -4478,15 +4502,18 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         // Priced under the provider and model that made the call: a lane may run on a different
         // provider or model than the chat, and the parent's price table would bill it wrongly.
         const cost = this._priceUsage(event, lane ? "subagent" : "chat");
+        const subscription = this._usesChatGpt(event.provider ?? s.provider, s);
         this._post({
           type: "stream_usage", id: turnId, inputTokens: event.inputTokens, outputTokens: event.outputTokens,
           cacheReadTokens: event.cacheReadTokens, cacheWriteTokens: event.cacheWriteTokens, contextLength: ctxLen,
-          costUsd: cost?.costUsd, costPartial: cost?.partial, ...laneMeta,
+          costUsd: cost?.costUsd, costPartial: cost?.partial,
+          ...(subscription ? { subscription } : {}), ...laneMeta,
         });
         // Post usage first: the webview accumulates this event, then the host runtime snapshot
         // confirms the same total. Reversing the order briefly double-counted the current call.
         this._recordSessionTokens(event);
-        this._recordSessionSpend(turnId, cost);
+        if (subscription) this._recordChatGptUsage(estimateChatGptCredits(event.model ?? this._providerSettings("openai", s).model, event, event.serviceTier));
+        else this._recordSessionSpend(turnId, cost);
         break;
       }
       case "runtime_state":

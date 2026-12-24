@@ -642,6 +642,7 @@ export function buildWorkspaceContextParts(snapshot: WorkspaceSnapshot): Workspa
   const stable = trim(sections.filter((entry) => isStableSection(entry.key)).flatMap((entry) => entry.lines));
   const live = trim(sections.filter((entry) => !isStableSection(entry.key)).flatMap((entry) => entry.lines));
   return {
+    sections: sections.map((entry) => ({ key: entry.key, text: trim(entry.lines).join("\n") })).filter((entry) => entry.text),
     combined: combined.length ? [...WORKSPACE_BLOCK_HEADER, ...combined].join("\n") : "",
     stable: stable.length
       ? ["# Workspace: repository and project state", "(Changes rarely, and is re-sent only when something in it changes. The live part arrives on the newest turn.)", "", ...stable].join("\n")
