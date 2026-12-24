@@ -113,6 +113,13 @@ function describeModule(source: string): Pick<LibraryItem, "about" | "exports"> 
   return { ...(about ? { about } : {}), exports: [...exports].slice(0, 16) };
 }
 
+let lastStamp = 0;
+/** The time, but never the same twice: a card's options are written within a millisecond of each
+ *  other, and "most recently touched" has to keep them in order. */
+function stamp(): string {
+  lastStamp = Math.max(Date.now(), lastStamp + 1);
+  return new Date(lastStamp).toISOString();
+}
 const isFile = (file: string): boolean => { try { return fs.statSync(file).isFile(); } catch { return false; } };
 const words = (value: unknown, limit: number): string | undefined => (typeof value === "string" && value.trim() ? value.trim().slice(0, limit) : undefined);
 
@@ -292,7 +299,7 @@ export class Library {
     const { content, code, mountCss: _css, src: _src, problem: _problem, expandHint: _hint, library: _library, ...how } = request.preview;
     const type = previewType(request.preview);
     const written = content ?? code ?? request.preview.html ?? "";
-    const now = new Date().toISOString();
+    const now = stamp();
     fs.mkdirSync(folder, { recursive: true });
     try {
       const files = ASSET_TYPES.has(type) ? this.takeAssets(folder, type, written) : [];
@@ -328,7 +335,7 @@ export class Library {
   }
 
   private write(name: string, item: ItemFile, created: boolean): SaveResult {
-    this.put(name, { ...item, updated: new Date().toISOString() });
+    this.put(name, { ...item, updated: stamp() });
     return { ok: true, item: this.read(name)!, created };
   }
 
@@ -417,7 +424,7 @@ export class Library {
     }
     const item = readItemFile(path.join(this.directory, name, ITEM_FILE));
     if (!item) return undefined;
-    const next = { ...item, choices: [choice, ...(item.choices ?? [])].slice(0, MAX_CHOICES), updated: new Date().toISOString() };
+    const next = { ...item, choices: [choice, ...(item.choices ?? [])].slice(0, MAX_CHOICES), updated: stamp() };
     this.put(name, next);
     items.set(name, next);
     return name;
@@ -485,8 +492,11 @@ function summarize(items: readonly LibraryItem[]): string {
   const chosen = items.filter((item) => item.kind !== "kit" && item.choices[0]?.outcome === "chosen");
   for (const item of chosen.slice(0, SUMMARY_CHOICES)) lines.push(`- ${item.name} [${item.kind}] ${quoted(item.title, 60)}. ${describeChoice(item.choices[0]!)}`);
   const said = new Set([...kits.slice(0, SUMMARY_KITS), ...chosen.slice(0, SUMMARY_CHOICES)]);
-  const rest = new Map<string, number>();
-  for (const item of items) if (!said.has(item)) rest.set(item.kind, (rest.get(item.kind) ?? 0) + 1);
-  if (rest.size) lines.push(`- ${said.size ? "Also" : "Kept"}: ${[...rest].map(([kind, count]) => `${count} ${kind}${count === 1 ? "" : "s"}`).join(", ")}. library_find lists them.`);
+  // In a fixed order: this text is in every request, and should only change when the library does.
+  const rest = LIBRARY_KINDS.flatMap((kind) => {
+    const count = items.filter((item) => item.kind === kind && !said.has(item)).length;
+    return count ? [`${count} ${kind}${count === 1 ? "" : "s"}`] : [];
+  });
+  if (rest.length) lines.push(`- ${said.size ? "Also" : "Kept"}: ${rest.join(", ")}. library_find lists them.`);
   return lines.join("\n");
 }

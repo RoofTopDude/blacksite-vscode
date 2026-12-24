@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeChoice, fillFromLibrary, kindOfPreview, Library, LIBRARY_DIR, summarizeLibrary, type LibraryChoice, type OfferedPreview } from "../../src/library/library.js";
 import type { QCardPreview } from "../../src/shared/questions.js";
 
@@ -92,6 +92,16 @@ describe("what the user decided", () => {
     expect(library.find({ chosen: true }).items.map(({ name }) => name)).toEqual(["search-filters-popover"]);
   });
 
+  it("lists a card's options as the card did, however quickly they were written", () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-24T10:00:00Z") });
+    try {
+      library.recordChoices(["Tabs", "Cards", "Rail", "Accordion"].map((title) => ({
+        preview: { type: "html", content: title }, title, choice: { question: "Which?", outcome: "passed", at: "2026-12-24T10:00:00.000Z" },
+      })));
+      expect(library.list().map(({ title }) => title)).toEqual(["Tabs", "Cards", "Rail", "Accordion"]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("gives a new version its own name instead of writing over the old one", () => {
     choose("Sidebar", "<b>1</b>", "passed");
     expect(choose("Sidebar", "<b>2</b>", "chosen")).toBe("search-filters-sidebar-2");
@@ -159,6 +169,14 @@ describe("finding and using it", () => {
       "- Also: 1 interface, 1 sound. library_find lists them.",
     ].join("\n"));
     expect(summarizeLibrary(path.join(root, "sfx"))).toBe("");
+  });
+
+  it("says the same thing whichever of two items was touched last", () => {
+    const before = summarizeLibrary(root);
+    library.save({ name: "door", about: "Iron on stone." });
+    expect(summarizeLibrary(root)).toBe(before);
+    library.save({ name: "hero", tags: ["home"] });
+    expect(summarizeLibrary(root)).toBe(before);
   });
 
   it("survives an item file somebody broke", () => {

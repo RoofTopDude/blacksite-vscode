@@ -3,9 +3,11 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## 2.1.0
+## 2.1.1
 
-Stable release. The agent can now build 3D scenes, animation, sound and 3D models with you, shot by
+Stable release, and the first of the 2.1 series: 2.1.0 was tagged but never published.
+
+The agent can now build 3D scenes, animation, sound and 3D models with you, shot by
 shot, and keeps what it made and what you chose in a library in your project. ChatGPT sign-in also
 uses less of your plan.
 
