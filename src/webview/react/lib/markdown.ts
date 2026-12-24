@@ -88,6 +88,12 @@ const AUTO_DETECT_LANGUAGES = [
  *  English reads worse than plain text — so an uncertain guess declines to highlight. */
 const AUTO_DETECT_MIN_RELEVANCE = 5;
 
+/** Unlabelled blocks longer than this are not language-guessed (one grammar pass per candidate). */
+const MAX_AUTO_DETECT_CHARS = 6_000;
+/** Labelled blocks longer than this are shown unhighlighted: one span per token adds up to a
+ *  very large DOM for a block nobody reads in the chat panel. */
+const MAX_HIGHLIGHT_CHARS = 60_000;
+
 interface DetectedCode { language: string; value: string }
 
 /* Detection runs for both the highlight callback and the fence rule (which needs the
@@ -104,6 +110,10 @@ const DETECTION_CACHE_LIMIT = 200;
  * finished reply, and those blocks would otherwise render as flat grey text.
  */
 function detectCode(code: string): DetectedCode | null {
+  // highlightAuto runs every candidate grammar over the whole block. A finished reply can hold
+  // several large unlabelled blocks, and all of them are scored in the one synchronous parse
+  // that draws it; past this size the guess is not worth ten full passes.
+  if (code.length > MAX_AUTO_DETECT_CHARS) return null;
   const cached = detectionCache.get(code);
   if (cached !== undefined) return cached;
   let detected: DetectedCode | null = null;
@@ -127,6 +137,7 @@ function createMarkdownEngine(): MarkdownIt {
     typographer: false,
     highlight(code: string, language: string): string {
       const lang = normalizeLanguage(language);
+      if (code.length > MAX_HIGHLIGHT_CHARS) return "";
       if (lang && hljs.getLanguage(lang)) {
         try { return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value; }
         catch { /* markdown-it safely escapes unsupported code below. */ }

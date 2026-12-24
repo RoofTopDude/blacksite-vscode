@@ -69,6 +69,42 @@
 }
 .md .cb-mermaid.is-failed > .cb-diagram::before { content: "Diagram could not be drawn\A"; font-family: var(--font-sans); font-weight: 600; }
 
+/* Held back (too large, or past the per-message count — see lib/mermaid.ts): the source stays
+   readable, with a Draw button for the diagram. */
+.md .cb-mermaid.is-deferred > pre { display: block; }
+.md .cb-mermaid.is-deferred > .cb-diagram { justify-content: space-between; gap: 10px; min-height: 0; color: var(--muted-foreground); font-size: var(--text-xs); border-bottom: 1px solid var(--border); }
+.md .cb-mermaid.is-deferred > .cb-diagram::before { content: none; }
+.md .cb-draw,
+.md-guard-draw {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 8px;
+  color: var(--foreground);
+  background: transparent;
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+.md .cb-draw:hover,
+.md-guard-draw:hover { background: rgba(255, 255, 255, 0.06); }
+.md .cb-draw:focus-visible,
+.md-guard-draw:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* A reply whose drawing took the window down last time (see lib/render-guard.ts). */
+.md-guard-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--s-warn, #d9a441) 40%, var(--border));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--s-warn, #d9a441) 7%, transparent);
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
 /* ── Charts (```chart) ─────────────────────────────────────────────────────
    The same block anatomy as a Mermaid diagram — drawn picture over a hidden source, with
    Source and Copy — drawn by lib/chart.ts. A chart is already sized to its panel, so there

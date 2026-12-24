@@ -64,8 +64,6 @@ export interface SchedulingGraph {
 }
 
 export interface SchedulerInputs {
-  /** Opt-in repair for explicit queues re-admitting tickets awaiting review or already closed. */
-  explicitQueueStatusGuard?: boolean;
   tickets: readonly Ticket[];
   spec: LoopQueueSpec;
   /** Per-ticket loop state, keyed by ticket id. Absent means untried. */
@@ -87,11 +85,11 @@ export interface SchedulerInputs {
 }
 
 /** Whether a ticket is in this loop's queue at all, before any readiness question. */
-export function matchesQueue(ticket: Ticket, spec: LoopQueueSpec, explicitQueueStatusGuard = false): boolean {
-  // Named tickets bypass selection filters (including backlog-only), but the opt-in guard
-  // releases them at the worker's terminal state: review. Only a human closes the ticket.
-  if (spec.ids.length) return spec.ids.includes(ticket.id)
-    && (!explicitQueueStatusGuard || (isOpenStatus(ticket.status) && ticket.status !== "review"));
+export function matchesQueue(ticket: Ticket, spec: LoopQueueSpec): boolean {
+  // Named tickets bypass the selection filters (including backlog-only) but leave the queue at the
+  // worker's terminal state, review: without that, a finished ticket is dispatched again. Only a
+  // human closes it, and reopening it puts it back.
+  if (spec.ids.length) return spec.ids.includes(ticket.id) && isOpenStatus(ticket.status) && ticket.status !== "review";
 
   if (!isOpenStatus(ticket.status)) return false;
   if (spec.statuses.length && !spec.statuses.includes(ticket.status)) return false;
@@ -190,7 +188,7 @@ export function computeReadySet(inputs: SchedulerInputs): SchedulerResult {
   const { tickets, spec, state, inFlight, indexedFiles } = inputs;
   const maxAttempts = inputs.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
 
-  const inQueue = tickets.filter((ticket) => matchesQueue(ticket, spec, inputs.explicitQueueStatusGuard) || loopRetains(ticket, state));
+  const inQueue = tickets.filter((ticket) => matchesQueue(ticket, spec) || loopRetains(ticket, state));
   const byId = new Map(tickets.map((ticket) => [ticket.id, ticket] as const));
 
   // rankTickets only ranks open tickets and already scores blocked ones last; the ordering it
@@ -280,7 +278,7 @@ export function computeGraphReadySet(inputs: SchedulerInputs, graph: SchedulingG
   const { tickets, spec, state, inFlight, indexedFiles } = inputs;
   const maxAttempts = inputs.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
   const byId = new Map(tickets.map((ticket) => [ticket.id, ticket] as const));
-  const inQueue = tickets.filter((ticket) => matchesQueue(ticket, spec, inputs.explicitQueueStatusGuard) || loopRetains(ticket, state));
+  const inQueue = tickets.filter((ticket) => matchesQueue(ticket, spec) || loopRetains(ticket, state));
   const ranked = new Map(rankTickets(tickets, inputs.now).map((entry) => [entry.ticket.id, entry] as const));
   const critical = graph.criticalPath();
   const resolver = createTerritoryResolver(indexedFiles);

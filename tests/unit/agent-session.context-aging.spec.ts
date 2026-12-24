@@ -154,13 +154,13 @@ describe("history budget", () => {
   it("brings the compaction line forward, and only forward", () => {
     const window = 200_000;
     const make = (budget: number) => session(transport([]), { historyBudgetTokens: budget }, { contextLength: window }) as unknown as {
-      _compactionThresholdTokens(): number; _compactionFillPct(): number; _contextFillLabel(pct: number): string; _lastInputTokens: number;
+      _compactionThresholdTokens(): number; _compactionFillPct(): number; _contextFillLabel(pct: number): string; _recordUsage(usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }): void;
     };
     const none = make(0);
     expect(none._compactionThresholdTokens()).toBe(120_000);
     const budgeted = make(50_000);
     expect(budgeted._compactionThresholdTokens()).toBe(50_000);
-    budgeted._lastInputTokens = 50_000;
+    budgeted._recordUsage({ inputTokens: 50_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
     // 25% of the window, but at the budget: reads as the 60% trigger.
     expect(budgeted._compactionFillPct()).toBe(60);
     expect(budgeted._contextFillLabel(60)).toContain("50k history budget");

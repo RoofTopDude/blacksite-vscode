@@ -7,9 +7,11 @@ import { activityColor, cssColor } from "@/lib/graph/colors";
 import { baseName, traceKindVerb, type GraphViewState } from "@/lib/graph/view-model";
 import type { LiveActivity } from "@/lib/graph/protocol";
 import { useLiveClock } from "@/lib/use-live-clock";
-import { ChevronDown, ChevronRight, Download, Keyboard, X } from "lucide-react";
+import { ChevronRight, Download, Keyboard, X } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { compactDuration } from "./shared";
 import { MapButton, MapIconButton, MapKbd } from "./ui";
+import { Unfold } from "@/components/ui/unfold";
 
 export const SHORTCUTS: Array<[string, string]> = [
   ["Drag", "Pan the map"],
@@ -145,31 +147,25 @@ export function HelpChip({ open, onToggle }: { open: boolean; onToggle: () => vo
           ))}
         </div>
       )}
-      <button type="button" className="map-help-toggle" onClick={onToggle} title="Keyboard shortcuts (?)" aria-expanded={open}>
+      <button type="button" className="map-help-toggle" onClick={onToggle} title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" aria-expanded={open}>
         <Keyboard className="size-3.5" aria-hidden />
-        {open ? "Hide keys" : "Keys"}
       </button>
     </div>
   );
 }
 
-export function capacityWarning(view: GraphViewState): string {
+/** What a limit is keeping off the map, in a few words, or null when it is all there. */
+export function capacityNotice(view: GraphViewState): string | null {
+  if (!view.truncated) return null;
   const parts: string[] = [];
-  if (view.indexedTruncated) parts.push(`indexed cap reached (${view.indexedFileCount.toLocaleString()} files scanned)`);
-  if (view.renderedTruncated) parts.push(`render cap reached (${view.renderedNodeCount.toLocaleString()} stars shown)`);
+  if (view.indexedTruncated) parts.push(`indexing stopped at ${view.indexedFileCount.toLocaleString()} files`);
+  if (view.renderedTruncated) parts.push(`${view.renderedNodeCount.toLocaleString()} of ${view.indexedFileCount.toLocaleString()} drawn`);
   if (view.relationshipTruncated) {
-    // relationshipTruncated also fires when the *candidate* provider/consumer/
-    // event/data pool was capped before cross-matching even ran (e.g. every
-    // call site belongs to one service, so nothing crosses services) — in
-    // that case relationshipEdgeCount can be 0, and "0 edges shown" would
-    // read as nonsensical rather than as the capacity notice it's meant to be.
-    parts.push(
-      view.relationshipEdgeCount > 0
-        ? `relationship cap reached (${view.relationshipEdgeCount.toLocaleString()} edges shown)`
-        : "relationship detection capped (too many API/event/data call sites to fully cross-match)",
-    );
+    // Also set when the candidates were cut before any were matched, and then there are no links
+    // to count: "0 shown" would read as nonsense.
+    parts.push(view.relationshipEdgeCount > 0 ? `first ${view.relationshipEdgeCount.toLocaleString()} service links` : "too many call sites to match them all");
   }
-  return parts.length ? parts.join(" · ") : `Large workspace · showing ${view.nodes.length.toLocaleString()} files sampled across every folder`;
+  return parts.join(" · ") || `a sample of ${view.nodes.length.toLocaleString()} files drawn`;
 }
 
 /** Human labels so the onboarding panel reads in plain language, not lang codes
@@ -235,12 +231,12 @@ export function LspDiagnostics({ view }: { view: GraphViewState }) {
     <div className="map-panel map-card map-lsp-panel pointer-events-auto absolute left-3 w-[min(300px,calc(100%-24px))] !p-0" data-map-region="lsp">
       <div className="flex items-center gap-1 py-1 pl-3 pr-1">
         <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-semibold text-[color:var(--map-text)]" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          {open ? <ChevronDown className="size-3.5 text-[color:var(--map-text-3)]" aria-hidden /> : <ChevronRight className="size-3.5 text-[color:var(--map-text-3)]" aria-hidden />}
+          <ChevronRight className={cn("disclosure size-3.5 text-[color:var(--map-text-3)]", open && "rotate-90")} aria-hidden />
           <span className="truncate">Light up more relationships</span>
         </button>
         <MapIconButton icon={X} label="Dismiss" onClick={() => setDismissed(true)} />
       </div>
-      {open && (
+      <Unfold open={open}>
         <div className="flex flex-col gap-2 border-t border-[color:var(--map-line)] px-3 pb-3 pt-2">
           {limited.length > 0 && (
             <>
@@ -292,7 +288,7 @@ export function LspDiagnostics({ view }: { view: GraphViewState }) {
             </div>
           )}
         </div>
-      )}
+      </Unfold>
     </div>
   );
 }

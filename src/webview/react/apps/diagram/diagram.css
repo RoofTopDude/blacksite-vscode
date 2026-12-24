@@ -33,7 +33,7 @@
   height: 44px;
   padding: 0 10px 0 12px;
   border-bottom: 1px solid var(--border);
-  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.025), transparent), var(--background);
+  background: var(--background);
   flex-shrink: 0;
   z-index: 2;
 }
@@ -56,7 +56,7 @@
 .dv-badge {
   margin-left: 6px;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -156,7 +156,7 @@
 }
 .dv-zoom-level:hover:not(:disabled) { background: var(--dv-hover); }
 .dv-zoom-level:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.dv-one-to-one { font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
+.dv-one-to-one { font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
 
 .dv-minimap {
   position: absolute;
@@ -285,7 +285,7 @@
   padding: 0 6px 0 12px;
   border-bottom: 1px solid var(--border);
 }
-.dv-source-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--muted-foreground); text-transform: uppercase; }
+.dv-source-title { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
 .dv-editor { position: relative; display: flex; flex: 1; min-height: 0; background: #0d0d0f; }
 .dv-gutter {
   padding: 10px 8px 10px 10px;
@@ -299,7 +299,7 @@
   user-select: none;
   border-right: 1px solid rgba(255, 255, 255, 0.05);
 }
-.dv-gutter .is-error { color: var(--s-err); font-weight: 700; }
+.dv-gutter .is-error { color: var(--s-err); font-weight: 600; }
 .dv-textarea {
   flex: 1;
   min-width: 0;

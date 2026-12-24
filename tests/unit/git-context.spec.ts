@@ -33,8 +33,8 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 describe("git context workflow", () => {
-  it("returns base-aware local and remote PR context in one bounded result", () => {
-    const result = handleGitOp(root, { op: "context", base: "trunk" }, process.env) as {
+  it("returns base-aware local and remote PR context in one bounded result", async () => {
+    const result = await handleGitOp(root, { op: "context", base: "trunk" }, process.env) as {
       ok: boolean;
       data: any;
     };
@@ -49,12 +49,12 @@ describe("git context workflow", () => {
     expect(result.data.pullRequestTemplate).toMatchObject({ path: ".github/pull_request_template.md" });
   });
 
-  it("discovers the conventional pull-request template directory", () => {
+  it("discovers the conventional pull-request template directory", async () => {
     fs.rmSync(path.join(root, ".github", "pull_request_template.md"));
     fs.mkdirSync(path.join(root, ".github", "PULL_REQUEST_TEMPLATE"));
     fs.writeFileSync(path.join(root, ".github", "PULL_REQUEST_TEMPLATE", "feature.md"), "## Feature checklist\n", "utf8");
 
-    const result = handleGitOp(root, { op: "context", base: "trunk" }, process.env) as { data: any };
+    const result = await handleGitOp(root, { op: "context", base: "trunk" }, process.env) as { data: any };
 
     expect(result.data.pullRequestTemplate).toMatchObject({ path: ".github/PULL_REQUEST_TEMPLATE/feature.md" });
   });

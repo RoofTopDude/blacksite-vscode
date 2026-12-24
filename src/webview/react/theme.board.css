@@ -25,9 +25,7 @@
 .board-root {
   container-name: relay-tickets;
   container-type: inline-size;
-  background:
-    radial-gradient(circle at 50% -8%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 38%),
-    var(--background);
+  background: var(--background);
 }
 
 .board-split { min-width: 0; }
@@ -95,7 +93,7 @@
   transition: background-color var(--dur-1) var(--ease-out);
 }
 .board-column-toggle:hover { background: rgba(255, 255, 255, 0.05); }
-.board-column-title { color: var(--foreground); font-size: var(--text-sm); font-weight: 650; }
+.board-column-title { color: var(--foreground); font-size: var(--text-sm); font-weight: 600; }
 .board-column-count {
   color: var(--muted-foreground);
   font-family: var(--font-mono);

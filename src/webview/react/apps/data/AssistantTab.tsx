@@ -56,7 +56,7 @@ export function AssistantTab() {
                     <pre className="mt-2 overflow-auto rounded-md bg-black/25 p-2 font-mono text-sm text-foreground">{entry.sql}</pre>
                     <div className="mt-1.5 flex items-center gap-2">
                       {entry.safety && (
-                        <span className="rounded-full px-2 py-px font-mono text-xs" style={safetyStyle(entry.safety)}>
+                        <span className="rounded-[4px] px-2 py-px font-mono text-xs" style={safetyStyle(entry.safety)}>
                           {entry.safety}{entry.needsConfirmation ? " · needs confirmation" : ""}
                         </span>
                       )}

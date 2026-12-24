@@ -2,7 +2,8 @@ export const StatusBarAlignment = { Left: 1, Right: 2 } as const;
 export const ProgressLocation = { Notification: 15, Window: 10, SourceControl: 1 } as const;
 export const createdStatusBarItems: Array<{ text: string; command?: string; shown: boolean; disposed: boolean }> = [];
 export const window = {
-  withProgress: async <T>(_options: unknown, task: (progress: { report: (value: unknown) => void }) => Promise<T>): Promise<T> => task({ report: () => undefined }),
+  withProgress: async <T>(_options: unknown, task: (progress: { report: (value: unknown) => void }, token: { isCancellationRequested: boolean; onCancellationRequested: () => { dispose: () => void } }) => Promise<T>): Promise<T> =>
+    task({ report: () => undefined }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) }),
   createStatusBarItem: (..._args: unknown[]) => {
     const item = { text: "", tooltip: undefined as unknown, command: undefined as string | undefined, shown: false, disposed: false, show() { this.shown = true; }, hide() { this.shown = false; }, dispose() { this.disposed = true; } };
     createdStatusBarItems.push(item);
@@ -193,6 +194,10 @@ export const env = {
 
 export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 } as const;
 export const DiagnosticTag = { Unnecessary: 1, Deprecated: 2 } as const;
+export const SymbolKind = {
+  File: 0, Module: 1, Namespace: 2, Package: 3, Class: 4, Method: 5, Property: 6, Field: 7, Constructor: 8, Enum: 9,
+  Interface: 10, Function: 11, Variable: 12, Constant: 13, Struct: 22,
+} as const;
 export const InlayHintKind = { Type: 1, Parameter: 2 } as const;
 
 function comparePosition(a: Position, b: Position): number {

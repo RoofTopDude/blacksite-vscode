@@ -11,9 +11,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Columns3, List, Plus, RefreshCw, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { PanelHeader } from "@/components/PanelHeader";
+import { Columns3, Keyboard, List, Plus, RefreshCw, X } from "lucide-react";
+import { PageActions } from "@/components/PanelHeader";
 import { post, readUiState, writeUiState } from "@/lib/bridge";
 import { cn } from "@/lib/utils";
 import { FilterBar } from "../tickets/FilterBar";
@@ -33,6 +32,8 @@ type View = "board" | "list";
  *  that grows forever stops being a column and starts being a scroll. */
 const COLLAPSED_BY_DEFAULT: TicketStatus[] = ["done", "cancelled"];
 const DONE_WINDOW = 15;
+
+const KEYS = "J and K move, Enter opens, [ and ] advance, 1 to 4 set the priority, C files a ticket, / searches. Cards can also be dragged between columns.";
 
 export function BoardApp() {
   const surface = useTicketSurface("board.filters");
@@ -96,44 +97,31 @@ export function BoardApp() {
 
   return (
     <div className="board-root flex h-full flex-col overflow-hidden">
-      <header className="board-header living-panel-header shrink-0 border-b border-border px-4 pb-2 pt-3">
-        <PanelHeader
-          eyebrow="Work queue"
-          title="Board"
-          sub={<>Drag between columns, or use <kbd>j</kbd><kbd>k</kbd> to move, <kbd>↵</kbd> to open, <kbd>[</kbd><kbd>]</kbd> to advance, <kbd>1</kbd>–<kbd>4</kbd> for priority, <kbd>c</kbd> to file, <kbd>/</kbd> to search.</>}
-          status={{ label: `${counts.open} open`, tone: counts.open ? "ok" : "idle", pulse: counts.triage > 0 }}
-          actions={
-            <>
-              <div className="view-toggle" role="group" aria-label="Layout">
-                <button
-                  type="button"
-                  className={cn("view-toggle-item", view === "board" && "is-active")}
-                  aria-pressed={view === "board"}
-                  title="Columns"
-                  onClick={() => setViewPersisted("board")}
-                >
-                  <Columns3 className="size-3" />
-                </button>
-                <button
-                  type="button"
-                  className={cn("view-toggle-item", view === "list" && "is-active")}
-                  aria-pressed={view === "list"}
-                  title="List"
-                  onClick={() => setViewPersisted("list")}
-                >
-                  <List className="size-3" />
-                </button>
-              </div>
-              <Button size="icon-xs" variant="ghost" title="Refresh" onClick={() => post({ type: "refresh" })}>
-                <RefreshCw className="size-3" />
-              </Button>
-              <Button size="xs" onClick={() => openCreate()}>
-                <Plus className="size-3" /> New
-              </Button>
-            </>
-          }
-        />
-      </header>
+      <PageActions status={{ label: `${counts.open} open`, tone: counts.open ? "ok" : "idle", pulse: counts.triage > 0 }}>
+        <span className="workspace-action" tabIndex={0} role="img" aria-label="Keyboard shortcuts" title={KEYS}><Keyboard /></span>
+        <div className="view-toggle" role="group" aria-label="Layout">
+          <button
+            type="button"
+            className={cn("view-toggle-item", view === "board" && "is-active")}
+            aria-pressed={view === "board"}
+            title="Columns"
+            onClick={() => setViewPersisted("board")}
+          >
+            <Columns3 className="size-3" />
+          </button>
+          <button
+            type="button"
+            className={cn("view-toggle-item", view === "list" && "is-active")}
+            aria-pressed={view === "list"}
+            title="List"
+            onClick={() => setViewPersisted("list")}
+          >
+            <List className="size-3" />
+          </button>
+        </div>
+        <button type="button" className="workspace-action" title="Refresh" aria-label="Refresh tickets" onClick={() => post({ type: "refresh" })}><RefreshCw /></button>
+        <button type="button" className="workspace-action" title="New ticket (c)" aria-label="New ticket" onClick={() => openCreate()}><Plus /></button>
+      </PageActions>
 
       <FilterBar
         filters={filters}

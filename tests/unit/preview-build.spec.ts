@@ -351,7 +351,8 @@ describe("buildCodePreview", () => {
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/4 MB sandbox budget/i);
     expect(result.error).toMatch(/renderer memory/i);
-  });
+    // Bundling 4 MB is real work, and slower still beside the rest of the suite.
+  }, 20_000);
 });
 
 describe("preview builds in a project without React", () => {

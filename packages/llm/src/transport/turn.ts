@@ -229,7 +229,7 @@ export class ProviderTurnRunner {
         activity("retrying", `${options.label}: retrying in ${formatDelay(delayMs)} (attempt ${attempt + 2}/${policy.maxAttempts})`);
         sink.emit({
           type: "notice",
-          level: "warn",
+          level: "info",
           message: `${options.label} request failed (${reason}) — discarding any partial response and retrying in ${formatDelay(delayMs)} (attempt ${attempt + 2}/${policy.maxAttempts})…`,
         });
         await interruptibleSleep(delayMs, options.signal);

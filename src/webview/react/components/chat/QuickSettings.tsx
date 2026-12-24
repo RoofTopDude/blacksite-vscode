@@ -1,8 +1,7 @@
 import { Popover } from "radix-ui";
-import { Button } from "@/components/ui/button";
 import { SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Zap, ChevronDown, Check } from "lucide-react";
+import { ChevronDown, Check } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
@@ -18,41 +17,29 @@ import {
   isReasoningModel,
   modelShortLabel,
   selectedModelInfo,
-  subscriptionReasoningEffort,
   supportedReasoningEfforts,
 } from "@/components/settings/helpers";
 import { resolveThinkingMode } from "@blacksite-agent/llm";
 
-// ── Chip ───────────────────────────────────────────────────────────────────────
-
-function Chip({
-  active,
-  onClick,
-  children,
-  title,
-  className,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
+/** A short row of choices, one of them current. */
+function Choices<T extends string | number>({ label, title, value, options, onChange }: {
+  label: string;
   title?: string;
-  className?: string;
+  value: T;
+  options: ReadonlyArray<{ value: T; label: string; title?: string }>;
+  onChange: (value: T) => void;
 }) {
   return (
-    <button
-      type="button"
-      title={title}
-      onClick={onClick}
-      className={cn(
-        "lift flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium",
-        active
-          ? "chip-active border-primary/50 bg-primary/15 text-primary"
-          : "border-border text-muted-foreground hover:border-border/60 hover:text-foreground",
-        className,
-      )}
-    >
-      {children}
-    </button>
+    <div title={title}>
+      <div className="pb-1 text-xs text-muted-foreground">{label}</div>
+      <div className="workspace-segmented w-full flex-wrap" role="radiogroup" aria-label={label}>
+        {options.map((option) => (
+          <button key={option.value} type="button" role="radio" aria-checked={option.value === value} title={option.title} onClick={() => onChange(option.value)} className={cn("flex-1", option.value === value && "is-on")}>
+            {option.label}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -87,22 +74,19 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
   const showTemperature = !subscription && !(provider === "openai" && reasoning);
   const thinking = ps.thinking ?? { enabled: false, budgetTokens: 10000 };
 
-  const [tempOpen, setTempOpen] = useState(false);
-  const tempRef = useRef<HTMLDivElement>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
   const modelRef = useRef<HTMLDivElement>(null);
 
-  // Close popovers when clicking outside
+  // Close the model list when clicking outside
   useEffect(() => {
-    if (!tempOpen && !modelOpen) return;
+    if (!modelOpen) return;
     function onDown(e: MouseEvent) {
-      if (tempOpen && !tempRef.current?.contains(e.target as Node)) setTempOpen(false);
-      if (modelOpen && !modelRef.current?.contains(e.target as Node)) setModelOpen(false);
+      if (!modelRef.current?.contains(e.target as Node)) setModelOpen(false);
     }
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [tempOpen, modelOpen]);
+  }, [modelOpen]);
 
   // The switcher is live data — refresh the catalog every time it opens (TTL-guarded
   // in the store; the cached list stays rendered while the refresh runs).
@@ -118,19 +102,12 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
   }, [store.allModels, modelFilter]);
 
   return (
-    <div className="composer-controls flex flex-wrap items-center gap-1">
-
-      {/* ── Model switcher ── */}
-      <div className="relative" ref={modelRef}>
-        <Chip
-          active={modelOpen}
-          title={`Model: ${ps.model}`}
-          onClick={() => { setModelOpen((v) => !v); setModelFilter(""); }}
-          className="max-w-[150px]"
-        >
+    <>
+      <div className="relative min-w-0" ref={modelRef}>
+        <button type="button" className="composer-choice" aria-expanded={modelOpen} title={`Model: ${ps.model}`} onClick={() => { setModelOpen((v) => !v); setModelFilter(""); }}>
           <span className="truncate">{modelShortLabel(modelInfo ?? ps.model)}</span>
-          <ChevronDown className="size-2.5 shrink-0 opacity-70" />
-        </Chip>
+          <ChevronDown className="size-3 shrink-0 opacity-70" />
+        </button>
 
         {modelOpen && (
           <div className="menu-pop absolute bottom-full left-0 z-30 mb-1.5 w-64 rounded-lg border border-border bg-popover p-1.5" style={{ "--pop-origin": "bottom left" } as React.CSSProperties}>
@@ -179,149 +156,68 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
         )}
       </div>
 
-      {/* ── Temperature (hidden where the model ignores sampling params) ── */}
       {children}
-      {!subscription && <Popover.Root>
-        <Popover.Trigger asChild><Button variant="ghost" size="icon-sm" title="Generation settings" aria-label="Generation settings"><SlidersHorizontal /></Button></Popover.Trigger>
-        <Popover.Portal><Popover.Content className="workspace-popover generation-popover" side="top" align="end" sideOffset={8} collisionPadding={8} aria-label="Generation settings">
-          <div className="workspace-menu-heading">Generation settings</div>
-          <div className="flex flex-wrap items-center gap-2">
-      {showTemperature && (
-      <div className="relative" ref={tempRef}>
-        <Chip
-          active={tempOpen}
-          title="Temperature"
-          onClick={() => setTempOpen((v) => !v)}
-        >
-          T {(ps.temperature ?? 1).toFixed(2)}
-        </Chip>
 
-        {tempOpen && (
-          <div className="mt-2 w-full rounded-lg border border-border bg-popover p-2.5" style={{ "--pop-origin": "bottom left" } as React.CSSProperties}>
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Temperature
-            </div>
-            <div className="flex items-center gap-2">
-              <Slider
-                min={0} max={2} step={0.05}
-                value={[ps.temperature ?? 1]}
-                onValueChange={(v) => actions.setTemperature(provider, v[0] ?? 1)}
-                className="flex-1"
-              />
-              <span className="w-8 shrink-0 text-right font-mono text-sm tabular-nums text-foreground">
-                {(ps.temperature ?? 1).toFixed(2)}
-              </span>
-            </div>
-            <div className="mt-1.5 flex gap-1">
-              {[0, 0.3, 0.7, 1.0, 1.3, 1.7].map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => actions.setTemperature(provider, t)}
-                  className={cn(
-                    "flex-1 rounded py-0.5 text-2xs font-medium transition-colors",
-                    Math.abs((ps.temperature ?? 1) - t) < 0.01
-                      ? "bg-primary/20 text-primary"
-                      : "text-muted-foreground hover:bg-white/[0.05] hover:text-foreground",
-                  )}
-                >
-                  {t.toFixed(1)}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-      )}
-
-      {/* ── Extended Thinking (Anthropic / Bedrock) ── */}
-      {supportsThinking && thinkingProvider && (
-        <>
-          <Chip
-            active={thinking.enabled}
-            title={thinking.enabled ? "Extended thinking on — click to disable" : "Enable extended thinking"}
-            onClick={() => actions.setThinking(provider, !thinking.enabled, thinking.budgetTokens || 10000)}
-          >
-            <Zap className="size-2.5" />
-            {thinking.enabled ? fmtK(thinking.budgetTokens || 10000) : "Thinking"}
-          </Chip>
-
-          {thinking.enabled && BUDGETS.map((b) => (
-            <Chip
-              key={b}
-              active={(thinking.budgetTokens || 10000) === b}
-              title={`Thinking budget: ${fmtK(b)} tokens`}
-              onClick={() => actions.setThinking(provider, true, b)}
-            >
-              {fmtK(b)}
-            </Chip>
-          ))}
-        </>
-      )}
-
-      {/* ── Reasoning Effort (OpenAI) — rungs follow the selected model family ── */}
-      {reasoning && provider === "openai" && (
-        <div
-          className="flex items-center gap-px rounded-full border border-border bg-white/[0.02] px-0.5 py-0.5"
-          title="Reasoning effort"
-        >
-          {supportedReasoningEfforts(ps.model, subscription ? modelInfo : null).map((e) => (
-            <button
-              key={e}
-              type="button"
-              onClick={() => actions.setReasoningEffort(provider, e)}
-              className={cn(
-                "rounded-full px-2 py-0.5 text-2xs font-medium transition-colors",
-                (subscription ? subscriptionReasoningEffort(settings, modelInfo) : effectiveReasoningEffort(ps.model, ps.reasoningEffort)) === e
-                  ? "bg-primary/20 text-primary"
-                  : "text-muted-foreground hover:text-foreground",
+      {!subscription && (
+        <Popover.Root>
+          <Popover.Trigger asChild>
+            <button type="button" className="icon-button size-7" title="Generation settings" aria-label="Generation settings"><SlidersHorizontal className="size-3.5" /></button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content className="workspace-popover generation-popover" side="top" align="end" sideOffset={8} collisionPadding={8} aria-label="Generation settings">
+              {/* Hidden where the model ignores sampling parameters. */}
+              {showTemperature && (
+                <div>
+                  <div className="flex items-baseline justify-between pb-1.5 text-xs">
+                    <span className="text-muted-foreground">Temperature</span>
+                    <span className="tabular-nums text-foreground">{(ps.temperature ?? 1).toFixed(2)}</span>
+                  </div>
+                  <Slider min={0} max={2} step={0.05} value={[ps.temperature ?? 1]} onValueChange={(v) => actions.setTemperature(provider, v[0] ?? 1)} aria-label="Temperature" />
+                </div>
               )}
-            >
-              {EFFORT_LABELS[e].chip}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* ── Reasoning Effort (OpenRouter, non-Claude reasoning models) ── */}
-      {orReasoning && (
-        <div
-          className="flex items-center gap-px rounded-full border border-border bg-white/[0.02] px-0.5 py-0.5"
-          title="Reasoning effort — sent via OpenRouter's unified reasoning parameter; Off sends nothing"
-        >
-          {OPENROUTER_EFFORTS.map((e) => (
-            <button
-              key={e}
-              type="button"
-              onClick={() => actions.setReasoningEffort(provider, e)}
-              className={cn(
-                "rounded-full px-2 py-0.5 text-2xs font-medium transition-colors",
-                effectiveOpenRouterEffort(ps.reasoningEffort) === e
-                  ? "bg-primary/20 text-primary"
-                  : "text-muted-foreground hover:text-foreground",
+              {supportsThinking && thinkingProvider && (
+                <Choices
+                  label="Thinking"
+                  title="How many tokens the model may spend thinking before it answers"
+                  value={thinking.enabled ? thinking.budgetTokens || 10000 : 0}
+                  options={[{ value: 0, label: "Off" }, ...BUDGETS.map((budget) => ({ value: budget, label: fmtK(budget) }))]}
+                  onChange={(budget) => actions.setThinking(provider, budget > 0, budget || thinking.budgetTokens || 10000)}
+                />
               )}
-            >
-              {EFFORT_LABELS[e].chip}
-            </button>
-          ))}
-        </div>
+              {/* The rungs follow the selected model family. */}
+              {reasoning && provider === "openai" && (
+                <Choices
+                  label="Reasoning effort"
+                  value={effectiveReasoningEffort(ps.model, ps.reasoningEffort)}
+                  options={supportedReasoningEfforts(ps.model, null).map((effort) => ({ value: effort, label: EFFORT_LABELS[effort].chip }))}
+                  onChange={(effort) => actions.setReasoningEffort(provider, effort)}
+                />
+              )}
+              {orReasoning && (
+                <Choices
+                  label="Reasoning effort"
+                  title="Sent through OpenRouter's reasoning parameter. Off sends nothing."
+                  value={effectiveOpenRouterEffort(ps.reasoningEffort)}
+                  options={OPENROUTER_EFFORTS.map((effort) => ({ value: effort, label: EFFORT_LABELS[effort].chip }))}
+                  onChange={(effort) => actions.setReasoningEffort(provider, effort)}
+                />
+              )}
+              {provider === "openai" && (
+                <Choices
+                  label="Service tier"
+                  value={(ps.serviceTier ?? "auto") === "flex" ? "flex" : "auto"}
+                  options={[
+                    { value: "auto", label: "Standard" },
+                    { value: "flex", label: "Flex", title: "About half the price of Standard, for slower, queued responses. Limited model availability: a turn falls back to Standard when Flex can't serve it." },
+                  ]}
+                  onChange={(tier) => actions.setServiceTier(provider, tier === "flex" ? "flex" : "auto")}
+                />
+              )}
+              <button type="button" className="text-action self-start" onClick={() => actions.setView("settings")}>All settings</button>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       )}
-
-      {/* ── Service tier (OpenAI) — quick flex toggle for cost-conscious runs ── */}
-      {provider === "openai" && (
-        <Chip
-          active={(ps.serviceTier ?? "auto") === "flex"}
-          title="Flex tier: batch-API pricing (roughly half of Standard) in exchange for slower, queued responses. Beta, with limited model availability — a turn automatically retries at Standard, just for that turn, if Flex is unavailable or unsupported for the selected model."
-          onClick={() => actions.setServiceTier(provider, (ps.serviceTier ?? "auto") === "flex" ? "auto" : "flex")}
-        >
-          <Zap className="size-2.5" /> Flex
-        </Chip>
-      )}
-
-          </div>
-          <Button variant="ghost" size="sm" onClick={() => actions.setView("settings")}>All settings</Button>
-        </Popover.Content></Popover.Portal>
-      </Popover.Root>}
-    </div>
+    </>
   );
 }

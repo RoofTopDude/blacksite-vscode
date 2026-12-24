@@ -176,6 +176,6 @@ describe("AgentSession — disabled-tool dispatch gate and live updates", () => 
 
     expect(questionCardProvider).not.toHaveBeenCalled();
     expect(events.some((event) => event.type === "question_card_pending" && event.toolCallId === "q-invalid")).toBe(false);
-    expect(toolResult(events, "q-invalid")).toMatchObject({ ok: false, summary: expect.stringMatching(/needs between 1 and 4 options/i) });
+    expect(toolResult(events, "q-invalid")).toMatchObject({ ok: false, summary: expect.stringMatching(/has no options to choose from/i) });
   });
 });

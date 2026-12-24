@@ -133,6 +133,54 @@ export function renderMermaid(source: string, options: RenderOptions = {}): Prom
   return result;
 }
 
+/* Mermaid lays a diagram out on the panel's own thread, inside the window's renderer process. The
+   finished reply is when every diagram in it gets laid out, so the work is bounded there: diagrams
+   are drawn one after another with a painted frame between them, only the first few of a message
+   are drawn without being asked, and an unusually large source waits for a click. */
+
+/** Diagrams drawn without being asked, per piece of Markdown. */
+export const MAX_AUTO_DIAGRAMS = 6;
+/** Sources longer than this wait for a click (Mermaid's own hard limit is 50,000). */
+export const MAX_PANEL_DIAGRAM_CHARS = 20_000;
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame !== "function") { setTimeout(resolve, 0); return; }
+    requestAnimationFrame(() => resolve());
+  });
+}
+
+/** Leave a block undrawn with a reason and a Draw button (handled by the Markdown component). */
+function deferBlock(block: HTMLElement, target: HTMLElement, reason: string): void {
+  target.textContent = "";
+  const text = document.createElement("span");
+  text.textContent = reason;
+  const draw = document.createElement("button");
+  draw.type = "button";
+  draw.className = "cb-draw";
+  draw.textContent = "Draw";
+  target.append(text, draw);
+  target.removeAttribute("title");
+  block.classList.add("is-deferred");
+  block.classList.remove("is-rendered", "is-failed");
+}
+
+/** Draw a message's diagrams in order, one at a time, yielding a frame between each. */
+export async function renderMermaidBlocks(blocks: readonly HTMLElement[], isCurrent: () => boolean): Promise<void> {
+  for (let index = 0; index < blocks.length; index++) {
+    if (!isCurrent()) return;
+    const block = blocks[index]!;
+    if (index >= MAX_AUTO_DIAGRAMS) {
+      const target = block.querySelector<HTMLElement>(":scope > .cb-diagram");
+      if (target) deferBlock(block, target, `This message has ${blocks.length} diagrams; the first ${MAX_AUTO_DIAGRAMS} were drawn.`);
+      continue;
+    }
+    await nextFrame();
+    if (!isCurrent()) return;
+    await renderMermaidBlock(block, isCurrent);
+  }
+}
+
 /** Below this, a wide diagram scrolls sideways instead of shrinking further. Mermaid lays
  *  text out at 14px, so 0.75 keeps labels at roughly the size of the panel's small text. */
 const MIN_DIAGRAM_SCALE = 0.75;
@@ -155,10 +203,21 @@ export function mermaidBlockSource(block: Element): string {
  * the `pre > code` beneath the diagram, which is what Copy, Open, and the Source toggle read,
  * and what the block falls back to showing when the diagram cannot be drawn.
  */
-export async function renderMermaidBlock(block: HTMLElement, isCurrent: () => boolean): Promise<void> {
+export async function renderMermaidBlock(
+  block: HTMLElement,
+  isCurrent: () => boolean,
+  options: { force?: boolean } = {},
+): Promise<void> {
   const source = mermaidBlockSource(block);
   const target = block.querySelector<HTMLElement>(":scope > .cb-diagram");
   if (!target) return;
+
+  if (!options.force && source.length > MAX_PANEL_DIAGRAM_CHARS) {
+    deferBlock(block, target, `This diagram is large (${Math.round(source.length / 1000)}k characters), so it was not drawn automatically.`);
+    return;
+  }
+  block.classList.remove("is-deferred");
+  target.textContent = "";
 
   const result = source.trim()
     ? await renderMermaid(source)

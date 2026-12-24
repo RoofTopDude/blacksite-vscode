@@ -32,8 +32,8 @@ describe("request modes", () => {
     expect(prompt).toContain("every consequential phase");
     expect(prompt).toContain("acceptance criteria");
     expect(prompt).toContain("art-direction forks");
-    expect(prompt).toContain("WebGL/WebGPU");
-    expect(prompt).toContain("do not lower the ambition");
+    expect(prompt).toContain("give each option a preview");
+    expect(prompt).toContain("the project's real component");
   });
 
   it("keeps review and debug behavior materially distinct", () => {

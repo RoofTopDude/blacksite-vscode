@@ -2,6 +2,7 @@ import * as http from "node:http";
 import { randomBytes } from "node:crypto";
 import type { BrowserDispatchScope, BrowserRunner } from "./chromium-runner.js";
 import { buildPreviewBaselineCss, buildPreviewDocument } from "./shared/preview-baseline.js";
+import { previewType, type QCardPreview } from "./shared/questions.js";
 import { buildCodePreview, buildMountPreview, type PreviewMount } from "./preview-build.js";
 
 /**
@@ -19,11 +20,16 @@ import { buildCodePreview, buildMountPreview, type PreviewMount } from "./previe
  * "capable of fidelity" into "reliably produces fidelity": mistakes become correctable instead of
  * user-visible, so there is no longer a reason to hedge.
  *
- * Deliberately reuses the same document builder as the two live surfaces — a rehearsal that
- * rendered differently from the real thing would be worse than no rehearsal.
+ * The check has to happen under the conditions the user's view imposes, or it proves nothing. It
+ * used to load the document as an ordinary page: with an origin, with storage, with any inline
+ * script allowed. The user's view is a sandboxed frame with none of those, so a preview that read
+ * `localStorage` on its first line passed here and came up blank there. The document is now framed
+ * exactly as the card frames it (see {@link framePage}).
  */
 
 export interface PreviewRenderRequest {
+  type?: QCardPreview["type"];
+  content?: string;
   html?: string;
   code?: string;
   /** Workspace-relative dependency context for imports in `code`; useful in monorepos. */
@@ -42,8 +48,14 @@ export interface PreviewRenderResult {
   /** PNG data URL — extracted into a real vision block by the session before it reaches the model. */
   dataUrl?: string;
   error?: string;
-  /** Uncaught errors the preview reported while rendering. */
+  /** Uncaught errors the preview reported while rendering, and scripts or images it was refused. */
   previewErrors?: string[];
+  /** Things the sandbox refused that the preview ran without. */
+  previewWarnings?: string[];
+  /** Nothing was visible once it settled. */
+  blank?: boolean;
+  /** How tall the content came out; the height the card will give it when none is set. */
+  contentHeight?: number;
   /** Non-empty when a mount build overlaid files. */
   patchedFiles?: string[];
   buildWarnings?: string[];
@@ -51,9 +63,11 @@ export interface PreviewRenderResult {
   height?: number;
 }
 
-/** Matches SandboxPreview's inline frame. */
-const DEFAULT_WIDTH = 720;
-const DEFAULT_HEIGHT = 260;
+/** The width a preview gets on the card in a side bar of ordinary size, and a height that shows
+ *  most of one. */
+export const CARD_PREVIEW_WIDTH = 380;
+const DEFAULT_WIDTH = CARD_PREVIEW_WIDTH;
+const DEFAULT_HEIGHT = 320;
 const MAX_DIMENSION = 2000;
 const MIN_DIMENSION = 120;
 /** Enough for fonts to load and a mount bundle to hydrate, short enough not to stall a turn. */
@@ -66,7 +80,55 @@ interface PreviewDocumentServer {
   close(): Promise<void>;
 }
 
-async function servePreviewDocument(document: string): Promise<PreviewDocumentServer> {
+/** The sandbox the card puts a preview in. Kept here in one string so the two cannot drift apart
+ *  unnoticed; SandboxFrame.tsx uses the same value. */
+const FRAME_SANDBOX = "allow-scripts";
+
+/**
+ * A page that hosts the preview the way the question card does: a `blob:` document in a sandboxed
+ * frame, inheriting this page's content policy, reporting back by postMessage.
+ */
+function framePage(document: string, nonce: string): string {
+  const source = JSON.stringify(document).replace(/</g, "\\u003c");
+  return [
+    "<!DOCTYPE html><html><head><meta charset=\"utf-8\">",
+    "<style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0}</style></head><body>",
+    `<script nonce="${nonce}">`,
+    "var report = window.__preview = { errors: [], warnings: [], blank: null, height: null };",
+    "window.addEventListener('message', function (e) {",
+    "  var d = e.data; if (!d || d.__qcardPreview !== true) return;",
+    "  if (d.status === 'error') report.errors.push(String(d.message));",
+    "  else if (d.status === 'warning') report.warnings.push(String(d.message));",
+    "  else if (d.status === 'size') { report.blank = d.blank === true; report.height = d.height; }",
+    "});",
+    "var frame = document.createElement('iframe');",
+    `frame.setAttribute('sandbox', '${FRAME_SANDBOX}');`,
+    // Held until the frame has loaded, so "settled" is measured from there and not from an empty page.
+    `frame.src = URL.createObjectURL(new Blob([${source}], { type: 'text/html' }));`,
+    "document.body.appendChild(frame);",
+    "</script></body></html>",
+  ].join("\n");
+}
+
+/** The policy src/webview/shell.html gives the chat, which the preview frame inherits. */
+function framePolicy(nonce: string): string {
+  return [
+    "default-src 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "style-src 'unsafe-inline'",
+    "font-src data: blob:",
+    "img-src data: blob:",
+    "media-src data: blob:",
+    "connect-src data: blob:",
+    "worker-src blob:",
+    "frame-src blob:",
+    `script-src 'nonce-${nonce}'`,
+  ].join("; ");
+}
+
+async function servePreviewDocument(document: string, nonce: string): Promise<PreviewDocumentServer> {
+  const page = framePage(document, nonce);
   const route = `/${randomBytes(18).toString("base64url")}`;
   const server = http.createServer((request, response) => {
     if (request.method !== "GET" || request.url !== route) {
@@ -78,21 +140,10 @@ async function servePreviewDocument(document: string): Promise<PreviewDocumentSe
       "Cache-Control": "no-store",
       "Connection": "close",
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": [
-        "default-src 'none'",
-        "base-uri 'none'",
-        "form-action 'none'",
-        "connect-src 'none'",
-        "style-src 'unsafe-inline' data:",
-        "font-src data: blob:",
-        "img-src data: blob:",
-        "media-src data: blob:",
-        "worker-src blob:",
-        "script-src 'unsafe-inline'",
-      ].join("; "),
+      "Content-Security-Policy": framePolicy(nonce),
       "X-Content-Type-Options": "nosniff",
     });
-    response.end(document);
+    response.end(page);
   });
   // A transport-level failure after listen() (a reset socket, EMFILE) emits "error" on the
   // server, and an "error" event with no listener throws — here, inside the extension host.
@@ -156,6 +207,30 @@ const HEADLESS_THEME: Record<string, string> = {
   "--vscode-font-size": "13px",
 };
 
+/** A preview made ready to draw: its markup, and its scripts bundled. */
+export type BuiltPreview =
+  | { ok: false; error: string }
+  | { ok: true; html?: string; code?: string; css?: string; patchedFiles?: string[]; warnings?: string[] };
+
+/** Build a sandboxed preview, whichever way it was written. */
+export async function buildSandboxPreview(workspaceRoot: string, preview: QCardPreview): Promise<BuiltPreview> {
+  const type = previewType(preview);
+  if (type === "component") {
+    if (!preview.mount) return { ok: false, error: "A component preview needs `mount.entry`, the file to render." };
+    const built = await buildMountPreview(workspaceRoot, preview.mount as PreviewMount);
+    return built.ok ? { ...built, ok: true } : { ok: false, error: built.error ?? "The preview could not be built." };
+  }
+  const content = preview.content ?? "";
+  if (type === "html") {
+    const html = content || preview.html || "";
+    return html.trim() ? { ok: true, html } : { ok: false, error: "Nothing to render: the preview has no content." };
+  }
+  const code = content || preview.code || "";
+  if (!code.trim()) return { ok: false, error: "Nothing to render: the preview has no content." };
+  const built = await buildCodePreview(workspaceRoot, { code, resolveFrom: preview.resolveFrom });
+  return built.ok ? { ...built, ok: true, html: preview.html } : { ok: false, error: built.error ?? "The preview could not be built." };
+}
+
 /**
  * Build, render, and capture. `projectCss` comes from resolvePreviewProjectCss so the rehearsal
  * carries the same design system the live surfaces do.
@@ -163,44 +238,45 @@ const HEADLESS_THEME: Record<string, string> = {
 export async function renderPreview(
   runner: BrowserRunner,
   request: PreviewRenderRequest,
-  options: { workspaceRoot?: string; projectCss?: string; signal?: AbortSignal },
+  options: {
+    workspaceRoot?: string;
+    projectCss?: string;
+    signal?: AbortSignal;
+    /** The request already holds finished markup and bundled code, with this CSS beside it. */
+    prebuilt?: { css?: string };
+  },
 ): Promise<PreviewRenderResult> {
   const width = clamp(request.width, DEFAULT_WIDTH, MIN_DIMENSION, MAX_DIMENSION);
   const height = clamp(request.height, DEFAULT_HEIGHT, MIN_DIMENSION, MAX_DIMENSION);
   const settleMs = clamp(request.settleMs, DEFAULT_SETTLE_MS, 0, MAX_SETTLE_MS);
 
-  let code = request.code ?? "";
-  let extraCss: string | undefined;
-  let patchedFiles: string[] | undefined;
-  let buildWarnings: string[] | undefined;
-
-  if (request.mount) {
-    const built = await buildMountPreview(options.workspaceRoot ?? "", request.mount);
-    if (!built.ok) return { ok: false, error: built.error };
-    code = built.code ?? "";
-    extraCss = built.css;
-    patchedFiles = built.patchedFiles;
-    buildWarnings = built.warnings;
-  } else if (code.trim()) {
-    const built = await buildCodePreview(options.workspaceRoot ?? "", {
-      code,
-      resolveFrom: request.resolveFrom,
-    });
-    if (!built.ok) return { ok: false, error: built.error };
-    code = built.code ?? "";
-    extraCss = built.css;
-    buildWarnings = built.warnings;
-  }
-
-  if (!code.trim()) return { ok: false, error: "Nothing to render: provide `code` or `mount`." };
+  const built: BuiltPreview = options.prebuilt
+    ? { ok: true, html: request.html, code: request.code, css: options.prebuilt.css }
+    : await buildSandboxPreview(options.workspaceRoot ?? "", request);
+  if (!built.ok) return { ok: false, error: built.error };
+  const { patchedFiles, warnings: buildWarnings } = built;
 
   const projectCss = options.projectCss ?? "";
+  const nonce = randomBytes(16).toString("hex");
   const document = buildPreviewDocument({
-    html: request.html,
-    code,
+    html: built.html,
+    code: built.code,
     projectCss,
     baselineCss: buildPreviewBaselineCss((name) => HEADLESS_THEME[name] ?? "", !!projectCss),
-    extraCss,
+    extraCss: built.css,
+    nonce,
+  });
+  const finish = (dataUrl: string, report: FrameReport): PreviewRenderResult => ({
+    ok: true,
+    dataUrl,
+    previewErrors: report.errors.length ? report.errors : undefined,
+    previewWarnings: report.warnings.length ? report.warnings : undefined,
+    blank: report.blank ? true : undefined,
+    contentHeight: report.height,
+    patchedFiles: patchedFiles?.length ? patchedFiles : undefined,
+    buildWarnings: buildWarnings?.length ? buildWarnings : undefined,
+    width,
+    height,
   });
 
   // The document routinely exceeds 240 KB once the project stylesheet and inlined fonts are in
@@ -208,7 +284,7 @@ export async function renderPreview(
   // URL avoids granting file: access; its CSP and exact-origin scope contain model-authored code.
   let previewServer: PreviewDocumentServer | undefined;
   try {
-    previewServer = await servePreviewDocument(document);
+    previewServer = await servePreviewDocument(document, nonce);
     const { url, scope } = previewServer;
 
     // The dedicated path: a fresh, exactly-sized context in a headless browser of its own, with no
@@ -217,22 +293,14 @@ export async function renderPreview(
     // a fallback for runners that cannot do this.
     if (runner.renderDocument) {
       const rendered = await runner.renderDocument(
-        { url, width, height, settleMs, inspect: "JSON.stringify(window.__previewErrors || [])" },
+        { url, width, height, settleMs, inspect: READ_REPORT },
         options.signal,
       );
-      const previewErrors = parseErrors({ result: rendered.inspected });
+      const report = parseReport({ result: rendered.inspected });
       if (!rendered.ok || !rendered.dataUrl) {
-        return { ok: false, error: rendered.error ?? "Preview screenshot failed.", previewErrors };
+        return { ok: false, error: rendered.error ?? "Preview screenshot failed.", previewErrors: report.errors };
       }
-      return {
-        ok: true,
-        dataUrl: rendered.dataUrl,
-        previewErrors: previewErrors.length ? previewErrors : undefined,
-        patchedFiles: patchedFiles?.length ? patchedFiles : undefined,
-        buildWarnings: buildWarnings?.length ? buildWarnings : undefined,
-        width,
-        height,
-      };
+      return finish(rendered.dataUrl, report);
     }
 
     // Sizing first, so the capture reflects the frame the preview will actually live in. A runner
@@ -249,27 +317,18 @@ export async function renderPreview(
 
     const errors = await runner.dispatch(
       "evaluate",
-      { script: "JSON.stringify(window.__previewErrors || [])" },
+      { script: READ_REPORT },
       options.signal,
       scope,
     ) as { ok?: boolean; result?: unknown } | null;
-    const previewErrors = parseErrors(errors);
+    const report = parseReport(errors);
 
     const shot = await runner.dispatch("screenshot", { fullPage: false }, options.signal, scope) as
       { ok?: boolean; dataUrl?: string; error?: string } | null;
     if (!shot || shot.ok === false || !shot.dataUrl) {
-      return { ok: false, error: shot?.error ?? "Preview screenshot failed.", previewErrors };
+      return { ok: false, error: shot?.error ?? "Preview screenshot failed.", previewErrors: report.errors };
     }
-
-    return {
-      ok: true,
-      dataUrl: shot.dataUrl,
-      previewErrors: previewErrors.length ? previewErrors : undefined,
-      patchedFiles: patchedFiles?.length ? patchedFiles : undefined,
-      buildWarnings: buildWarnings?.length ? buildWarnings : undefined,
-      width,
-      height,
-    };
+    return finish(shot.dataUrl, report);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   } finally {
@@ -277,12 +336,21 @@ export async function renderPreview(
   }
 }
 
+const READ_REPORT = "JSON.stringify(window.__preview || {})";
+
+interface FrameReport { errors: string[]; warnings: string[]; blank?: boolean; height?: number }
+
 /** ChromiumRunner returns `{ ok, result }`; a bridge implementation may use `value`. */
-function parseErrors(result: { value?: unknown; result?: unknown } | null): string[] {
+function parseReport(result: { value?: unknown; result?: unknown } | null): FrameReport {
   const raw = result?.result ?? result?.value;
-  if (typeof raw !== "string") return [];
+  const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String).slice(0, 10) : []);
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.map(String).slice(0, 10) : [];
-  } catch { return []; }
+    const parsed = typeof raw === "string" ? JSON.parse(raw) as Record<string, unknown> : {};
+    return {
+      errors: strings(parsed["errors"]),
+      warnings: strings(parsed["warnings"]),
+      ...(typeof parsed["blank"] === "boolean" ? { blank: parsed["blank"] } : {}),
+      ...(typeof parsed["height"] === "number" ? { height: parsed["height"] } : {}),
+    };
+  } catch { return { errors: [], warnings: [] }; }
 }

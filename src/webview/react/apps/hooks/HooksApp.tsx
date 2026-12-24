@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { PanelHeader } from "@/components/PanelHeader";
+import { PageActions } from "@/components/PanelHeader";
 import { post, onMessage } from "@/lib/bridge";
 import { cn } from "@/lib/utils";
 
@@ -205,31 +205,21 @@ export function HooksApp() {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="border-b border-border px-3 py-2.5">
-        <PanelHeader
-          title="Hooks"
-          eyebrow="Lifecycle scripts"
-          sub={
-            valid.length === 0
-              ? "Scripts that run at points in the agent's work. None yet."
-              : `${valid.length} hook${valid.length === 1 ? "" : "s"}${notFound ? ` · ${notFound} not found` : ""} · from your user settings`
-          }
-          status={state.trusted ? undefined : { label: "Untrusted", tone: "warn" }}
-          actions={
-            <>
-              <Button size="icon-sm" variant="ghost" title="Open blacksite.hooks.commands in user settings.json" aria-label="Open settings.json" onClick={() => post({ type: "open_settings_json" })}><FileJson /></Button>
-              <Button size="icon-sm" variant="ghost" title="Show the Blacksite Hooks output, which logs every run" aria-label="Show log" onClick={() => post({ type: "show_log" })}><ScrollText /></Button>
-              <Button size="icon-sm" variant="ghost" title="How hooks work: events, exit codes and JSON output" aria-label="Open documentation" onClick={() => post({ type: "open_docs" })}><BookOpen /></Button>
-              <Button size="sm" variant={editing === "new" ? "ghost" : "default"} disabled={state.tooMany} onClick={() => (editing === "new" ? setEditing(null) : startAdd())}>
-                {editing === "new" ? <X className="size-3.5" /> : <Plus className="size-3.5" />}
-                {editing === "new" ? "Close" : "Add hook"}
-              </Button>
-            </>
-          }
-        />
-      </div>
+      <PageActions status={state.trusted ? undefined : { label: "Untrusted", tone: "warn", title: "This workspace is not trusted, so no hooks run here" }}>
+        <button type="button" className="workspace-action" title="Open blacksite.hooks.commands in user settings.json" aria-label="Open settings.json" onClick={() => post({ type: "open_settings_json" })}><FileJson /></button>
+        <button type="button" className="workspace-action" title="Show the Blacksite Hooks output, which logs every run" aria-label="Show log" onClick={() => post({ type: "show_log" })}><ScrollText /></button>
+        <button type="button" className="workspace-action" title="How hooks work: events, exit codes and JSON output" aria-label="Open documentation" onClick={() => post({ type: "open_docs" })}><BookOpen /></button>
+        <button type="button" className="workspace-action" title={editing === "new" ? "Close without saving" : "Add a hook"} aria-label={editing === "new" ? "Close" : "Add hook"} disabled={state.tooMany} onClick={() => (editing === "new" ? setEditing(null) : startAdd())}>
+          {editing === "new" ? <X /> : <Plus />}
+        </button>
+      </PageActions>
 
       <div className="flex-1 overflow-y-auto px-3 py-3">
+        <p className="mb-3 text-xs text-muted-foreground">
+          {valid.length === 0
+            ? "Scripts that run at points in the agent's work. None yet."
+            : `${valid.length} hook${valid.length === 1 ? "" : "s"}${notFound ? `, ${notFound} not found` : ""}, from your user settings.`}
+        </p>
         {error && <Notice tone="error">{error}</Notice>}
         {!state.trusted && (
           <Notice tone="warn">This workspace is not trusted, so no hooks run here. Trust the workspace to run and test them.</Notice>

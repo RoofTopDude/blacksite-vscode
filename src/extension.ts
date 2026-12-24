@@ -3,6 +3,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { createHash } from "crypto";
 import { LocalRuntime, closeMcpConnections, setMcpLogger } from "@blacksite/local-runtime";
+import { manageSavedApprovals } from "./approval-manager.js";
 import { readCommandPolicy } from "./command-policy.js";
 import { ChatProvider } from "./chat-provider.js";
 import { ChromiumRunner } from "./chromium-runner.js";
@@ -23,6 +24,8 @@ import { BaseContextStore } from "./base-context-store.js";
 import { PlanningStore } from "./planning-store.js";
 import { TicketStore, isOpenStatus, ticketHeatWeights } from "./ticket-store.js";
 import { TicketProvider } from "./ticket-provider.js";
+import { SurfaceHost, unavailableSurface } from "./surface-host.js";
+import { OPEN_PAGE_IN_EDITOR_COMMAND, SHOW_PAGE_IN_SIDEBAR_COMMAND } from "./workspace-ui-host.js";
 import { TicketBoardPanel } from "./ticket-board-panel.js";
 import { TicketSweepRunner } from "./ticket-sweep-runner.js";
 import { BaseContextProvider } from "./base-context-provider.js";
@@ -126,7 +129,10 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     return buildWorkspaceRoots([{ name: "workspace", path: workspaceRoot }]);
   };
 
-  const runtime     = new LocalRuntime(workspaceRoot, readCommandPolicy(context.workspaceState));
+  const runtime     = new LocalRuntime(workspaceRoot, readCommandPolicy(context.workspaceState), {
+    searchWorkerScript: path.join(context.extensionUri.fsPath, "out", "search-worker.js"),
+  });
+  context.subscriptions.push({ dispose: () => runtime.dispose() });
   // Keep the runtime's command-permission policy in sync with user settings.
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -566,53 +572,31 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   dataProvider.setEmbedder(chatProvider.createEmbedder());
 
   // ── Webview panel ──────────────────────────────────────────
+  /* One icon and one view, which shows one page at a time under a row of tabs. Each page keeps
+     its own provider and its own `blacksite.<name>.focus` command. */
+  const loopViewRef: { current: LoopProvider | undefined } = { current: undefined };
+  const sidebarChat = chatProvider;
+  const sidebar = new SurfaceHost("blacksite.main", [
+    { id: "chat", label: "Chat", provider: sidebarChat, park: () => sidebarChat.park() },
+    { id: "map", label: "Codebase Map", provider: graphProvider, editor: { open: () => graphProvider.openFullPage(), close: () => graphProvider.closeFullPage() } },
+    { id: "plans", label: "Plans", provider: planningProvider },
+    { id: "tickets", label: "Tickets", provider: ticketProvider },
+    // Built further down, before anything can ask for it: nothing between here and there waits.
+    { id: "loops", label: "Ticket Loops", provider: { resolveWebviewView: (view) => loopViewRef.current?.resolveWebviewView(view) } },
+    { id: "runs", label: "Execution Runs", provider: runProvider ?? unavailableSurface("Execution runs need the workspace database, which could not be opened.") },
+    { id: "skills", label: "Skills", provider: skillsProvider },
+    { id: "baseContext", label: "Base Context", provider: baseContextProvider },
+    { id: "data", label: "Data", provider: dataProvider },
+    { id: "pau", label: "PAU (Beta)", provider: pauMetricsProvider },
+  ], context.workspaceState);
+  sidebarChat.setBadgeSink((badge) => sidebar.setBadge(badge));
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.chat", chatProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
+    sidebar,
+    ...sidebar.registerCommands(),
+    vscode.window.registerWebviewViewProvider(sidebar.viewId, sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.commands.registerCommand(OPEN_PAGE_IN_EDITOR_COMMAND, (id: unknown) => sidebar.openInEditor(String(id))),
+    vscode.commands.registerCommand(SHOW_PAGE_IN_SIDEBAR_COMMAND, (id: unknown) => sidebar.dock(String(id))),
   );
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.plans", planningProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-  );
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.tickets", ticketProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-  );
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.baseContext", baseContextProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-  );
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.skills", skillsProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-  );
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.pau", pauMetricsProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-  );
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.data", dataProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-  );
-  context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("blacksite.map", graphProvider, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
-  );
-  if (runProvider) {
-    context.subscriptions.push(
-      vscode.window.registerWebviewViewProvider("blacksite.runs", runProvider, {
-        webviewOptions: { retainContextWhenHidden: true },
-      }),
-    );
-  }
 
   // ── Ticket loops ───────────────────────────────────────────
   /* A loop drains a ticket queue into a review pile, unattended, for as long as it takes.
@@ -632,7 +616,6 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     ticket: (id) => tickets.read().tickets.find((ticket) => ticket.id === id),
   });
   chat.setExchangeHost(exchange);
-  const loopViewRef: { current: LoopProvider | undefined } = { current: undefined };
   /** The attention center is created with the plan run service, further down. */
   const loopAttention: { current: AttentionCenter | undefined } = { current: undefined };
   /** The work graph is built further down; the loop scheduler reads it through this. */
@@ -701,7 +684,6 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     {
       /* How each pass schedules (blacksite.orchestration.scheduler, #15). Legacy unless the work
          graph is on; the receipt lookup serves a loop's opt-in `verified_review` dependencies. */
-      explicitQueueStatusGuard: () => readOrchestrationFlags((key) => vscode.workspace.getConfiguration().get(key)).explicitQueueStatusGuard,
       /* The verification lane (#18): judges a lane's receipt before its ticket reaches review.
          Off by default; it never closes a ticket. */
       verification: () => {
@@ -776,10 +758,8 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   context.subscriptions.push(
     loops,
     loopView,
-    vscode.window.registerWebviewViewProvider("blacksite.loops", loopView, {
-      webviewOptions: { retainContextWhenHidden: true },
-    }),
   );
+
   chat.setLoopToolProvider(new LoopToolService(
     loops,
     loopSupervisor,
@@ -811,7 +791,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   const planRunStore = new PlanRunStore(workspaceRoot);
   /** Set just below, once the stores it reads exist; plan-run events reach it through this. */
   const signalsRef: { current: SignalService | undefined } = { current: undefined };
-  const planRuns = new PlanRunService(planRunStore, planning, chat.planRunHost(), attention, {
+  const planRuns = new PlanRunService(planRunStore, planning, chat.runs.serviceHost(), attention, {
     onEvent: (run, event) => signalsRef.current?.observePlanRunEvent(run.id, run.planId, event),
     onStalled: (runId, since) => signalsRef.current?.observeRunStalled(runId, since),
   });
@@ -939,8 +919,8 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     {
       continueWith: (message, rationale) => chat.continuePlanTurn(message, rationale),
       report: (kind, message) => {
+        // A plan carrying on is the plan working; the chat says so. Only stopping needs the user.
         if (kind === "halt") void vscode.window.showWarningMessage(`Blacksite: ${message}`);
-        else void vscode.window.showInformationMessage(`Blacksite: ${message}`);
         chat.reportPlanContinuation(kind, message);
       },
       trace: (message) => chat.reportPlanContinuation("trace", message),
@@ -953,10 +933,10 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     }),
   );
   chat.setPlanContinuation(planContinuation);
-  chat.setPlanRuns(planRuns, attention);
-  chat.setMapRevealer((target) => graphProvider.revealNote(target));
-  context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider("blacksite-snapshot", chat.snapshotContentProvider()));
-  chat.pruneSnapshots(vscode.workspace.getConfiguration("blacksite.planRuns").get<number>("retentionDays", 30));
+  chat.runs.attach(planRuns, attention);
+  chat.runs.setMapRevealer((target) => graphProvider.revealNote(target));
+  context.subscriptions.push(vscode.workspace.registerTextDocumentContentProvider("blacksite-snapshot", chat.runs.snapshotContentProvider()));
+  chat.runs.pruneSnapshots(vscode.workspace.getConfiguration("blacksite.planRuns").get<number>("retentionDays", 30));
   context.subscriptions.push(
     planning.onDidChange((document) => planRuns.notePlanChanged(document)),
     { dispose: () => planRuns.dispose() },
@@ -985,7 +965,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   }));
 
   /* A window opened on an isolated run copy starts the run another window handed to it. */
-  setTimeout(() => { void chat.startHandedOffRun().catch((error) => console.warn("Blacksite: handed-over run did not start", error)); }, 800);
+  setTimeout(() => { void chat.runs.startHandedOff().catch((error) => console.warn("Blacksite: handed-over run did not start", error)); }, 800);
 
   /* A run that was working when the host died is now interrupted, and says so. */
   const retentionDays = vscode.workspace.getConfiguration("blacksite.planRuns").get<number>("retentionDays", 30);
@@ -1214,7 +1194,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
         .find((command) => available.has(command));
       if (!mover) {
         void vscode.window.showInformationMessage(
-          "Blacksite: your VS Code build has no command for this. Drag the Blacksite Chat icon from the Activity Bar onto the right-hand edge of the window to dock chat there.",
+          "Blacksite: your VS Code build has no command for this. Drag the Blacksite icon from the activity bar onto the right-hand edge of the window instead.",
         );
         return;
       }
@@ -1223,7 +1203,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
         await vscode.commands.executeCommand("workbench.action.focusAuxiliaryBar");
       } catch {
         void vscode.window.showInformationMessage(
-          "Blacksite: couldn't move the view automatically. Drag the Blacksite Chat icon onto the right-hand edge of the window instead.",
+          "Blacksite: couldn't move it automatically. Drag the Blacksite icon from the activity bar onto the right-hand edge of the window instead.",
         );
       }
     }),
@@ -1238,9 +1218,9 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
       chatProvider?.acknowledgeRun();
     }),
     vscode.commands.registerCommand("blacksite.openRunPreflight", (planId?: string) => {
-      if (typeof planId === "string" && planId) void chatProvider?.openRunPreflight(planId);
+      if (typeof planId === "string" && planId) void chatProvider?.runs.openPreflight(planId);
     }),
-    vscode.commands.registerCommand("blacksite.runCopies", () => chatProvider?.openRunCopy()),
+    vscode.commands.registerCommand("blacksite.runCopies", () => chatProvider?.runs.openCopies()),
     vscode.commands.registerCommand("blacksite.pauseRun", () => chatProvider?.planRuns?.pause()),
     vscode.commands.registerCommand("blacksite.resumeRun", () => {
       const outcome = chatProvider?.planRuns?.resume();
@@ -1378,6 +1358,8 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
 
   // MCP server management panel
   context.subscriptions.push(
+    vscode.commands.registerCommand("blacksite.manageApprovals", () =>
+      manageSavedApprovals(context.workspaceState, () => runtime.setPolicy(readCommandPolicy(context.workspaceState)))),
     vscode.commands.registerCommand("blacksite.manageMcp", () => {
       McpPanel.show(mcpRegistry);
     }),
@@ -1470,5 +1452,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
 }
 
 export function deactivate(): void {
+  // Reached only on a clean shutdown; a crashed window never calls it, which is the point.
+  chatProvider?.noteCleanShutdown();
   chatProvider = undefined;
 }

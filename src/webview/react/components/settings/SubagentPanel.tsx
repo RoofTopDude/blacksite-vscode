@@ -10,6 +10,7 @@ import type { ProviderName, SubagentProfile } from "@/lib/protocol";
 import { Field, Note, Row, Section, Segmented } from "./common";
 import { PROVIDER_TABS } from "./helpers";
 import { ModelPickerList } from "./ModelPickerList";
+import { Unfold } from "@/components/ui/unfold";
 
 // ── Builtin profiles (mirrored from builtin-subagent-profiles.ts) ─────────────
 
@@ -86,7 +87,7 @@ function ProfileCard({ profile, onDelete, onEdit }: ProfileCardProps) {
           <div className="flex items-center gap-1.5">
             <span className="text-base font-medium text-foreground">{profile.name}</span>
             {profile.builtin && (
-              <span className="rounded bg-primary/15 px-1 py-px text-2xs font-semibold uppercase tracking-wide text-primary">
+              <span className="rounded bg-primary/15 px-1 py-px text-2xs font-semibold text-primary">
                 builtin
               </span>
             )}
@@ -104,7 +105,7 @@ function ProfileCard({ profile, onDelete, onEdit }: ProfileCardProps) {
           </button>
         )}
       </button>
-      {expanded && (
+      <Unfold open={expanded}>
         <div className="border-t border-border px-2 pb-2 pt-1.5">
           {profile.systemPromptAddition && (
             <div className="mb-1.5 rounded bg-white/[0.03] px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
@@ -115,7 +116,7 @@ function ProfileCard({ profile, onDelete, onEdit }: ProfileCardProps) {
             <Button size="xs" variant="outline" onClick={() => onEdit(profile)}>Edit</Button>
           )}
         </div>
-      )}
+      </Unfold>
     </div>
   );
 }
@@ -150,7 +151,7 @@ function ProfileEditor({ initial, onSave, onCancel }: ProfileEditorProps) {
 
   return (
     <div className="flex flex-col gap-2 rounded-md border border-primary/30 bg-primary/5 p-2">
-      <div className="text-xs font-semibold uppercase tracking-[0.06em] text-primary">
+      <div className="text-xs font-semibold text-primary">
         {initial?.id ? "Edit Profile" : "New Profile"}
       </div>
       <div className="flex flex-col gap-1">

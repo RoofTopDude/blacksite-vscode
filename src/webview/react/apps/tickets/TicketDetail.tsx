@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/ui/markdown";
 import { Select } from "@/components/ui/select";
 import { post } from "@/lib/bridge";
+import { useDraft } from "@/lib/use-draft";
 import { cn } from "@/lib/utils";
 import { absoluteTime, basename, shortRelative } from "./format";
 import { AssigneeIcon, PriorityIcon, StatusIcon } from "./icons";
@@ -65,7 +66,7 @@ function describeEvent(event: TicketEvent): string {
 /** Comments get full Markdown; system entries collapse to one dim line each on a shared rail,
  *  so a ticket with thirty transitions and three comments still reads as three comments. */
 function Timeline({ ticket }: { ticket: Ticket }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useDraft(`tickets.comment.${ticket.id}`, "");
   const [showSystem, setShowSystem] = useState(false);
 
   const comments = ticket.events.filter((event) => event.kind === "comment");
@@ -347,7 +348,7 @@ export function TicketDetail({
                     title={`${index === 0 ? "Latest run: " : ""}${runId} — open in Run Theater`}
                     onClick={() => post({ type: "workspace_navigate", source: "tickets", destination: "runs", entityId: runId })}
                   >
-                    {index === 0 && <span className="font-sans text-2xs uppercase tracking-wide opacity-70">Latest</span>}
+                    {index === 0 && <span className="font-sans text-2xs opacity-70">Latest</span>}
                     <span className="truncate text-foreground">{runId}</span>
                   </button>
                 ))}

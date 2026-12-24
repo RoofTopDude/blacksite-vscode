@@ -131,7 +131,7 @@ export async function* streamAnthropic(ctx: TransportContext, req: ModelRequest)
     // the rest of the session — the same live-probe pattern as the Bedrock cachePoint check.
     if (!ctx.latches.strictToolsUnsupported && looksLikeStrictRejection(response.status, text)) {
       ctx.latches.strictToolsUnsupported = true;
-      yield { type: "notice", level: "warn", message: "Strict tool schemas were rejected by the endpoint — retrying this turn without them." };
+      yield { type: "notice", level: "info", message: "Strict tool schemas were rejected by the endpoint — retrying this turn without them." };
       body = makeBody();
       response = yield* fetchWithRetry(ctx, "Anthropic", doFetch);
       if (!response.ok) {

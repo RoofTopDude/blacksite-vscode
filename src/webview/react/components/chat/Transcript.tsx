@@ -1,9 +1,11 @@
-import { StarterPrompts, type StarterPrompt } from "./StarterPrompts";
+import type { StarterPrompt } from "./StarterPrompts";
+import { Welcome } from "./Welcome";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ChevronUp } from "lucide-react";
-import { useStore } from "@/lib/store";
+import { onHandover, store as chatStore, useStore, type ReadingPlace } from "@/lib/store";
+import { ErrorCard } from "./ErrorCard";
 import { Turn } from "./Turn";
-import { LiveDot } from "./signal";
+import { transcriptFollow } from "@/lib/transcript-follow";
 
 /* Long-horizon sessions can accumulate hundreds of turns; rendering them all
    puts thousands of animated nodes in the webview and kills scrolling long
@@ -12,15 +14,38 @@ import { LiveDot } from "./signal";
 const WINDOW_INITIAL = 30;
 const WINDOW_STEP = 50;
 
+/* Text above the reader can still change height just after the transcript is drawn again (Markdown
+   and highlighting arrive a moment later), so a restored place is held for this long. */
+const HOLD_PLACE_MS = 1500;
+
+/** Which turn is at the top of the view, and where. Null at the end, where the view follows along. */
+function readingPlace(el: HTMLElement, stuck: boolean, shown: number): ReadingPlace | null {
+  if (stuck) return null;
+  const top = el.getBoundingClientRect().top;
+  for (const turn of el.querySelectorAll<HTMLElement>('[id^="turn-"]')) {
+    const box = turn.getBoundingClientRect();
+    if (box.bottom > top) return { turnId: turn.id.slice("turn-".length), offset: box.top - top, shown };
+  }
+  return null;
+}
+
 export function Transcript({ onStarter }: { onStarter: (prompt: StarterPrompt) => void }) {
   const store = useStore();
   const turns = store.chat.turns;
   const scrollRef = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  // Where the reader was when this view was last on screen, if they were not at the end.
+  const [resume] = useState(() => {
+    const place = store.readingPlace;
+    const at = place ? turns.findIndex((turn) => turn.id === place.turnId) : -1;
+    const found = place && at >= 0 ? { ...place, shown: Math.max(place.shown, turns.length - at) } : null;
+    transcriptFollow.current = !found;
+    return found;
+  });
+  const stick = transcriptFollow;
   // Mirrors `stick` as render state — a ref alone can't trigger the "jump to live"
   // button to appear/disappear as the user scrolls.
-  const [stuck, setStuck] = useState(true);
-  const [visible, setVisible] = useState(WINDOW_INITIAL);
+  const [stuck, setStuck] = useState(!resume);
+  const [visible, setVisible] = useState(resume?.shown ?? WINDOW_INITIAL);
   // Scroll anchor for prepends: expanding the window grows content above the
   // viewport, so scrollTop must shift by the growth or the view visibly jumps.
   const prepend = useRef<{ height: number; top: number } | null>(null);
@@ -54,7 +79,45 @@ export function Transcript({ onStarter }: { onStarter: (prompt: StarterPrompt) =
     if (stick.current) el.scrollTop = el.scrollHeight;
   });
 
-  useEffect(() => { stick.current = true; setStuck(true); }, [store.chat.userTurnCount]);
+  const sentCount = useRef(store.chat.userTurnCount);
+  useEffect(() => {
+    if (sentCount.current === store.chat.userTurnCount) return;
+    sentCount.current = store.chat.userTurnCount;
+    stick.current = true;
+    setStuck(true);
+  }, [store.chat.userTurnCount]);
+
+  // Put the reader back, and hold them there until the text settles or they move.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !resume) return;
+    const place = (): void => {
+      const turn = document.getElementById(`turn-${resume.turnId}`);
+      if (turn) el.scrollTop += turn.getBoundingClientRect().top - el.getBoundingClientRect().top - resume.offset;
+    };
+    place();
+    const content = new ResizeObserver(place);
+    if (el.firstElementChild) content.observe(el.firstElementChild);
+    const release = (): void => { content.disconnect(); clearTimeout(timer); };
+    const timer = setTimeout(release, HOLD_PLACE_MS);
+    const moves = ["wheel", "pointerdown", "keydown"] as const;
+    for (const move of moves) el.addEventListener(move, release, { once: true, passive: true });
+    return () => {
+      release();
+      for (const move of moves) el.removeEventListener(move, release);
+    };
+  }, [resume]);
+
+  // Remember the place on the way out, whether to Settings or to another page.
+  const shownCount = useRef(visible);
+  shownCount.current = visible;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const capture = (): void => { chatStore.readingPlace = readingPlace(el, stick.current, shownCount.current); };
+    const off = onHandover(capture);
+    return () => { capture(); off(); };
+  }, []);
 
   function showEarlier(): void {
     const el = scrollRef.current;
@@ -74,36 +137,24 @@ export function Transcript({ onStarter }: { onStarter: (prompt: StarterPrompt) =
 
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
-      <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-2.5 py-3">
+      <div ref={scrollRef} onScroll={onScroll} className="transcript flex-1 overflow-y-auto">
         {store.chat.hasMessages && turns.length > 0 ? (
-          <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col gap-5">
             {hiddenCount > 0 && (
               <button
                 type="button"
                 onClick={showEarlier}
-                className="chat-interactive mx-auto flex items-center gap-1.5 rounded-full border border-border bg-white/[0.03] px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                className="text-action mx-auto flex items-center gap-1.5"
               >
                 <ChevronUp className="size-3" />
                 Show earlier · {hiddenCount} more {hiddenCount === 1 ? "turn" : "turns"}
               </button>
             )}
             {shownTurns.map((turn) => <Turn key={turn.id} turn={turn} rev={turn.rev ?? 0} allRev={store.renderRev} />)}
+            {store.chat.problem && <ErrorCard problem={store.chat.problem} resumable={false} interactive={!store.chat.running} />}
           </div>
         ) : (
-          <div className="turn-in relative flex flex-col items-center gap-2.5 px-4 py-10 text-center">
-            <div className="welcome-glow" aria-hidden="true" />
-            <div className="welcome-orb" aria-hidden="true" />
-            <span className="text-[1.35em] font-bold brand-text">Blacksite</span>
-            <span className="max-w-[230px] text-base leading-relaxed text-muted-foreground">
-              Your workspace is ready. Ask anything, request edits, or right-click code to explain or fix.
-            </span>
-            <StarterPrompts onChoose={onStarter} />
-            <div className="mt-1.5 flex flex-col items-center gap-1.5">
-              <span className="welcome-hint"><kbd>@</kbd> attach a file <i>·</i> <kbd>/</kbd> commands</span>
-              <span className="welcome-hint"><kbd>↑</kbd> recall a previous message</span>
-              <span className="welcome-hint"><kbd>Ctrl+Shift+E</kbd> explain a selection</span>
-            </div>
-          </div>
+          store.restored && <Welcome onStarter={onStarter} entrance={store.pageKey === 0} />
         )}
       </div>
 
@@ -111,10 +162,9 @@ export function Transcript({ onStarter }: { onStarter: (prompt: StarterPrompt) =
         <button
           type="button"
           onClick={jumpToLive}
-          className="fade-in chat-interactive absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border bg-popover px-3 py-1.5 text-sm font-medium text-foreground shadow-lg hover:border-primary/40"
+          className="jump fade-in"
         >
-          {store.chat.running && <LiveDot />}
-          <ArrowDown className="size-3" />
+          <ArrowDown className="size-3.5" />
           {store.chat.running ? "Jump to live" : "Jump to latest"}
         </button>
       )}

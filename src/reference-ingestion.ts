@@ -1,7 +1,7 @@
 // Optional RAG ingestion for attached files — activates the previously-dormant
 // core_chunks/core_embeddings/core_retrieval_profiles/core_jobs schema (see
 // data/schema/v1.sql). Gated entirely on the caller confirming a real embedding key
-// resolves first (see chat-provider.ts's _hasEmbeddingKey) — this module never runs
+// resolves first (see _hasEmbeddingKey in chat/attachment-intake.ts) — this module never runs
 // against the local sparse fallback, to avoid silently populating low-quality vectors.
 // reference_read stays fully functional with or without this ever running.
 

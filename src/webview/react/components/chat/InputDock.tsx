@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import {
-  X, CornerDownLeft, Slash, Paperclip, FileText, Loader2,
-  Image, AudioLines, FileCode, FileArchive, FileSpreadsheet, Upload,
+  X, ArrowUp, FileText, Loader2, Plus, Square,
+  Image, AudioLines, FileCode, FileArchive, FileSpreadsheet,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
 import { estimateTokens } from "@/lib/tokens";
@@ -32,11 +30,11 @@ const MODE_OPTIONS: ReadonlyArray<{ id: RequestMode; label: string; title: strin
   { id: "debug", label: "Debug", title: "Reproduce, isolate root cause, fix, and validate" },
 ];
 
-/** blacksite.permissions.approvalMode. Labelled as approvals so it never reads as the request
- *  profile's own "Auto" option beside it. */
-const APPROVAL_MODE_OPTIONS: ReadonlyArray<{ id: "ask" | "auto"; label: string }> = [
-  { id: "ask", label: "Approvals: Ask" },
-  { id: "auto", label: "Approvals: Auto" },
+/** blacksite.permissions.approvalMode. The labels stand on their own, so neither reads as the
+ *  request profile's own "Auto" beside it. */
+const APPROVAL_MODE_OPTIONS: ReadonlyArray<{ id: "ask" | "auto"; label: string; title: string }> = [
+  { id: "ask", label: "Ask first", title: "Approvals: Blacksite asks before a command or change it can't clear by itself." },
+  { id: "auto", label: "Auto-approve", title: "Approvals: a reviewer model answers routine requests and brings you only what it won't clear. Anything that can't be undone always comes to you." },
 ];
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -93,31 +91,18 @@ function AttachmentIcon({ kind }: { kind: ReferenceAttachmentInfo["kind"] }) {
           : kind === "archive"
             ? FileArchive
             : FileText;
-  return <Icon className="size-3.5 shrink-0 text-primary" />;
-}
-
-function attachmentLabel(attachment: ReferenceAttachmentInfo): string {
-  switch (attachment.kind) {
-    case "image": return "Image";
-    case "audio": return "Audio";
-    case "video": return "Video";
-    case "document": return "Document";
-    case "code": return "Code";
-    case "data": return "Data";
-    case "archive": return "Archive";
-    default: return "File";
-  }
+  return <Icon className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
 export function InputDock({ starter }: { starter: StarterPrompt | null }) {
   const store = useStore();
   const running = store.chat.running;
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(() => store.composer.text);
   const [mention, setMention] = useState<MentionState>(CLOSED);
   const [slashActive, setSlashActive] = useState(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
-  const selected = useRef<Set<string>>(new Set());
+  const selected = useRef<Set<string>>(new Set(store.composer.mentions));
   const reqTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /* Composer history: how far back through this conversation's prompts the user
      has walked. null = editing a live draft. The draft is stashed on the first
@@ -140,15 +125,19 @@ export function InputDock({ starter }: { starter: StarterPrompt | null }) {
     const el = taRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }
 
-  useEffect(() => { autoResize(); }, [value]);
+  // Kept in the store too, so a half-written message is still here after Settings or another page.
+  // Written without a notification: nothing else shows it, and every keystroke would redraw the chat.
+  useEffect(() => { autoResize(); store.composer = { text: value, mentions: [...selected.current] }; }, [value]);
   useEffect(() => { taRef.current?.focus(); }, [store.focusNonce]);
   // A conversation rewind hands the rewound message back to the composer for editing.
   useEffect(() => {
-    if (!store.composerFill) return;
-    setValue(store.composerFill.text);
+    const fill = store.composerFill;
+    if (!fill) return;
+    store.composerFill = null; // once: coming back to the chat must not bring it back too
+    setValue(fill.text);
     setHistoryIndex(null);
     taRef.current?.focus();
   }, [store.composerFill?.nonce]);
@@ -366,8 +355,8 @@ export function InputDock({ starter }: { starter: StarterPrompt | null }) {
   }
 
   const placeholder = running
-    ? "Agent is working — press Enter to tell it something at its next step…"
-    : "Ask about your code…  (@ files · / commands · paste or drop images, audio, docs, and more)";
+    ? "Tell the agent something for its next step"
+    : "Ask about your code";
 
   // aria-activedescendant target for whichever completion popover is open.
   const activeOptionId = mention.open && items.length
@@ -375,163 +364,95 @@ export function InputDock({ starter }: { starter: StarterPrompt | null }) {
     : slashOpen && slashItems.length ? `slash-opt-${sActive}` : undefined;
 
 
+  const sendable = !!value.trim() || store.pendingAttachments.length > 0;
+  const tokens = value.trim() ? ` · about ${estimateTokens(value)} tokens` : "";
+
   return (
     <div
-      className={cn("relative flex flex-col gap-1.5 border-t border-border bg-white/[0.015] p-2", running && "dock-live", isDraggingFiles && "border-primary/60 bg-primary/[0.055]")}
+      className="dock"
       onDragEnter={onDragEnter}
       onDragOver={(event) => event.preventDefault()}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {store.slashHelpOpen && <SlashHelp />}
-
-      {mention.open && (
-        <div
-          id="mention-listbox"
-          role="listbox"
-          aria-label="Workspace files"
-          className="menu-pop absolute inset-x-2 bottom-full z-20 mb-1.5 max-h-[220px] overflow-y-auto rounded-lg border border-primary/30 bg-popover p-1"
-        >
-          {items.length === 0 ? (
-            <div className="px-2.5 py-2 text-center text-sm text-muted-foreground">No matching files</div>
-          ) : items.map((file, index) => {
-            const slash = file.lastIndexOf("/");
-            const name = slash >= 0 ? file.slice(slash + 1) : file;
-            const dir = slash >= 0 ? file.slice(0, slash) : "";
-            return (
-              <div
-                key={file}
-                id={`mention-opt-${index}`}
-                role="option"
-                aria-selected={index === active}
-                onMouseDown={(e) => { e.preventDefault(); pick(index); }}
-                className={cn("chat-interactive flex cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 hover:bg-white/5", index === active && "border-primary/30 bg-primary/10")}
-              >
-                <FileText className="size-3 shrink-0 text-muted-foreground/70" />
-                <span className="truncate text-base font-medium text-foreground">{name}</span>
-                <span className="ml-auto max-w-[55%] truncate font-mono text-sm text-muted-foreground">{dir}</span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {slashOpen && slashItems.length > 0 && (
-        <div
-          id="slash-listbox"
-          role="listbox"
-          aria-label="Slash commands"
-          className="menu-pop absolute inset-x-2 bottom-full z-20 mb-1.5 max-h-[240px] overflow-y-auto rounded-lg border border-primary/30 bg-popover p-1"
-        >
-          {slashItems.map((def: SlashCommandDef, index) => (
-            <div
-              key={def.name}
-              id={`slash-opt-${index}`}
-              role="option"
-              aria-selected={index === sActive}
-              onMouseDown={(e) => { e.preventDefault(); pickSlash(index); }}
-              className={cn("chat-interactive flex cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 hover:bg-white/5", index === sActive && "border-primary/30 bg-primary/10")}
-            >
-              <Slash className="size-3 shrink-0 text-primary" />
-              <span className="shrink-0 font-mono text-base font-medium text-foreground">{slashUsage(def)}</span>
-              <span className="ml-auto truncate text-sm text-muted-foreground">{def.summary}</span>
-            </div>
-          ))}
-        </div>
-      )}
-
       <PendingBar />
+      <div className={cn("composer", isDraggingFiles && "composer-drop")}>
+        {store.slashHelpOpen && <SlashHelp />}
 
+        {mention.open && (
+          <div id="mention-listbox" role="listbox" aria-label="Workspace files" className="composer-menu menu-pop">
+            {items.length === 0 ? (
+              <div className="px-2 py-1.5 text-sm text-muted-foreground">No matching files</div>
+            ) : items.map((file, index) => {
+              const slash = file.lastIndexOf("/");
+              return (
+                <div
+                  key={file}
+                  id={`mention-opt-${index}`}
+                  role="option"
+                  aria-selected={index === active}
+                  onMouseDown={(e) => { e.preventDefault(); pick(index); }}
+                  className="composer-menu-item"
+                >
+                  <span className="shrink-0 truncate text-foreground">{slash >= 0 ? file.slice(slash + 1) : file}</span>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">{slash >= 0 ? file.slice(0, slash) : ""}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
+        {slashOpen && slashItems.length > 0 && (
+          <div id="slash-listbox" role="listbox" aria-label="Slash commands" className="composer-menu menu-pop">
+            {slashItems.map((def: SlashCommandDef, index) => (
+              <div
+                key={def.name}
+                id={`slash-opt-${index}`}
+                role="option"
+                aria-selected={index === sActive}
+                onMouseDown={(e) => { e.preventDefault(); pickSlash(index); }}
+                className="composer-menu-item"
+              >
+                <span className="shrink-0 text-foreground">{slashUsage(def)}</span>
+                <span className="min-w-0 truncate text-xs text-muted-foreground">{def.summary}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
-      {store.pendingCtx && (
-        <div className="fade-in flex items-center gap-1.5 rounded-md border border-primary/30 bg-primary/10 px-2 py-1">
-          <Paperclip className="size-3 shrink-0 text-primary" />
-          <span className="flex-1 truncate font-mono text-sm text-foreground">{store.pendingCtx.label}</span>
-          <button type="button" onClick={() => actions.setPendingCtx(null)} className="chat-interactive text-muted-foreground hover:text-foreground" title="Clear">
-            <X className="size-3" />
-          </button>
-        </div>
-      )}
+        {/* What goes with the message: an editor selection, files, and one still waiting to be sent. */}
+        {store.pendingCtx && (
+          <div className="composer-note fade-in">
+            <FileCode className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate">{store.pendingCtx.label}</span>
+            <button type="button" onClick={() => actions.setPendingCtx(null)} className="icon-button size-5" title="Remove" aria-label="Remove the attached selection"><X className="size-3" /></button>
+          </div>
+        )}
+        {store.pendingAttachments.map((a) => (
+          <div key={a.id} className="composer-note fade-in" title={`${a.name} (${formatBytes(a.byteSize)})${a.handling ? ` · ${a.handling}` : ""}`}>
+            <AttachmentIcon kind={a.kind} />
+            <span className="min-w-0 shrink truncate">{a.name}</span>
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{a.handling ?? formatBytes(a.byteSize)}</span>
+            <button type="button" onClick={() => actions.removeAttachment(a.id)} className="icon-button size-5" title="Remove" aria-label={`Remove ${a.name}`}><X className="size-3" /></button>
+          </div>
+        ))}
+        {store.attaching && <div className="composer-note fade-in text-muted-foreground"><Loader2 className="size-3.5 shrink-0 animate-spin" />Adding the file</div>}
+        {store.attachError && (
+          <div className="composer-note fade-in text-[color:var(--s-err)]" role="alert">
+            <span className="min-w-0 flex-1">{store.attachError}</span>
+            <button type="button" onClick={() => actions.clearAttachError()} className="icon-button size-5" title="Dismiss" aria-label="Dismiss"><X className="size-3" /></button>
+          </div>
+        )}
+        {store.queuedMessage && (
+          <div className="composer-note fade-in">
+            <span className="shrink-0 text-muted-foreground">{running ? "Queued" : "Not sent"}</span>
+            <span className="min-w-0 flex-1 truncate">{store.queuedMessage}</span>
+            {!running && <button type="button" onClick={() => actions.flushQueuedNow()} className="text-action text-xs" title="Send now">Send</button>}
+            <button type="button" onClick={() => actions.clearQueuedMessage()} className="icon-button size-5" title="Discard" aria-label="Discard the queued message"><X className="size-3" /></button>
+          </div>
+        )}
 
-      {(store.pendingAttachments.length > 0 || store.attaching || store.attachError) && (
-        <div className="fade-in flex flex-wrap items-stretch gap-1.5">
-          {store.pendingAttachments.map((a) => (
-            <div
-              key={a.id}
-              className="group flex min-w-[180px] max-w-full items-start gap-1.5 rounded-lg border border-primary/30 bg-primary/[0.075] px-2 py-1.5 text-sm text-foreground"
-              title={`${a.name} (${formatBytes(a.byteSize)})${a.handling ? ` · ${a.handling}` : ""}`}
-            >
-              <AttachmentIcon kind={a.kind} />
-              <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-1">
-                  <span className="max-w-[185px] truncate font-medium">{a.name}</span>
-                  <span className="shrink-0 rounded border border-primary/20 bg-primary/10 px-1 py-px text-2xs font-semibold uppercase tracking-wide text-primary">{attachmentLabel(a)}</span>
-                </span>
-                <span className="mt-0.5 block truncate text-2xs leading-snug text-muted-foreground">
-                  {a.handling ?? formatBytes(a.byteSize)}
-                </span>
-              </span>
-              <button type="button" onClick={() => actions.removeAttachment(a.id)} className="chat-interactive mt-px text-muted-foreground hover:text-foreground" title={`Remove ${a.name}`}>
-                <X className="size-3" />
-              </button>
-            </div>
-          ))}
-          {store.attaching && (
-            <span className="flex items-center gap-1 rounded-md border border-border bg-white/5 px-2 py-1 text-sm text-muted-foreground">
-              <Loader2 className="size-3 shrink-0 animate-spin" />
-              Importing attachment…
-            </span>
-          )}
-          {store.attachError && (
-            <span className="flex items-center gap-1 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-sm text-destructive">
-              {store.attachError}
-              <button type="button" onClick={() => actions.clearAttachError()} className="chat-interactive text-muted-foreground hover:text-foreground" title="Dismiss">
-                <X className="size-3" />
-              </button>
-            </span>
-          )}
-        </div>
-      )}
-
-      {store.queuedMessage && (
-        <div className="fade-in flex items-center gap-1.5 rounded-md border border-[color:var(--s-warn)]/35 bg-[color:var(--s-warn)]/10 px-2 py-1">
-          <CornerDownLeft className="size-3 shrink-0 text-[color:var(--s-warn)]" />
-          <span className="shrink-0 text-2xs font-semibold uppercase tracking-wide text-[color:var(--s-warn)]">{running ? "Queued" : "Pending"}</span>
-          <span className="flex-1 truncate text-sm text-foreground">{store.queuedMessage}</span>
-          {!running && (
-            <button type="button" onClick={() => actions.flushQueuedNow()} className="shrink-0 text-xs font-medium text-primary hover:underline" title="Send now">Send</button>
-          )}
-          <button type="button" onClick={() => actions.clearQueuedMessage()} className="chat-interactive text-muted-foreground hover:text-foreground" title="Discard queued message">
-            <X className="size-3" />
-          </button>
-        </div>
-      )}
-
-      <QuickSettings>
-        <Select value={store.requestMode} ariaLabel="Request mode" side="top" options={MODE_OPTIONS.map(({ id, label }) => ({ value: id, label }))} onChange={(mode) => actions.setRequestMode(mode as RequestMode)} />
-        <Select
-          value={store.approvalMode}
-          ariaLabel="Approvals"
-          side="top"
-          options={APPROVAL_MODE_OPTIONS.map(({ id, label }) => ({ value: id, label }))}
-          onChange={(mode) => actions.setApprovalMode(mode === "auto" ? "auto" : "ask")}
-        />
-      </QuickSettings>
-
-      <div className="flex items-end gap-1.5">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          title="Attach images, audio, documents, code, archives, and other files (stored for this conversation)"
-          onClick={() => actions.requestAttachFiles()}
-          disabled={store.attaching}
-          className="mb-0.5 shrink-0"
-        >
-          <Paperclip className="size-3.5" />
-        </Button>
-        <Textarea
+        <textarea
           ref={taRef}
           rows={1}
           value={value}
@@ -541,52 +462,58 @@ export function InputDock({ starter }: { starter: StarterPrompt | null }) {
           onPaste={onPaste}
           aria-label="Message"
           placeholder={placeholder}
+          title={isDraggingFiles ? "Drop files to add them to this conversation" : undefined}
           role="combobox"
           aria-expanded={mention.open || slashOpen}
           aria-autocomplete="list"
           aria-controls={mention.open ? "mention-listbox" : slashOpen ? "slash-listbox" : undefined}
           aria-activedescendant={activeOptionId}
-          className="min-h-[34px] flex-1 resize-none rounded-xl py-1.5 leading-snug"
+          className="composer-input"
         />
-        {value.trim() && (
-          <span
-            className="mb-2 shrink-0 font-mono text-2xs tabular-nums text-muted-foreground/70"
-            title="Estimated tokens for this message (approximate)"
-          >
-            ~{estimateTokens(value)}
-          </span>
-        )}
-        {running ? (
-          <div className="flex items-center gap-1">
-            {(value.trim() || store.pendingAttachments.length > 0) && (
-              <Button type="button" variant="outline" size="sm" title="Send now: the agent reads it at its next step, without stopping" onClick={submit}>
-                Send
-              </Button>
-            )}
-            <Button type="button" variant="ghost" size="icon-sm" title="Stop response" onClick={() => actions.cancel()}>
-              <X className="size-3.5" />
-            </Button>
-          </div>
-        ) : (
-          <Button
+
+        <div className="composer-controls">
+          <button
             type="button"
-            size="sm"
-            title="Send (Enter)"
-            onClick={submit}
-            disabled={!value.trim() && !store.queuedMessage && store.pendingAttachments.length === 0}
+            className="icon-button size-7"
+            aria-label="Attach files"
+            title="Attach files: images, audio, documents, code, archives. You can also paste or drop them."
+            onClick={() => actions.requestAttachFiles()}
+            disabled={store.attaching}
           >
-            Send
-          </Button>
-        )}
-      </div>
-      {isDraggingFiles && (
-        <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-xl border border-dashed border-primary/70 bg-background/90 backdrop-blur-sm">
-          <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-            <Upload className="size-4" />
-            Drop files to add them to this conversation
-          </div>
+            <Plus className="size-4" />
+          </button>
+          <QuickSettings>
+            <Select value={store.requestMode} ariaLabel="Request mode" title={MODE_OPTIONS.find(({ id }) => id === store.requestMode)?.title} side="top" options={MODE_OPTIONS.map(({ id, label }) => ({ value: id, label }))} onChange={(mode) => actions.setRequestMode(mode as RequestMode)} />
+            <Select
+              value={store.approvalMode}
+              ariaLabel="Approvals"
+              title={APPROVAL_MODE_OPTIONS.find(({ id }) => id === store.approvalMode)?.title}
+              side="top"
+              options={APPROVAL_MODE_OPTIONS.map(({ id, label }) => ({ value: id, label }))}
+              onChange={(mode) => actions.setApprovalMode(mode === "auto" ? "auto" : "ask")}
+            />
+          </QuickSettings>
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {running && (
+              <button type="button" className="composer-send composer-stop" title="Stop" aria-label="Stop response" onClick={() => actions.cancel()}>
+                <Square className="size-2.5 fill-current" />
+              </button>
+            )}
+            {(!running || sendable) && (
+              <button
+                type="button"
+                className="composer-send"
+                aria-label="Send"
+                title={running ? "Send now: the agent reads it at its next step, without stopping" : `Send (Enter)${tokens}`}
+                onClick={submit}
+                disabled={!sendable && !(store.queuedMessage && !running)}
+              >
+                <ArrowUp className="size-4" />
+              </button>
+            )}
+          </span>
         </div>
-      )}
+      </div>
     </div>
   );
 }

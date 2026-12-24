@@ -1,5 +1,6 @@
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
+import { PageActions } from "@/components/PanelHeader";
 import {
   actions, initPauStore, usePauStore, selectedReceipt,
   type PauReceiptEvent, type PauTopHog, type PauCacheObservation, type PauEconomics, type PauPlan,
@@ -23,7 +24,7 @@ function toneStyle(tone: string): CSSProperties {
 
 function Chip({ children, tone }: { children: ReactNode; tone: string }) {
   return (
-    <span className="inline-flex items-center rounded-full border px-1.5 py-px text-2xs font-semibold" style={toneStyle(tone)}>
+    <span className="inline-flex items-center rounded-[4px] border px-1.5 py-px text-2xs font-semibold" style={toneStyle(tone)}>
       {children}
     </span>
   );
@@ -354,15 +355,10 @@ export function PauApp() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-2">
-        <span className="text-sm font-semibold text-foreground">Context Receipts</span>
+      <PageActions>
         <Chip tone="var(--s-info)">Beta</Chip>
-        {s.receipts.length > 0 && (
-          <Button size="xs" variant="outline" className="ml-auto" onClick={() => actions.clear()}>
-            Clear
-          </Button>
-        )}
-      </div>
+        {s.receipts.length > 0 && <Button size="xs" variant="ghost" onClick={() => actions.clear()}>Clear</Button>}
+      </PageActions>
 
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3">
         {!s.ready ? (

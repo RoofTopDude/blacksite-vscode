@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { FileText, Trash2, Plus } from "lucide-react";
+import { FileText, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { PanelHeader } from "@/components/PanelHeader";
+import { PageActions } from "@/components/PanelHeader";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { post, onMessage } from "@/lib/bridge";
@@ -80,23 +80,13 @@ export function BaseContextApp() {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <header className="living-panel-header shrink-0 border-b border-border px-3 py-2.5">
-        <PanelHeader
-          eyebrow="Persistent memory"
-          title="Base Context"
-          sub="Reusable project knowledge loaded into every agent run."
-          status={{
-            label: `${doc.topics.filter((topic) => topic.enabled).length}/${doc.topics.length} active`,
-            tone: doc.topics.some((topic) => topic.enabled) ? "ok" : "idle",
-          }}
-        />
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          <Button size="xs" onClick={() => post({ type: "create_topic" })}><Plus className="size-3" /> New topic</Button>
-          <Button size="xs" variant="outline" onClick={() => post({ type: "add_active_file" })}>Add active file</Button>
-          <Button size="xs" variant="outline" onClick={() => post({ type: "refresh" })}>Refresh</Button>
-        </div>
-        <div className="mt-1.5 truncate font-mono text-xs text-muted-foreground">{activeFile ? `Active file: ${activeFile}` : "No active editor file."}</div>
-      </header>
+      <PageActions status={doc.topics.length ? {
+        label: `${doc.topics.filter((topic) => topic.enabled).length}/${doc.topics.length} active`,
+        tone: doc.topics.some((topic) => topic.enabled) ? "ok" : "idle",
+        title: "Topics loaded into every agent run",
+      } : undefined}>
+        <button type="button" className="workspace-action" title="Read the topics again from disk" aria-label="Refresh topics" onClick={() => post({ type: "refresh" })}><RefreshCw /></button>
+      </PageActions>
 
       <div className="flex-1 overflow-y-auto px-3 py-3">
         <section className="chat-surface mb-3 overflow-hidden">
@@ -127,6 +117,12 @@ export function BaseContextApp() {
           </div>
         </section>
 
+        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+          <h2 className="eyebrow mr-auto">Topics</h2>
+          <Button size="xs" variant="outline" disabled={!activeFile} title={activeFile ? `Attach ${activeFile} to a topic` : "Open a file in the editor first"} onClick={() => post({ type: "add_active_file" })}>Add active file</Button>
+          <Button size="xs" onClick={() => post({ type: "create_topic" })}><Plus className="size-3" /> New topic</Button>
+        </div>
+
         {doc.topics.length === 0 ? (
           <div className="fade-in chat-surface border-dashed p-4 text-sm leading-relaxed text-muted-foreground">
             <div className="font-medium text-foreground">Give the agent durable project context.</div>
@@ -146,9 +142,9 @@ export function BaseContextApp() {
                       className="chat-interactive w-full rounded-md border border-transparent bg-transparent px-1.5 py-1 text-lg font-semibold text-foreground outline-none focus:border-primary/50 focus:bg-white/[0.04]"
                     />
                     <div className="mt-1 flex flex-wrap gap-1 px-1.5 text-xs text-muted-foreground">
-                      <span className="rounded-full border border-border bg-white/5 px-2 py-px">{topic.enabled ? "In prompt" : "Hidden"}</span>
-                      <span className="rounded-full border border-border bg-white/5 px-2 py-px">{topic.files.length} file{topic.files.length === 1 ? "" : "s"}</span>
-                      {topic.pinned && <span className="rounded-full border border-border bg-white/5 px-2 py-px">Pinned</span>}
+                      <span className="rounded-[4px] border border-border bg-white/5 px-2 py-px">{topic.enabled ? "In prompt" : "Hidden"}</span>
+                      <span className="rounded-[4px] border border-border bg-white/5 px-2 py-px">{topic.files.length} file{topic.files.length === 1 ? "" : "s"}</span>
+                      {topic.pinned && <span className="rounded-[4px] border border-border bg-white/5 px-2 py-px">Pinned</span>}
                     </div>
                   </div>
                   <div className="flex flex-col items-end gap-1.5">

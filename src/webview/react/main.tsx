@@ -1,4 +1,3 @@
-import { WorkspaceBar } from "@/components/WorkspaceBar";
 import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -7,6 +6,7 @@ import "./theme.shared.css";
 import "./theme.chat.css";
 import "./theme.run.css";
 import { App } from "./App";
+import { WorkspaceBar } from "./components/WorkspaceBar";
 import { prefetchMarkdown } from "./lib/use-markdown";
 
 /* The renderer is a lazily-loaded chunk so the utility panels don't pay for it on mount.

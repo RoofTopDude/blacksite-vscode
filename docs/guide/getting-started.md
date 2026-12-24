@@ -99,24 +99,29 @@ command that touches the network or destroys something, you get a modal prompt. 
 
 ---
 
-## 5. Learn the six views
+## 5. Learn the four tabs
 
-Blacksite is not only a chat box. Each view has **its own icon in the activity bar**, so you
-move between them the way you move between Explorer and Source Control — one click, no
-expanding and collapsing. Each is backed by durable state in your workspace:
+Blacksite is not only a chat box. Its sidebar has four tabs along the top, under one icon. Each is
+backed by durable state in your workspace:
 
-| View | What it holds | Guide |
+| Tab | What it holds | Guide |
 | --- | --- | --- |
 | **Chat** | The agent conversation, tool log, approvals, and settings | [Working with Chat](working-with-chat.html) |
-| **Plans** | Multi-phase plans with per-step state that survive session boundaries | [Plans & Context](plans-and-context.html) |
-| **Tickets** | Follow-up work to triage, map, discuss, and turn into plans | [Tickets & the Board](tickets-and-board.html) |
-| **Base Context** | Curated topics and file snippets that ride along in every request | [Plans & Context](plans-and-context.html) |
-| **Data** | An embedded SQLite workbench with query editor and vector search | [Data Workbench](data-workbench.html) |
 | **Map** | The rendered codebase graph, with search, filters, and live agent traces | [Using the Codebase Map](map-guide.html) |
+| **Work** | **Plans** that survive session boundaries, **Tickets** to triage and discuss, ticket **Loops**, and execution **Runs** | [Plans & Context](plans-and-context.html), [Tickets & the Board](tickets-and-board.html) |
+| **Library** | **Skills**, the base **Context** that rides along in every request, the **Data** workbench, and **PAU** (Beta) | [Plans & Context](plans-and-context.html), [Data Workbench](data-workbench.html) |
 
-Four more icons sit alongside them for **Skills**, **Execution Runs**, **Ticket Loops**, and
-**PAU (Beta)**. If ten icons is more than you want, right-click any of them and choose **Hide**
-— VS Code remembers the choice, and the matching **Blacksite: Open …** command still works.
+Work and Library have a second row for the pages inside them, and reopen on the one you left. Each
+page's own buttons are at the right of its row. Every page also has a **Blacksite: Open …** command.
+
+You can look around while the agent works. The chat keeps your half-written message and your place
+in the conversation, and a dot on the **Chat** tab shows when the agent is working, has finished, or
+needs you.
+
+To see two pages at once, use the **Open in an editor tab** button at the top right of any page
+except Chat. The page moves to the editor area, beside the chat, and its **Show in the sidebar**
+button brings it back. To put all of Blacksite on the other side of the window, use **Blacksite:
+Move Blacksite to the Right Side Bar**, or drag its icon there.
 
 There is also a **Ticket Board** in an editor tab and a **Notes** timeline
 (**Blacksite: Open Map Notes Timeline**) for durable annotations attached to files and

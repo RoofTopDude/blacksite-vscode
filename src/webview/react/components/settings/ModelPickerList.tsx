@@ -15,7 +15,7 @@ import { fmtCtx, fmtPrice } from "./helpers";
 function ModelBadge({ children, tone }: { children: string; tone: string }) {
   return (
     <span
-      className="rounded px-1 py-px text-2xs font-semibold uppercase tracking-wide"
+      className="rounded px-1 py-px text-2xs font-semibold"
       style={{ color: tone, background: `color-mix(in srgb, ${tone} 16%, transparent)` }}
     >
       {children}
@@ -37,10 +37,10 @@ function Chip({
       type="button"
       onClick={onClick}
       className={cn(
-        "lift shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium",
+        "shrink-0 rounded-[4px] px-2 py-0.5 text-xs transition-colors",
         active
-          ? "chip-active border-primary/50 bg-primary/15 text-primary"
-          : "border-border text-muted-foreground hover:border-border/80 hover:text-foreground",
+          ? "bg-white/[0.12] text-foreground"
+          : "bg-white/[0.04] text-muted-foreground hover:text-foreground",
       )}
     >
       {children}
@@ -213,19 +213,14 @@ export function ModelPickerList({
           <Chip active={capFilter.has("audio")} onClick={() => toggleCap("audio")}>Audio</Chip>
           <Chip active={capFilter.has("tools")} onClick={() => toggleCap("tools")}>Tools</Chip>
         </div>
-        <div className="ml-auto flex items-center gap-0.5 rounded-full border border-border bg-white/[0.02] p-0.5">
+        <div className="workspace-segmented ml-auto">
           {SORT_OPTS.map((opt) => (
             <button
               key={opt.id}
               type="button"
               title={`Sort by ${opt.label}`}
               onClick={() => setSort(opt.id)}
-              className={cn(
-                "lift rounded-full px-1.5 py-0.5 text-2xs font-medium",
-                sort === opt.id
-                  ? "chip-active bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
+              className={cn(sort === opt.id && "is-on")}
             >
               {opt.label}
             </button>

@@ -187,6 +187,14 @@ function serviceResultPresentation(toolName: string, result: any): ToolPresentat
   };
 }
 
+/** One question's answer as the agent received it, in words. */
+function answerText(answer: any): string {
+  if (!answer || answer.declined) return "Skipped";
+  const chosen = Array.isArray(answer.ranking) ? answer.ranking : Array.isArray(answer.selectedLabels) ? answer.selectedLabels : [];
+  const parts = [chosen.join(Array.isArray(answer.ranking) ? " › " : ", "), answer.value != null ? String(answer.value) : "", String(answer.text ?? "")];
+  return parts.filter(Boolean).join(" — ") || "Answered";
+}
+
 export function toolResultPresentation(toolName: string, rawResult: any): ToolPresentation {
   // A typed MCP tool's result has the same shape as mcp_call_tool's.
   if (toolName.startsWith("mcp__")) toolName = "mcp_call_tool";
@@ -212,6 +220,10 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
         state: result?.ok === false ? "fail" : "ok",
         ...none,
       };
+    case "tool_search": {
+      const names = (Array.isArray(result?.loaded) ? result.loaded : []).map((tool: { name?: unknown }) => readStr(tool?.name)).filter(Boolean);
+      return { label: countLabel(names.length, "tool"), preview: shortText(names.map(toolDisplayName).join(", "), 140), state: "ok", ...none };
+    }
     case "diagram_check":
       return {
         label: result?.ok === false ? "Does not parse" : (readStr(result?.kind) || "Diagram"),
@@ -404,7 +416,7 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
     case "code_navigate": {
       const locs = Array.isArray(result?.locations) ? result.locations : [];
       const first = locs[0];
-      return { label: locs.length ? countLabel(locs.length, result?.kind === "references" ? "reference" : "location") : "No results", preview: first ? joinParts([`${shortPath(first.path, 40)}:${first.line}`, result?.truncated ? "truncated" : ""]) : (result?.notice || result?.kind || ""), state: locs.length ? "ok" : "fail", ...none };
+      return { label: locs.length ? countLabel(locs.length, result?.kind === "references" ? "reference" : "location") : "No results", preview: first ? joinParts([`${shortPath(first.path, 40)}:${first.line}`, result?.truncated ? "truncated" : ""]) : (result?.notice || "nothing found"), state: result?.ok === false ? "fail" : "ok", ...none };
     }
     case "code_hierarchy": {
       const rows = Array.isArray(result?.results) ? result.results : [];
@@ -415,13 +427,14 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
         label: rows.length ? countLabel(rows.length, unit) : "No results",
         preview: graph?.requestedDepth > 1
           ? joinParts([countLabel(graph.nodes?.length || 0, "node"), countLabel(graph.edges?.length || 0, "edge"), graph.status === "partial" ? "partial" : ""])
-          : first ? joinParts([`${shortText(first.symbol || "", 28)}`, first.path ? `${shortPath(first.path, 32)}:${first.line}` : ""]) : (result?.notice || result?.kind || ""),
-        state: rows.length ? graph?.status === "partial" ? "warn" : "ok" : "fail",
+          : first ? joinParts([`${shortText(first.symbol || "", 28)}`, first.path ? `${shortPath(first.path, 32)}:${first.line}` : ""]) : (result?.notice || "nothing found"),
+        // Finding nothing is an answer. Only a lookup that could not run has failed.
+        state: result?.ok === false ? "fail" : graph?.status === "partial" ? "warn" : "ok",
         ...none,
       };
     }
     case "code_hover":
-      return { label: "Hover", preview: shortText(result?.text || "", 90), state: result?.text ? "ok" : "fail", ...none };
+      return { label: "Hover", preview: shortText(result?.text || "nothing found", 90), state: result?.ok === false ? "fail" : "ok", ...none };
     case "code_diagnostics": {
       const c = result?.counts || {};
       const summary = joinParts([c.error ? countLabel(c.error, "error") : "", c.warning ? countLabel(c.warning, "warning") : ""]);
@@ -561,17 +574,9 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
     case "question_card": {
       const answers = Array.isArray(result?.answers) ? result.answers : null;
       if (!answers || answers.length === 0) return { label: "Answered", preview: "", state: "ok", ...none };
-      // Tolerate both shapes seen on this field: raw string[][] (the synthetic
-      // question_card_result relay) and the richer {selectedLabels}[] the final
-      // tool_call_result carries once agent-session resolves option labels.
-      const labelsOf = (a: unknown): string[] => Array.isArray(a)
-        ? a.map(String)
-        : (Array.isArray((a as { selectedLabels?: unknown })?.selectedLabels) ? (a as { selectedLabels: unknown[] }).selectedLabels.map(String) : []);
-      if (answers.length === 1) {
-        const labels = labelsOf(answers[0]);
-        return { label: labels.length ? `"${labels.join(", ")}" selected` : "Answered", preview: "", state: "ok", ...none };
-      }
-      return { label: `${answers.length} questions answered`, preview: "", state: "ok", ...none };
+      if (answers.length === 1) return { label: answerText(answers[0]), preview: "", state: "ok", ...none };
+      const skipped = answers.filter((answer: any) => answer?.declined).length;
+      return { label: skipped === answers.length ? "Skipped" : `${answers.length} answers`, preview: "", state: "ok", ...none };
     }
     case "shell_run":
       return { ...shellPreview(result), ...none };
@@ -861,9 +866,11 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     return normalized.split("/").pop() || normalized;
   };
   const command = (): string => shortText(
-    joinParts([readStr(data.command), Array.isArray(data.args) ? data.args.slice(0, 2).join(" ") : ""]).replace(/ · /g, " "),
-    40,
+    joinParts([readStr(data.command), Array.isArray(data.args) ? data.args.slice(0, 8).join(" ") : ""]).replace(/ · /g, " "),
+    60,
   );
+  const symbol = (): string => (data.target?.symbol ? shortText(data.target.symbol, 40) : base(data.target?.path));
+  const files = (): string => (Array.isArray(data.paths) ? (data.paths.length === 1 ? base(data.paths[0]) : countLabel(data.paths.length, "file")) : base(data.path));
   if (toolName.startsWith("browser_")) return { verb: "Browsing", target: hostLabel(data.url) };
   if (toolName.startsWith("sequence_")) {
     return {
@@ -881,14 +888,15 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "file_move": return { verb: "Moving", target: base(data.source) };
     case "file_copy": return { verb: "Copying", target: base(data.source) };
     case "file_mkdir": return { verb: "Creating", target: base(data.path) };
-    case "file_list": return { verb: "Listing", target: base(data.path) };
+    case "file_list": return { verb: "Listing", target: /^\.?\/?$/.test(readStr(data.path)) ? "the project root" : base(data.path) };
     case "file_glob": case "file_search": return { verb: "Searching", target: shortText(data.pattern, 40) };
     case "shell_run": return { verb: "Running", target: command() };
     case "process_start": return { verb: "Starting", target: command() };
     case "process_read_output": case "process_status": case "process_stop": return { verb: "Process", target: readStr(data.handleId) };
     case "git_op": return { verb: "Git", target: joinParts([readStr(data.op), readStr(data.branch || data.name)]) };
     case "worktree_op": return { verb: "Worktree", target: readStr(data.op) };
-    case "code_navigate": case "code_hierarchy": return { verb: "Navigating", target: readStr(data.kind) || (data.target?.symbol ? shortText(data.target.symbol, 32) : base(data.target?.path)) };
+    case "code_navigate": return { verb: data.kind === "references" ? "Finding uses of" : "Looking up", target: symbol() };
+    case "code_hierarchy": return { verb: "Tracing", target: joinParts([data.kind ? `${data.kind} of` : "", symbol()]).replace(" · ", " ") };
     case "code_symbols": return { verb: "Scanning", target: data.query ? shortText(data.query, 32) : base(data.path) };
     case "code_hover": return { verb: "Inspecting", target: data.target?.symbol ? shortText(data.target.symbol, 32) : base(data.target?.path) };
     case "code_rename": return { verb: "Renaming", target: data.newName ? `→ ${shortText(data.newName, 28)}` : base(data.target?.path) };
@@ -899,9 +907,9 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "code_inlay_hints": return { verb: "Inspecting", target: base(data.path) };
     case "code_diagnostics": return { verb: "Checking", target: data.path ? base(data.path) : "workspace" };
     case "map_overview": return { verb: "Mapping", target: "workspace architecture" };
-    case "map_relationships": return { verb: "Mapping", target: Array.isArray(data.paths) ? countLabel(data.paths.length, "file") : base(data.path) };
-    case "map_impact": return { verb: "Tracing impact", target: Array.isArray(data.paths) ? countLabel(data.paths.length, "file") : base(data.path) };
-    case "map_path": return { verb: "Tracing route", target: [base(data.from), base(data.to)].filter(Boolean).join(" → ") };
+    case "map_relationships": return { verb: "Checking connections of", target: files() };
+    case "map_impact": return { verb: "Tracing the impact of", target: files() };
+    case "map_path": return { verb: "Tracing", target: [base(data.from), base(data.to)].filter(Boolean).join(" → ") };
     case "map_find": return { verb: "Searching map", target: shortText(data.area || data.glob || data.contains || "workspace", 40) };
     case "ticket_file": return { verb: "Filing ticket", target: shortText(data.title, 40) };
     case "ticket_update": return { verb: "Updating ticket", target: joinParts([readStr(data.ticketId), readStr(data.status)]) };
@@ -913,8 +921,8 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "ticket_sweep": return { verb: "Sweeping", target: shortText(data.area || "workspace", 32) };
     case "report_problems": return { verb: "Reporting", target: Array.isArray(data.problems) ? countLabel(data.problems.length, "problem") : "" };
     case "workspace_refresh": return { verb: "Refreshing", target: "workspace" };
-    case "test_run": return { verb: "Testing", target: shortText(data.filter, 32) };
-    case "test_detect": return { verb: "Detecting", target: "test framework" };
+    case "test_run": return { verb: "Running tests", target: shortText(data.filter, 32) };
+    case "test_detect": return { verb: "Finding", target: "the test framework" };
     case "subagent_spawn": return { verb: "Delegating", target: shortText(data.label || data.task, 40) };
     case "subagent_followup": return { verb: "Following up", target: shortText(data.message, 40) };
     case "diagram_check": return { verb: "Checking diagram", target: readStr(data.name) };

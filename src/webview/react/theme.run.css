@@ -10,11 +10,7 @@
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
   padding: 8px 10px;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--rail-accent, var(--s-info)) 6%, transparent), transparent 70%),
-    var(--background);
-  box-shadow: inset 2px 0 0 var(--rail-accent, var(--s-info));
-  transition: box-shadow var(--dur-3) var(--ease-out);
+  background: var(--background);
 }
 
 .run-rail[data-state="working"] { --rail-accent: var(--s-info); }
@@ -38,7 +34,7 @@
 .run-bar {
   display: flex;
   gap: 3px;
-  height: 6px;
+  height: 4px;
   width: 100%;
 }
 
@@ -69,13 +65,9 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* A step finished: one soft glow along the bar, then still. */
-  .run-rail[data-ticked] { animation: run-rail-tick 1.1s var(--ease-out) 1; }
-  @keyframes run-rail-tick {
-    0% { box-shadow: inset 2px 0 0 var(--s-ok), 0 0 0 0 color-mix(in srgb, var(--s-ok) 40%, transparent); }
-    60% { box-shadow: inset 2px 0 0 var(--s-ok), 0 0 14px 0 color-mix(in srgb, var(--s-ok) 22%, transparent); }
-    100% { box-shadow: inset 2px 0 0 var(--rail-accent, var(--s-info)), 0 0 0 0 transparent; }
-  }
+  /* A step finished: the bar brightens once, then is still. */
+  .run-rail[data-ticked] .run-bar { animation: run-bar-tick 1.1s var(--ease-out) 1; }
+  @keyframes run-bar-tick { 0%, 100% { filter: none; } 30% { filter: brightness(1.6); } }
 
   /* The run needs a person: it draws the eye three times, not for as long as it waits. */
   .run-rail[data-state="needs_you"] { animation: run-rail-attention 1.6s ease-in-out 3; }
@@ -158,12 +150,10 @@
   border-bottom: 1px solid var(--border);
   padding: 6px 10px;
   background: color-mix(in srgb, var(--s-info) 8%, transparent);
-  box-shadow: inset 2px 0 0 var(--s-info);
 }
 
 .run-notice[data-level="error"] {
   background: color-mix(in srgb, var(--s-err) 8%, transparent);
-  box-shadow: inset 2px 0 0 var(--s-err);
 }
 
 /* Why an automatic turn exists, where the user's message would have been. */
@@ -186,7 +176,6 @@
   border-radius: var(--radius-md);
   padding: 8px 10px;
   background: color-mix(in srgb, var(--handoff-tone, var(--s-warn)) 6%, transparent);
-  box-shadow: inset 2px 0 0 var(--handoff-tone, var(--s-warn));
 }
 
 .handoff-text {

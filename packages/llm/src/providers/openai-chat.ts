@@ -228,7 +228,7 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
       // which is a threshold guess for anything newer than this build. Getting it wrong must
       // cost a round trip, not the run: retry once with no cache parameters at all, which is
       // always valid and merely forfeits the caching gains for this turn.
-      yield { type: "notice", level: "warn", message: "This endpoint rejected the prompt-cache parameters — retrying this turn without them." };
+      yield { type: "notice", level: "info", message: "This endpoint rejected the prompt-cache parameters — retrying this turn without them." };
       response = yield* fetchWithRetry(ctx, provider, doFetch);
     } else if (msgsWithoutToolAnchor) {
       // The tool-result cache anchor needs array-form tool content, which is outside what

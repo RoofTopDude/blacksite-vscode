@@ -77,7 +77,7 @@ describe("built chat webview — reviewing an agent edit", () => {
         diffs: [{ path: "src/alpha.ts", additions: 1, deletions: 1, kind: "modified", line: 7 }],
       }, "*");
     }, TURN);
-    await page.getByRole("button", { name: /Batch Edit/ }).first().click();
+    await page.getByRole("button", { name: /^Edited alpha\.ts, beta\.ts/ }).click();
   });
 
   afterAll(async () => {
@@ -117,12 +117,12 @@ describe("built chat webview — reviewing an agent edit", () => {
     expect(await sent("open_file")).toEqual([{ type: "open_file", path: "src/beta.ts", line: undefined }]);
   });
 
-  it("offers the same diff from the conversation change ledger", async () => {
+  it("offers the same diff from the list of files the agent has changed", async () => {
     await reset();
-    await page.getByRole("button", { name: /^Changes/ }).first().click();
-    // The ledger row carries no line hint of its own — it points at the last call that still
-    // holds a snapshot for the file, which is what makes its label distinct from the tool row's.
-    const row = page.getByRole("button", { name: "Open the diff for the last change to src/alpha.ts", exact: true });
+    await page.getByRole("button", { name: "Files and session details" }).click();
+    // This row carries no line hint of its own: it points at the last call that still holds a
+    // snapshot for the file.
+    const row = page.locator(".footprint").getByTitle("Open the diff for src/alpha.ts", { exact: true });
     await row.waitFor();
     await row.click();
     expect(await sent("open_tool_diff")).toEqual([
@@ -154,9 +154,9 @@ describe("built chat webview — reviewing an agent edit", () => {
       }, "*");
     }, TURN);
 
-    // A second call turns on the execution summary, which folds the per-tool groups away.
-    await page.getByRole("button", { name: /Execution/ }).first().click();
-    await page.getByRole("button", { name: /Batch Edit/ }).first().click();
+    // Two calls in a row are one stretch of work, which opens to the calls.
+    await page.getByRole("button", { name: "Edited 4 files", exact: true }).click();
+    await page.getByRole("button", { name: /^Edited one\.ts, two\.ts/ }).click();
     const reviewAll = page.getByRole("button", { name: "Review 2 diffs", exact: true }).first();
     await reviewAll.waitFor();
     await reviewAll.click();

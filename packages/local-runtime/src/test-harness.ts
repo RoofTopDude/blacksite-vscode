@@ -1,8 +1,8 @@
-import { spawnSync, type SpawnSyncReturns } from "child_process";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { buildSanitizedProcessEnv } from "./process-env.js";
+import { runShellCommand, type OutputListener, type ProcessResult } from "./run-process.js";
 import { planSpawn } from "./security.js";
 import { findProjectVenv, venvExecutable } from "./project-interpreter.js";
 
@@ -56,12 +56,18 @@ export interface TestResult {
   failures: TestFailure[];
   rawOutput: string;
   durationMs: number;
+  /** The runner's exit code; null when it was stopped or never started. */
+  exitCode?: number | null;
+  timedOut?: boolean;
+  cancelled?: boolean;
 }
 
 export interface TestRunOptions {
   filter?: string;
   timeoutMs?: number;
   cwd?: string;
+  signal?: AbortSignal;
+  onOutput?: OutputListener;
 }
 
 // ── Framework detection ────────────────────────────────────────────────────────
@@ -107,225 +113,222 @@ export function detectFramework(root: string): TestFramework {
 
 // ── Test execution ─────────────────────────────────────────────────────────────
 
-export function runTests(root: string, opts: TestRunOptions = {}): TestResult {
-  const framework = detectFramework(root);
-  const cwd = opts.cwd ? path.resolve(root, opts.cwd) : root;
-  const timeoutMs = opts.timeoutMs ?? 120_000;
-  const start = Date.now();
+const DEFAULT_TIMEOUT_MS = 120_000;
+/** What is read from the runner. Counts and failures are parsed from all of it; only the copy handed
+ *  to the model is clipped. */
+const OUTPUT_LIMITS = { stdout: 8 * 1024 * 1024, stderr: 2 * 1024 * 1024 };
+const RAW_OUTPUT_CHARS = 32_000;
 
+/**
+ * Run the project's tests with whichever framework it uses.
+ *
+ * The runner's exit code decides whether the run passed. Counting failures out of the report is not
+ * enough: a file that fails to import, a fixture that errors, a package that does not compile and a
+ * runner that is not installed all finish with no failed test to count.
+ */
+export async function runTests(root: string, opts: TestRunOptions = {}): Promise<TestResult> {
+  const framework = detectFramework(root);
+  const run: Run = {
+    framework,
+    root,
+    cwd: opts.cwd ? path.resolve(root, opts.cwd) : root,
+    timeoutMs: opts.timeoutMs && opts.timeoutMs > 0 ? opts.timeoutMs : DEFAULT_TIMEOUT_MS,
+    start: Date.now(),
+    signal: opts.signal,
+    onOutput: opts.onOutput,
+  };
   switch (framework) {
-    case "jest":    return _runJest(cwd, framework, opts.filter, timeoutMs, start);
-    case "vitest":  return _runVitest(cwd, framework, opts.filter, timeoutMs, start);
-    case "pytest":  return _runPytest(cwd, framework, opts.filter, timeoutMs, start, root);
-    case "go":      return _runGo(cwd, framework, opts.filter, timeoutMs, start);
-    default:        return _unknownFramework(root, start);
+    case "jest":    return runJest(run, opts.filter);
+    case "vitest":  return runVitest(run, opts.filter);
+    case "pytest":  return runPytest(run, opts.filter);
+    case "go":      return runGo(run, opts.filter);
+    default:        return unknownFramework(root, run.start);
   }
 }
 
-// ── Spawn helper ───────────────────────────────────────────────────────────────
-
-/**
- * Spawn a test-runner binary via `planSpawn` rather than calling `spawnSync` directly.
- * `npx`/`vitest`/etc. resolve to `.cmd` shims on Windows, and Node refuses to spawn a
- * batch shim without `shell: true` (spawn EINVAL — the same CVE-2024-27980 hardening
- * `shell.ts`/`process-manager.ts` already route every agent-invoked command through).
- * Spawning these bare, as this file used to, fails on Windows before the process ever
- * starts, and with `res.error` left unchecked that failure was previously swallowed into
- * a generic "could not parse structured test output" result instead of a diagnosable one.
- */
-function _spawnRunner(
-  command: string,
-  args: string[],
-  cwd: string,
-  timeout: number,
-): SpawnSyncReturns<string> {
-  const plan = planSpawn(command, args);
-  return spawnSync(plan.command, plan.args, {
-    cwd, timeout, encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
-    env: buildSanitizedProcessEnv(), shell: plan.shell,
-  });
+interface Run {
+  framework: TestFramework;
+  root: string;
+  cwd: string;
+  timeoutMs: number;
+  start: number;
+  signal?: AbortSignal;
+  onOutput?: OutputListener;
 }
 
-function _spawnFailure(fw: TestFramework, tool: string, res: SpawnSyncReturns<string>, start: number): TestResult {
-  const detail = res.error ? res.error.message : `exited with signal ${res.signal ?? "unknown"}`;
+/** Counts and failures read from a runner's report, before its exit code is considered. */
+type Report = Pick<TestResult, "passed" | "failed" | "skipped" | "failures">;
+
+const EMPTY: Report = { passed: 0, failed: 0, skipped: 0, failures: [] };
+
+/**
+ * Spawn a test-runner binary through `planSpawn`: `npx`, `vitest` and the rest resolve to `.cmd`
+ * shims on Windows, which Node refuses to start without a shell (CVE-2024-27980 hardening).
+ */
+function spawnRunner(run: Run, command: string, args: string[]): Promise<ProcessResult> {
+  return runShellCommand(planSpawn(command, args), run.cwd, run.timeoutMs, run.signal, buildSanitizedProcessEnv(), run.onOutput, OUTPUT_LIMITS);
+}
+
+/** The first and last part of the output: runners print progress first and the verdict last. */
+function clipOutput(raw: string): string {
+  if (raw.length <= RAW_OUTPUT_CHARS) return raw;
+  const half = RAW_OUTPUT_CHARS / 2;
+  return `${raw.slice(0, half)}\n… ${(raw.length - RAW_OUTPUT_CHARS).toLocaleString("en-US")} characters left out …\n${raw.slice(-half)}`;
+}
+
+/** Without the terminal colour codes runners print. */
+function stripColor(text: string): string {
+  // eslint-disable-next-line no-control-regex -- ANSI escapes are exactly what is being removed.
+  return text.replace(/\u001b\[[0-9;]*m/g, "");
+}
+
+function lastLines(raw: string, count: number): string {
+  return stripColor(raw).trimEnd().split("\n").slice(-count).join("\n").slice(-1500);
+}
+
+/** Turn what the runner reported and how it ended into a result. */
+function finish(run: Run, tool: string, res: ProcessResult, report: Report): TestResult {
+  const raw = res.stdout + res.stderr;
+  const failures = [...report.failures];
+  let note = "";
+  if (res.spawnError) note = `Could not start "${tool}": ${res.spawnError.message}`;
+  else if (res.cancelled) note = "The test run was stopped before it finished.";
+  else if (res.timedOut) note = `The test run was stopped after ${Math.round(run.timeoutMs / 1000)} seconds without finishing. Narrow it with filter, or raise timeoutMs.`;
+  else if (res.exitCode !== 0 && report.failed === 0 && failures.length === 0) {
+    note = `The test command exited with code ${res.exitCode ?? "unknown"} without reporting a failed test, so the run did not succeed. Its last output:\n${lastLines(raw, 15)}`;
+  }
+  if (note) failures.unshift({ test: "(runner)", message: note });
   return {
-    ok: false, framework: fw, passed: 0, failed: 0, skipped: 0,
-    failures: [{ test: "(runner)", message: `Could not start "${tool}": ${detail}` }],
-    rawOutput: "",
-    durationMs: Date.now() - start,
+    ok: res.exitCode === 0 && report.failed === 0 && failures.length === 0,
+    framework: run.framework,
+    passed: report.passed, failed: report.failed, skipped: report.skipped,
+    failures,
+    rawOutput: clipOutput(raw),
+    durationMs: Date.now() - run.start,
+    exitCode: res.exitCode,
+    ...(res.timedOut ? { timedOut: true } : {}),
+    ...(res.cancelled ? { cancelled: true } : {}),
   };
 }
 
-// ── Jest ───────────────────────────────────────────────────────────────────────
+// ── Jest and Vitest ────────────────────────────────────────────────────────────
 
-function _runJest(cwd: string, fw: TestFramework, filter: string | undefined, timeout: number, start: number): TestResult {
-  const args = ["jest", "--json", "--passWithNoTests", "--no-coverage"];
-  if (filter) args.push("--testPathPattern", filter);
-
-  const res = _spawnRunner("npx", ["--no-install", ...args], cwd, timeout);
-  if (res.error) return _spawnFailure(fw, "npx", res, start);
-  const raw = (res.stdout ?? "") + (res.stderr ?? "");
-
-  // Jest writes JSON to stdout even on failure. Carve out the JSON object so any
-  // leading/trailing non-JSON (verbose output, deprecation notices) can't break parse.
-  const jsonStr = extractReporterJson(res.stdout ?? "") || (res.stdout ?? "");
-
-  try {
-    const j = JSON.parse(jsonStr) as {
-      numPassedTests?: number;
-      numFailedTests?: number;
-      numPendingTests?: number;
-      testResults?: Array<{
-        testFilePath?: string;
-        testResults?: Array<{ fullName?: string; status?: string; failureMessages?: string[] }>;
-      }>;
-    };
-    const failures: TestFailure[] = [];
-    for (const suite of j.testResults ?? []) {
-      for (const t of suite.testResults ?? []) {
-        if (t.status === "failed") {
-          failures.push({
-            test: t.fullName ?? "(unknown)",
-            message: (t.failureMessages ?? []).join("\n").slice(0, 2000),
-            location: suite.testFilePath,
-          });
-        }
-      }
-    }
-    return {
-      ok: (j.numFailedTests ?? 0) === 0,
-      framework: fw,
-      passed: j.numPassedTests ?? 0,
-      failed: j.numFailedTests ?? 0,
-      skipped: j.numPendingTests ?? 0,
-      failures,
-      rawOutput: raw.slice(0, 32_000),
-      durationMs: Date.now() - start,
-    };
-  } catch {
-    return _failedRun(fw, raw, start);
-  }
+interface JsReportSuite {
+  name?: string;
+  testFilePath?: string;
+  status?: string;
+  message?: string;
+  assertionResults?: Array<{ fullName?: string; status?: string; failureMessages?: string[] }>;
+  testResults?: Array<{ fullName?: string; status?: string; failureMessages?: string[] }>;
 }
 
-// ── Vitest ─────────────────────────────────────────────────────────────────────
-
-function _runVitest(cwd: string, fw: TestFramework, filter: string | undefined, timeout: number, start: number): TestResult {
-  // Write the JSON report to a file so it can never be polluted by the default
-  // reporter's interleaved, ANSI-coloured output on stdout (the historical cause of
-  // "Could not parse test output"). Keep the default reporter for human-readable raw.
-  const outFile = path.join(os.tmpdir(), `bs-vitest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
-  const args = ["vitest", "run", "--reporter=json", `--outputFile=${outFile}`, "--reporter=default"];
-  if (filter) args.push(filter);
-
-  const res = _spawnRunner("npx", ["--no-install", ...args], cwd, timeout);
-  if (res.error) return _spawnFailure(fw, "npx", res, start);
-  const raw = (res.stdout ?? "") + (res.stderr ?? "");
-
-  // Prefer the JSON file; fall back to carving the JSON object out of stdout.
-  let jsonStr = "";
-  try { jsonStr = fs.readFileSync(outFile, "utf8"); } catch { /* file may not exist on crash */ }
-  finally { try { fs.unlinkSync(outFile); } catch { /* best-effort cleanup */ } }
-  if (!jsonStr.trim()) jsonStr = extractReporterJson(res.stdout ?? "");
-
-  try {
-    const j = JSON.parse(jsonStr) as {
-      numPassedTests?: number; numFailedTests?: number; numPendingTests?: number;
-      testResults?: Array<{
-        name?: string;
-        assertionResults?: Array<{ fullName?: string; status?: string; failureMessages?: string[] }>;
-      }>;
-    };
-    const failures: TestFailure[] = [];
-    for (const suite of j.testResults ?? []) {
-      for (const t of suite.assertionResults ?? []) {
-        if (t.status === "failed") {
-          failures.push({
-            test: t.fullName ?? "(unknown)",
-            message: (t.failureMessages ?? []).join("\n").slice(0, 2000),
-            location: suite.name,
-          });
-        }
-      }
+/** Read the JSON report Jest and Vitest share. Null when there is none to read. */
+export function parseJsReport(json: string): Report | null {
+  let report: { numPassedTests?: number; numFailedTests?: number; numPendingTests?: number; numTodoTests?: number; testResults?: JsReportSuite[] };
+  try { report = JSON.parse(json) as typeof report; } catch { return null; }
+  if (!report || typeof report !== "object" || !Array.isArray(report.testResults)) return null;
+  const failures: TestFailure[] = [];
+  for (const suite of report.testResults) {
+    const file = suite.name ?? suite.testFilePath;
+    const failed = (suite.assertionResults ?? suite.testResults ?? []).filter((test) => test.status === "failed");
+    for (const test of failed) {
+      failures.push({ test: test.fullName ?? "(unknown)", message: (test.failureMessages ?? []).join("\n").slice(0, 2000), location: file });
     }
-    return {
-      ok: (j.numFailedTests ?? 0) === 0,
-      framework: fw,
-      passed: j.numPassedTests ?? 0,
-      failed: j.numFailedTests ?? 0,
-      skipped: j.numPendingTests ?? 0,
-      failures,
-      rawOutput: raw.slice(0, 32_000),
-      durationMs: Date.now() - start,
-    };
-  } catch {
-    return _failedRun(fw, raw, start);
+    // The file itself broke (an import that does not resolve, a syntax error), so it has no failed
+    // test to show for it.
+    if (suite.status === "failed" && failed.length === 0) {
+      failures.push({ test: "(test file failed to run)", message: (suite.message || "The file failed before any of its tests could run.").slice(0, 2000), location: file });
+    }
   }
+  return {
+    passed: report.numPassedTests ?? 0,
+    failed: report.numFailedTests ?? 0,
+    skipped: (report.numPendingTests ?? 0) + (report.numTodoTests ?? 0),
+    failures,
+  };
+}
+
+/** Counts from the human summary, for when the JSON report could not be read. */
+function parseJsSummary(raw: string): Report {
+  const plain = stripColor(raw);
+  const line = /^\s*Tests:?\s+(.+)$/m.exec(plain)?.[1] ?? "";
+  const count = (word: string): number => Number(new RegExp(`(\\d+)\\s+${word}`, "i").exec(line)?.[1] ?? 0);
+  const failed = count("failed");
+  const unreadable = "The structured report could not be read; see rawOutput for the run itself.";
+  return {
+    passed: count("passed"), failed, skipped: count("skipped"),
+    failures: failed > 0 || !line ? [{ test: line ? "(summary)" : "(runner)", message: unreadable }] : [],
+  };
+}
+
+async function runJest(run: Run, filter?: string): Promise<TestResult> {
+  const args = ["--no-install", "jest", "--json", "--passWithNoTests", "--no-coverage"];
+  if (filter) args.push("--testPathPattern", filter);
+  const res = await spawnRunner(run, "npx", args);
+  if (res.spawnError || res.cancelled || res.timedOut) return finish(run, "npx", res, EMPTY);
+  // Jest writes the JSON to stdout even when tests fail, with other text possibly around it.
+  return finish(run, "npx", res, parseJsReport(extractReporterJson(res.stdout)) ?? parseJsSummary(res.stdout + res.stderr));
+}
+
+async function runVitest(run: Run, filter?: string): Promise<TestResult> {
+  // The JSON goes to a file so the default reporter's coloured output can never land in it. The
+  // default reporter stays on for output a person can read.
+  const outFile = path.join(os.tmpdir(), `bs-vitest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const args = ["--no-install", "vitest", "run", "--reporter=json", `--outputFile=${outFile}`, "--reporter=default"];
+  if (filter) args.push(filter);
+  const res = await spawnRunner(run, "npx", args);
+  let json = "";
+  try { json = fs.readFileSync(outFile, "utf8"); } catch { /* no report: the run ended before writing it */ }
+  try { fs.unlinkSync(outFile); } catch { /* best-effort cleanup */ }
+  if (res.spawnError || res.cancelled || res.timedOut) return finish(run, "npx", res, EMPTY);
+  return finish(run, "npx", res, parseJsReport(json) ?? parseJsReport(extractReporterJson(res.stdout)) ?? parseJsSummary(res.stdout + res.stderr));
 }
 
 // ── Pytest ─────────────────────────────────────────────────────────────────────
 
-function _runPytest(cwd: string, fw: TestFramework, filter: string | undefined, timeout: number, start: number, root: string): TestResult {
+async function runPytest(run: Run, filter?: string): Promise<TestResult> {
   const args = ["-m", "pytest", "--tb=short", "-q"];
   if (filter) args.push("-k", filter);
 
   /* The project's own environment first: that is where its pytest and its dependencies are. The
      machine's interpreter usually has neither, and ran the suite into import errors. */
-  const venv = findProjectVenv(cwd, root);
+  const venv = findProjectVenv(run.cwd, run.root);
   const projectPython = venv ? venvExecutable(venv, "python") : undefined;
-  if (projectPython) {
-    const res = _spawnRunner(projectPython, args, cwd, timeout);
-    if (res.error) return _spawnFailure(fw, projectPython, res, start);
-    return _parsePytest(((res.stdout ?? "") + (res.stderr ?? "")).slice(0, 32_000), fw, start);
+  // Otherwise "python" (the usual Windows name), then "python3": macOS and some Linux
+  // distributions ship only that one.
+  const candidates = projectPython ? [projectPython] : ["python", "python3"];
+  let tool = candidates[0]!;
+  let res = await spawnRunner(run, tool, args);
+  if (candidates[1] && res.spawnError?.code === "ENOENT") {
+    tool = candidates[1];
+    res = await spawnRunner(run, tool, args);
   }
-
-  // Prefer "python" (the common Windows install name) but fall back to "python3": current
-  // macOS ships no bare "python" at all (removed from /usr/bin since roughly macOS 12.3),
-  // and some Linux distros are "python3"-only too.
-  let res = _spawnRunner("python", args, cwd, timeout);
-  if (res.error && (res.error as NodeJS.ErrnoException).code === "ENOENT") {
-    res = _spawnRunner("python3", args, cwd, timeout);
-    if (res.error) return _spawnFailure(fw, "python3", res, start);
-  } else if (res.error) {
-    return _spawnFailure(fw, "python", res, start);
-  }
-  const raw = ((res.stdout ?? "") + (res.stderr ?? "")).slice(0, 32_000);
-
-  return _parsePytest(raw, fw, start);
+  return finish(run, tool, res, parsePytestOutput(res.stdout + res.stderr));
 }
 
-function _parsePytest(raw: string, fw: TestFramework, start: number): TestResult {
-  // Summary line: "5 passed, 2 failed, 1 skipped" or "2 failed"
-  const summary = raw.match(/(\d+)\s+passed|(\d+)\s+failed|(\d+)\s+skipped/g) ?? [];
-  let passed = 0, failed = 0, skipped = 0;
-  for (const m of summary) {
-    const n = parseInt(m);
-    if (m.includes("passed"))  passed  = n;
-    if (m.includes("failed"))  failed  = n;
-    if (m.includes("skipped")) skipped = n;
-  }
-
-  // FAILED lines: "FAILED tests/test_foo.py::test_bar - AssertionError: ..."
+/** Counts and failures from pytest's quiet output. Errors (a fixture or import that raised) count as
+ *  failures: the test they belong to did not pass. */
+export function parsePytestOutput(raw: string): Report {
+  // The verdict is the last line with counts; earlier output can contain anything a test printed.
+  const verdict = stripColor(raw).split("\n").reverse()
+    .find((line) => /\b\d+ (?:passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b/.test(line)) ?? "";
+  const count = (word: string): number => Number(new RegExp(`\\b(\\d+) ${word}\\b`).exec(verdict)?.[1] ?? 0);
+  // "FAILED tests/test_foo.py::test_bar - AssertionError: ..." and the same for ERROR.
   const failures: TestFailure[] = [];
-  const failRe = /^FAILED (.+?) - (.+)$/gm;
-  let m: RegExpExecArray | null;
-  while ((m = failRe.exec(raw)) !== null) {
-    failures.push({ test: m[1] ?? "", message: m[2] ?? "" });
+  for (const match of raw.matchAll(/^(FAILED|ERROR) (\S.*?)(?: - (.+))?$/gm)) {
+    if (match[1] === "ERROR" && /^(?:at|collecting)\b/.test(match[2]!)) continue; // a section heading
+    failures.push({ test: match[2]!.trim(), message: match[3]?.trim() ?? (match[1] === "ERROR" ? "Errored before it could run." : "") });
   }
-
-  return { ok: failed === 0, framework: fw, passed, failed, skipped, failures, rawOutput: raw, durationMs: Date.now() - start };
+  return { passed: count("passed"), failed: count("failed") + count("errors?"), skipped: count("skipped"), failures };
 }
 
 // ── Go ─────────────────────────────────────────────────────────────────────────
 
-function _runGo(cwd: string, fw: TestFramework, filter: string | undefined, timeout: number, start: number): TestResult {
+async function runGo(run: Run, filter?: string): Promise<TestResult> {
   const args = ["test", "./...", "-v", "-count=1"];
   if (filter) args.push("-run", filter);
-
-  const res = _spawnRunner("go", args, cwd, timeout);
-  if (res.error) return _spawnFailure(fw, "go", res, start);
-  const raw = ((res.stdout ?? "") + (res.stderr ?? "")).slice(0, 32_000);
-
-  return parseGoTestOutput(raw, fw, start);
+  const res = await spawnRunner(run, "go", args);
+  return finish(run, "go", res, parseGoTestOutput(res.stdout + res.stderr, run.framework, run.start));
 }
 
 /** Pass/fail/skip counts and per-failure output from `go test -v`. Exported for tests. */
@@ -352,36 +355,23 @@ export function parseGoTestOutput(raw: string, fw: TestFramework, start: number)
     if (f) f.message = (failBlocks[i] ?? "").slice(0, 2000);
   }
 
-  return { ok: failed === 0, framework: fw, passed, failed, skipped, failures, rawOutput: raw, durationMs: Date.now() - start };
-}
-
-// ── Helpers ────────────────────────────────────────────────────────────────────
-
-function _failedRun(fw: TestFramework, raw: string, start: number): TestResult {
-  // The structured JSON report was unreadable. Salvage pass/fail counts from the
-  // human reporter summary (e.g. vitest's "Tests  2 failed | 6 passed (8)") so the
-  // agent still gets a usable signal instead of a dead-end "could not parse".
-  const summary = raw.match(/Tests\s+(?:(\d+)\s+failed[^\n]*?)?\b(\d+)\s+passed/i);
-  if (summary) {
-    const failed = Number(summary[1] ?? 0);
-    const passed = Number(summary[2] ?? 0);
-    const skipped = Number(raw.match(/(\d+)\s+skipped/i)?.[1] ?? 0);
-    return {
-      ok: failed === 0, framework: fw, passed, failed, skipped,
-      failures: failed > 0 ? [{ test: "(summary)", message: "Structured output was unreadable; see rawOutput for failing tests." }] : [],
-      rawOutput: raw.slice(0, 32_000),
-      durationMs: Date.now() - start,
-    };
+  // A package that does not compile, or a test that panics, ends in "FAIL <package>" with no
+  // "--- FAIL:" line, so counting tests alone reads it as clean.
+  const named = new Set(failures.map((failure) => failure.test));
+  for (const match of raw.matchAll(/^FAIL\t(\S+)(?:[ \t]+(.*))?$/gm)) {
+    const [line, pkg, detail] = match;
+    if (failures.length > 0 && !/\[(?:build|setup) failed\]/.test(line)) continue;
+    if (!pkg || named.has(pkg)) continue;
+    named.add(pkg);
+    const compile = new RegExp(`^# ${pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: .*)?\\n((?:(?!^#|^FAIL|^ok|^---|^===).*\\n?)*)`, "m").exec(raw)?.[1]?.trim();
+    const panic = /^panic: [\s\S]{0,1500}/m.exec(raw)?.[0];
+    failures.push({ test: pkg, message: (compile || panic || detail || "The package failed without naming a test.").slice(0, 2000) });
   }
-  return {
-    ok: false, framework: fw, passed: 0, failed: 0, skipped: 0,
-    failures: [{ test: "(runner)", message: "Could not parse structured test output; see rawOutput for the full run." }],
-    rawOutput: raw.slice(0, 32_000),
-    durationMs: Date.now() - start,
-  };
+
+  return { ok: failed === 0 && failures.length === 0, framework: fw, passed, failed, skipped, failures, rawOutput: clipOutput(raw), durationMs: Date.now() - start };
 }
 
-function _unknownFramework(root: string, start: number): TestResult {
+function unknownFramework(root: string, start: number): TestResult {
   return {
     ok: false, framework: "unknown", passed: 0, failed: 0, skipped: 0,
     failures: [{ test: "(detection)", message: `No known test framework detected in ${root}. Add jest.config.*, vitest.config.*, pytest.ini, or go.mod.` }],

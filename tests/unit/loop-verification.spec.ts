@@ -71,7 +71,6 @@ function harness(verification: LoopVerification | undefined, result: Partial<Loo
   const supervisor = new LoopSupervisor(store, tickets, dispatcher, { onError: (_id, error) => errors.push(error) }, undefined, undefined, {
     verification: () => verification,
     // Without the guard an explicit queue re-dispatches a ticket already in review.
-    explicitQueueStatusGuard: () => true,
   });
   const loop = store.create({ title: "verify", queue: { ids: ["A"] } });
   return { tickets, dispatched, supervisor, loopId: loop.definition.id, errors };

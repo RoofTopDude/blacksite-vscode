@@ -5,8 +5,6 @@ import {
   CheckCircle2,
   ChevronDown,
   CircleDot,
-  Clock3,
-  DollarSign,
   Eye,
   History,
   ListTodo,
@@ -22,7 +20,6 @@ import {
   ShieldX,
   Sparkles,
   Square,
-  TicketCheck,
   Trash2,
   Wrench,
   X,
@@ -32,10 +29,11 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { PageActions } from "@/components/PanelHeader";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { onMessage, post, readUiState, writeUiState } from "@/lib/bridge";
+import { useDraft } from "@/lib/use-draft";
 import { cn } from "@/lib/utils";
 import {
   isLoopsHostMessage,
@@ -136,24 +134,11 @@ function statusCopy(loop: LoopRecord): string {
   }
 }
 
-function Metric({ icon, label, value, tone }: { icon: ReactNode; label: string; value: string | number; tone?: string }) {
+function Metric({ label, value, tone }: { label: string; value: string | number; tone?: string }) {
   return (
     <div className="loop-metric" data-tone={tone}>
-      <span>{icon}{label}</span>
+      <span>{label}</span>
       <strong>{value}</strong>
-    </div>
-  );
-}
-
-function ReviewerBanner({ running }: { running: boolean }) {
-  return (
-    <div className={cn("loop-reviewer", running && "is-live")}>
-      <span className="loop-reviewer-orbit" aria-hidden><ShieldCheck /></span>
-      <div>
-        <strong>Continuation review</strong>
-        <span>Routine edits proceed automatically. Risky or unclear work blocks only its ticket.</span>
-      </div>
-      <span className="loop-reviewer-state">{running ? "Active" : "Ready"}</span>
     </div>
   );
 }
@@ -351,19 +336,18 @@ function ExecutionRow({ execution, now }: { execution: LoopExecution; now: numbe
   );
 }
 
-function EmptyState({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
-  return <div className="loop-empty"><span>{icon}</span><strong>{title}</strong><p>{detail}</p></div>;
+function EmptyState({ icon, title, detail, children }: { icon: ReactNode; title: string; detail: string; children?: ReactNode }) {
+  return <div className="loop-empty"><span>{icon}</span><strong>{title}</strong><p>{detail}</p>{children}</div>;
 }
 
-function Composer({ state, onClose }: { state: LoopsStateMessage; onClose: () => void }) {
-  const [title, setTitle] = useState("");
-  const [concurrency, setConcurrency] = useState(1);
-  const [selected, setSelected] = useState<string[]>([]);
+const EMPTY_LOOP = { title: "", concurrency: 1, selected: [] as string[], maxTickets: "", maxUsd: "", maxMinutes: "", startOnVerified: false };
+
+function Composer({ state, onClose: dismiss }: { state: LoopsStateMessage; onClose: () => void }) {
+  const [form, setForm, clearForm] = useDraft("loops.composer", EMPTY_LOOP);
+  const { title, concurrency, selected, maxTickets, maxUsd, maxMinutes, startOnVerified } = form;
+  const change = (patch: Partial<typeof EMPTY_LOOP>) => setForm((current) => ({ ...current, ...patch }));
+  const onClose = () => { clearForm(); dismiss(); };
   const [search, setSearch] = useState("");
-  const [maxTickets, setMaxTickets] = useState("");
-  const [maxUsd, setMaxUsd] = useState("");
-  const [maxMinutes, setMaxMinutes] = useState("");
-  const [startOnVerified, setStartOnVerified] = useState(false);
   const visible = state.availableTickets.filter((ticket) => {
     const query = search.toLowerCase().trim();
     return !query || `${ticket.id} ${ticket.title} ${ticket.labels.join(" ")}`.toLowerCase().includes(query);
@@ -386,12 +370,12 @@ function Composer({ state, onClose }: { state: LoopsStateMessage; onClose: () =>
   return (
     <section className="loop-composer reveal-in">
       <div className="loop-section-heading"><div><span>New loop</span><strong>Define the unattended boundary</strong></div><Button size="xs" variant="ghost" onClick={onClose}>Close</Button></div>
-      <label className="loop-field"><span>Objective</span><Input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Drain the auth backlog" /></label>
+      <label className="loop-field"><span>Objective</span><Input autoFocus value={title} onChange={(event) => change({ title: event.target.value })} placeholder="Drain the auth backlog" /></label>
       <div className="loop-composer-grid">
-        <label className="loop-field"><span>Workers</span><Input type="number" min={1} max={state.maxConcurrency} value={concurrency} onChange={(event) => setConcurrency(Math.max(1, Math.min(state.maxConcurrency, Number(event.target.value) || 1)))} /></label>
-        <label className="loop-field"><span>Ticket ceiling</span><Input type="number" min={1} value={maxTickets} onChange={(event) => setMaxTickets(event.target.value)} placeholder="No cap" /></label>
-        <label className="loop-field"><span>Spend ceiling</span><Input type="number" min={0} step="0.5" value={maxUsd} onChange={(event) => setMaxUsd(event.target.value)} placeholder="$ —" /></label>
-        <label className="loop-field"><span>Minutes</span><Input type="number" min={1} value={maxMinutes} onChange={(event) => setMaxMinutes(event.target.value)} placeholder="No cap" /></label>
+        <label className="loop-field"><span>Workers</span><Input type="number" min={1} max={state.maxConcurrency} value={concurrency} onChange={(event) => change({ concurrency: Math.max(1, Math.min(state.maxConcurrency, Number(event.target.value) || 1)) })} /></label>
+        <label className="loop-field"><span>Ticket ceiling</span><Input type="number" min={1} value={maxTickets} onChange={(event) => change({ maxTickets: event.target.value })} placeholder="No cap" /></label>
+        <label className="loop-field"><span>Spend ceiling</span><Input type="number" min={0} step="0.5" value={maxUsd} onChange={(event) => change({ maxUsd: event.target.value })} placeholder="$ —" /></label>
+        <label className="loop-field"><span>Minutes</span><Input type="number" min={1} value={maxMinutes} onChange={(event) => change({ maxMinutes: event.target.value })} placeholder="No cap" /></label>
       </div>
       <div className="loop-scope-heading"><span>Queue scope</span><small>{selected.length ? `${selected.length} selected` : "All ready backlog + triage tickets"}</small></div>
       <label className="loop-ticket-search"><Search /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Find tickets to pin…" /></label>
@@ -399,14 +383,14 @@ function Composer({ state, onClose }: { state: LoopsStateMessage; onClose: () =>
         {visible.map((ticket) => {
           const checked = selected.includes(ticket.id);
           return (
-            <button type="button" className={cn("loop-ticket-option", checked && "is-selected")} key={ticket.id} onClick={() => setSelected(checked ? selected.filter((id) => id !== ticket.id) : [...selected, ticket.id])}>
+            <button type="button" className={cn("loop-ticket-option", checked && "is-selected")} key={ticket.id} onClick={() => change({ selected: checked ? selected.filter((id) => id !== ticket.id) : [...selected, ticket.id] })}>
               <span>{checked ? <CheckCircle2 /> : <CircleDot />}</span><strong>{ticket.id}</strong><small>{ticket.title}</small>
             </button>
           );
         })}
       </div>
       <label className="loop-composer-check" title="A ticket that waits on another normally starts only after you close that one. With this on, it can start once the other is in review and its work was verified by a check. Closing tickets stays yours.">
-        <input type="checkbox" checked={startOnVerified} disabled={!state.workContracts} onChange={(event) => setStartOnVerified(event.target.checked)} />
+        <input type="checkbox" checked={startOnVerified} disabled={!state.workContracts} onChange={(event) => change({ startOnVerified: event.target.checked })} />
         <span>Start waiting tickets when a blocker's work is verified{state.workContracts ? "" : " (needs work contracts)"}</span>
       </label>
       <div className="loop-composer-note"><ShieldCheck />The continuation reviewer resolves lane approvals. Unsafe work becomes a ticket-level block.</div>
@@ -452,20 +436,17 @@ export function LoopsApp() {
   const progress = selected ? Math.min(100, (selected.totals.dispatched / progressMax) * 100) : 0;
 
   if (!state) {
-    return <main className="loops-root"><div className="loops-loading"><span><Activity /></span><strong>Connecting to loop supervisor…</strong></div></main>;
+    return <main className="loops-root"><div className="loops-loading"><strong>Connecting to loop supervisor…</strong></div></main>;
   }
 
   return (
     <main className="loops-root">
-      <header className="loops-header">
-        <div className="loops-title-row">
-          <div className="loops-brand"><span className="loops-brand-icon"><Bot /></span><div><span>Autonomous operations</span><h1>Ticket Loops</h1></div></div>
-          <div className="loops-header-actions">
-            <Button size="icon-sm" variant="ghost" title="Refresh" aria-label="Refresh loops" onClick={() => post({ type: "refresh" })}><RefreshCw /></Button>
-            <Button className="loops-new-button" size="sm" onClick={() => setComposerOpen((open) => !open)}><Plus />New loop</Button>
-          </div>
-        </div>
-        {state.loops.length > 0 && (
+      <PageActions>
+        <button type="button" className="workspace-action" title="Refresh" aria-label="Refresh loops" onClick={() => post({ type: "refresh" })}><RefreshCw /></button>
+        <button type="button" className={cn("workspace-action", composerOpen && "is-on")} title="New loop" aria-label="New loop" aria-pressed={composerOpen} onClick={() => setComposerOpen((open) => !open)}><Plus /></button>
+      </PageActions>
+      {state.loops.length > 1 && (
+        <header className="loops-header">
           <div className="loops-picker" aria-label="Available loops">
             {state.loops.map((loop) => (
               <button type="button" aria-pressed={loop.definition.id === selected?.definition.id} className={cn("loops-picker-item", loop.definition.id === selected?.definition.id && "is-selected")} key={loop.definition.id} onClick={() => post({ type: "select_loop", loopId: loop.definition.id })}>
@@ -474,20 +455,20 @@ export function LoopsApp() {
               </button>
             ))}
           </div>
-        )}
-      </header>
+        </header>
+      )}
 
       <div className="loops-scroll">
         {notice && <div className="loops-notice reveal-in" data-tone={notice.tone}>{notice.tone === "error" ? <AlertTriangle /> : <CheckCircle2 />}{notice.message}</div>}
         {composerOpen && <Composer state={state} onClose={() => setComposerOpen(false)} />}
 
         {!selected ? (
-          <EmptyState icon={<Sparkles />} title="Build your first loop" detail="Turn a ready ticket queue into supervised, unattended subagent work with durable history and spend controls." />
+          <EmptyState icon={<Sparkles />} title="Build your first loop" detail="Turn a ready ticket queue into supervised, unattended subagent work with durable history and spend controls.">{!composerOpen && <Button size="sm" className="mt-2" onClick={() => setComposerOpen(true)}>New loop</Button>}</EmptyState>
         ) : (
           <>
-            <section className={cn("loop-hero", selected.definition.status === "running" && "is-live")}>
+            <section className="loop-hero">
               <div className="loop-hero-top">
-                <div className="loop-hero-copy"><span className="loop-kicker"><i aria-hidden />{selected.supervisorRunning ? "Supervisor online" : "Supervisor ready"}</span><h2>{selected.definition.title}</h2><p>{statusCopy(selected)}</p></div>
+                <div className="loop-hero-copy"><h2>{selected.definition.title}</h2><p>{statusCopy(selected)}</p></div>
                 <StatusBadge status={selected.definition.status} />
               </div>
               <div className="loop-progress" role="progressbar" aria-label="Loop ticket progress" aria-valuemin={0} aria-valuemax={progressMax} aria-valuenow={Math.min(selected.totals.dispatched, progressMax)}><span style={{ width: `${progress}%` }} /></div>
@@ -502,13 +483,13 @@ export function LoopsApp() {
             </section>
 
             <section className="loop-metrics">
-              <Metric icon={<DollarSign />} label="This execution" value={money(currentExecution?.totals.usd)} tone="info" />
-              <Metric icon={<History />} label="Lifetime" value={money(selected.totals.usd)} />
-              <Metric icon={<TicketCheck />} label="Awaiting review" value={selected.totals.succeeded} tone="ok" />
-              <Metric icon={<ShieldX />} label="Review blocked" value={selected.totals.parked} tone={selected.totals.parked ? "warning" : undefined} />
+              <Metric label="This execution" value={money(currentExecution?.totals.usd)} />
+              <Metric label="Lifetime" value={money(selected.totals.usd)} />
+              <Metric label="Awaiting review" value={selected.totals.succeeded} />
+              <Metric label="Review blocked" value={selected.totals.parked} tone={selected.totals.parked ? "warning" : undefined} />
             </section>
 
-            <ReviewerBanner running={selected.definition.status === "running"} />
+            <p className="loop-reviewer">Routine edits go ahead on their own. Risky or unclear work is held for review, and holds up only its own ticket.</p>
 
             {selected.definition.endedReason && <div className="loop-ended-reason"><AlertTriangle />{selected.definition.endedReason}</div>}
             <ResumeOffer loop={selected} />
@@ -516,11 +497,10 @@ export function LoopsApp() {
 
             <section className="loop-detail">
               <nav className="loop-tabs" aria-label="Loop details" role="tablist">
-                <button type="button" role="tab" aria-selected={tab === "lanes"} className={tab === "lanes" ? "is-active" : ""} onClick={() => setTab("lanes")}><Activity />Lanes <span>{selected.iterations.length}</span></button>
-                <button type="button" role="tab" aria-selected={tab === "queue"} className={tab === "queue" ? "is-active" : ""} onClick={() => setTab("queue")}><ListTodo />Queue <span>{queueCount}</span></button>
-                <button type="button" role="tab" aria-selected={tab === "executions"} className={tab === "executions" ? "is-active" : ""} onClick={() => setTab("executions")}><Clock3 />Executions <span>{selected.executions.length}</span></button>
+                <button type="button" role="tab" aria-selected={tab === "lanes"} className={tab === "lanes" ? "is-active" : ""} onClick={() => setTab("lanes")}>Lanes <span>{selected.iterations.length}</span></button>
+                <button type="button" role="tab" aria-selected={tab === "queue"} className={tab === "queue" ? "is-active" : ""} onClick={() => setTab("queue")}>Queue <span>{queueCount}</span></button>
+                <button type="button" role="tab" aria-selected={tab === "executions"} className={tab === "executions" ? "is-active" : ""} onClick={() => setTab("executions")}>Executions <span>{selected.executions.length}</span></button>
               </nav>
-              <Separator />
               <div className="loop-tab-panel">
                 {tab === "lanes" && (selected.iterations.length ? (
                   <div className="loop-lanes">

@@ -19,7 +19,7 @@ import { SearchBar } from "./panels/SearchBar";
 import { Minimap } from "./panels/Minimap";
 import { Legend, MapKeyPanel } from "./panels/Legend";
 import { MapControls } from "./panels/MapControls";
-import { LiveActivityChip, RunPlaybackControls, HelpChip, capacityWarning, LspDiagnostics } from "./panels/StatusChips";
+import { LiveActivityChip, RunPlaybackControls, HelpChip, LspDiagnostics } from "./panels/StatusChips";
 import { MapButton } from "./panels/ui";
 
 
@@ -286,23 +286,6 @@ export function GraphApp() {
       )}
       <RunPlaybackControls view={view} />
       {view.runPlayback.mode === "live" && <LiveActivityChip live={view.liveActivity} onFocus={focusNode} />}
-      {view.truncated && (
-        <div
-          className={`map-status-warning pointer-events-auto absolute left-1/2 -translate-x-1/2 text-2xs ${
-            view.runPlayback.mode === "playback"
-              ? "top-20"
-              : view.liveActivity.length > 0 && view.runPlayback.summaries.length > 0
-                ? "top-24"
-                : view.liveActivity.length > 0 || view.runPlayback.summaries.length > 0
-                ? "top-14"
-                : "top-3"
-          }`}
-          title="Raise the indexed, rendered, or relationship caps in Blacksite's graph settings on capable machines."
-          role="status"
-        >
-          {capacityWarning(view)}
-        </div>
-      )}
       {!renderError && view.indexing && view.nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="map-panel map-card map-analysis-progress flex items-center gap-2 !py-2 text-sm text-[color:var(--map-text-2)]" role="status" aria-live="polite">

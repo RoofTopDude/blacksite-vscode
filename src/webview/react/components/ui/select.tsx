@@ -20,6 +20,8 @@ interface SelectProps {
   className?: string;
   /** Accessible name, when no visible <label> is wired to this control. */
   ariaLabel?: string;
+  /** Tooltip on the closed control: what the current choice means. */
+  title?: string;
   /** Shown before the selected label in the closed trigger only ("Sort: ", "Group: "), so a
    * toolbar select names its dimension without every option in the open list repeating it. */
   valuePrefix?: string;
@@ -41,7 +43,7 @@ interface SelectProps {
  * Deliberately not a full combobox — no typeahead, no search. These are short, fixed
  * option sets, and the extra affordances would be chrome nobody asked for.
  */
-function Select({ value, options, onChange, disabled, placeholder = "Select…", className, ariaLabel, valuePrefix, side = "bottom" }: SelectProps) {
+function Select({ value, options, onChange, disabled, placeholder = "Select…", className, ariaLabel, title, valuePrefix, side = "bottom" }: SelectProps) {
   const [open, setOpen] = React.useState(false);
   const [alignEnd, setAlignEnd] = React.useState(false);
   const rootRef = React.useRef<HTMLDivElement>(null);
@@ -152,6 +154,7 @@ function Select({ value, options, onChange, disabled, placeholder = "Select…",
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel}
+        title={open ? undefined : title}
         onClick={() => setOpen((value_) => !value_)}
         onKeyDown={onKeyDown}
         className="bls-select-trigger"

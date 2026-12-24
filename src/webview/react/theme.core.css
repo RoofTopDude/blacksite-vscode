@@ -38,10 +38,10 @@
   --color-info: var(--s-info);
 
   /* Tight radius scale for a narrow side panel. */
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-md: calc(var(--radius) - 1px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 2px);
 
   /* ── Typography scale ────────────────────────────────────────────────
      The single set of text sizes for every webview surface. Replaces the

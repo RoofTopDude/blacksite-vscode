@@ -1,9 +1,8 @@
-import type * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
 import { toolRoundFingerprint } from "./orchestration/tool-round-fingerprint.js";
-import { ProgressMonitor, progressPrompt, type ProgressFacts, type ProgressThresholds } from "./orchestration/progress-monitor.js";
-import type { HookInput, HookOutcome, HookProvider } from "./hooks.js";
+import { ProgressMonitor, progressPrompt, type ProgressFacts } from "./orchestration/progress-monitor.js";
+import type { HookInput, HookOutcome } from "./hooks.js";
 import { browserTool, redactBrowserPayload } from "./browser/privacy.js";
 import {
   type AgentMessage,
@@ -12,13 +11,10 @@ import {
   appendOpenAIWorkspaceContextTail,
   appendWorkspaceContextTail,
   assistantMessageFromTurn,
-  type BedrockCredentials,
   buildAnthropicSystemBlocks,
   buildAnthropicWireTools,
-  type CacheTtl,
   type ContentBlock,
   createModelClient,
-  DEFAULT_RETRY_POLICY,
   extractContextOverflowLimit,
   extractOutputTokenLimit,
   type HostedSearchPolicy,
@@ -26,20 +22,14 @@ import {
   hostedSearchSummary,
   type ImageBlock,
   isContextOverflowErrorMessage,
-  isOpenAIReasoningModel,
   isOutputTokenLimitErrorMessage,
   isRetryableError,
   type ModelClient,
-  type ModelPricing,
   type ModelRequest,
   type ModelTransport,
   normalizeForProvider,
   openAIEffectiveSystem,
-  type OpenAIReasoningEffort,
-  type OpenAIServiceTier,
-  type OpenRouterProviderPreferences,
   planThinking,
-  type ProviderActivityEvent,
   type ProviderName,
   ProviderTurnEventQueue,
   type ProviderTurnResult,
@@ -49,25 +39,17 @@ import {
   resolveAnthropicBetaExtras as resolveAnthropicBetaExtrasFor,
   resolveAnthropicNativeBlocks,
   resolveOutputCeiling,
-  resolveReasoningEffort,
-  type RetryPolicy,
   safeRecentStart,
-  type SamplingKey,
   sanitizeOversizedToolInputs,
   stripUnsignedThinking,
-  type SubscriptionStream,
   subscriptionTransport,
-  supportsFastMode,
   supportsNativeToolSearch,
-  supportsTaskBudget,
-  type ThinkingConfig,
   type ThinkingPlan,
   type ToolResultBlock,
   type ToolUseBlock,
   toOpenAIMessages,
   type TransportContext,
 } from "@blacksite-agent/llm";
-import type { LocalRuntime, McpServer } from "@blacksite/local-runtime";
 import {
   CONTEXT_TOOLS, WORKSPACE_TOOLS, MEMORY_TOOLS, DIAGNOSTICS_TOOLS, CODE_INTEL_TOOLS, GIT_TOOLS, TEST_TOOLS, WORKTREE_TOOLS, SUBAGENT_TOOLS, SERVICE_TOOLS, BROWSER_TOOLS, RESEARCH_TOOLS, SEQUENCE_TOOLS, LOOP_TOOLS, UI_TOOLS, PLANNING_TOOLS, TICKET_TOOLS, GRAPH_TOOLS, WORK_GRAPH_TOOLS, DATA_TOOLS, TRANSCRIPT_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS, DIAGRAM_TOOLS, AGENT_MEMORY_TOOLS, RESULT_PAGING_TOOLS, REFERENCE_TOOLS, SKILL_TOOLS,
   resolveToolDispatch,
@@ -77,50 +59,47 @@ import {
   checkAgainstSchema,
   coerceToolInput,
   suggestToolName,
-  isMutatingServiceTool,
   TOOL_LOADING_TOOLS,
 } from "./tools/definitions.js";
 // Re-exported: specs and older call sites import it from here.
 export { isMutatingServiceTool } from "./tools/definitions.js";
 import type { ToolDefinition, QCardOption, QCardQuestion } from "./tools/definitions.js";
 import { ToolOutputStore } from "./agent/tool-output-store.js";
+import { isParallelSubagent, mergeAsyncGenerators, spawnLane } from "./agent/lanes.js";
+import { EDIT_WRITE_SCOPE, isEventStream, toolHandlerFor } from "./agent/tool-handlers.js";
+import type { BatchReview, ToolHost } from "./agent/tool-host.js";
+import { isOk, summarizeResult } from "./agent/tool-results.js";
+// Re-exported: specs and older call sites import these from here.
+export { mergeAsyncGenerators } from "./agent/lanes.js";
+export { recordUiPreferenceFromAnswer, uiPreferenceKeyFor, type UiPreferenceRecord } from "./agent/question-card.js";
+export { summarizeResult } from "./agent/tool-results.js";
 import { ContextArchive } from "./context/archive.js";
 import { ContextLedger, type RequestShape } from "./context/ledger.js";
-import { ContextReportAccumulator, toolResultStats, type ContextReport } from "./context/report.js";
+import { ContextReportAccumulator, toolResultStats } from "./context/report.js";
 import { layoutAttachedContext, type WorkspaceContextParts } from "./context/layout.js";
 import { BASELINE_CONTEXT_FLAGS, contextLedgerActive, type ContextFlags } from "./context/flags.js";
 import { AGING_TARGET_FRACTION, AGING_TURN_START_FRACTION, planAging, tokensFrom, type AgingCache } from "./context/policy.js";
 import { buildSetAsideStub, isSetAside, type SetAsideWhy } from "./context/stubs.js";
 import { estimateTokens } from "./context/model.js";
+import { ContextPressure, estimateContentTokens } from "./context/pressure.js";
 import type { LedgerSnapshot } from "./context/ledger.js";
 import { cacheEconomicsFor } from "./pau-cache-economics.js";
 import { isVerificationCommand } from "./agent/verification-commands.js";
 import { failedFiles, outstandingFiles, recordCheck, recordMutation, withoutFiles, type CheckCoverage } from "./agent/verification-ledger.js";
 import type { AgentMemoryIndex } from "./agent-memory-index.js";
-import { capturePauReceipt, pauTraceFormatFor, type PauReceipt } from "./pau-metrics.js";
+import { capturePauReceipt, pauTraceFormatFor } from "./pau-metrics.js";
 import { PauCacheObserver } from "./pau-cache-observer.js";
 import {
   NO_BROWSER_FOUND,
-  validateBrowserActionUrls,
-  type BrowserRunner,
 } from "./chromium-runner.js";
-import type { SequenceToolProvider } from "./sequences/sequence-service.js";
-import type { LoopToolProvider } from "./loops/loop-tool-provider.js";
-import type { EditProvider } from "./diff-edit-service.js";
-import type { ToolDiffSummary } from "./edit-diff-stats.js";
-import type { JsonOperation } from "./json-pointer.js";
-import type { DiagnosticsProvider, ProblemInput } from "./diagnostics-publisher.js";
-import type { LspProvider } from "./lsp-service.js";
-import type { PlanningProvider } from "./planning-store.js";
-import type { TicketToolProvider } from "./ticket-store.js";
-import { normalizeStoredPath, type GraphAnnotationProvider } from "./graph-annotation-store.js";
+import { normalizeStoredPath } from "./graph-annotation-store.js";
 import { resolvePreviewProjectCss } from "./preview-assets.js";
-import { buildDesignDigest, DEFAULT_DIGEST_LIMITS } from "./preview-design-digest.js";
-import { buildCodePreview, buildMountPreview, type PreviewMount } from "./preview-build.js";
-import { renderPreview } from "./preview-render.js";
+
+import { prepareQuestionPreviews, type PreviewProblem } from "./question-previews.js";
+
 import { prepareVisionImage } from "./vision-image.js";
 import { FileFreshnessLedger, freshnessWarning, writtenPathsFromResult } from "./file-freshness.js";
-import { SHELL_TOOLS, type SessionClaims } from "./orchestration/claims/session-claims.js";
+import { SHELL_TOOLS } from "./orchestration/claims/session-claims.js";
 import type {
   AgentStopReason,
   CompressionTrigger,
@@ -142,14 +121,11 @@ import { isGateDeferred } from "./gate-deferral.js";
 import {
   commandApprovalScope,
   TurnApprovalGrants,
-  type ApprovalCategory,
   type ApprovalScope,
 } from "./approval-scope.js";
 import { planModeRefusal, planModeWithholds } from "./plan-mode-policy.js";
-import type { ActiveWorkContract } from "./orchestration/active-contract.js";
 import { mutationTargets, outOfScope, scopeGateDescription } from "./orchestration/contract-scope.js";
-import type { CheckEvidence, ObservedChange, ReceiptSummary } from "./orchestration/work-receipt.js";
-import type { WorkContract } from "./orchestration/work-contract.js";
+import type { CheckEvidence, ObservedChange } from "./orchestration/work-receipt.js";
 import { isMcpTypedToolName, type McpTypedTool } from "./mcp-tool-catalog.js";
 import { buildToolRoster, firstSentence, isCoreTool, searchTools, toolSearchDescription, TOOL_SEARCH_NAME } from "./agent/tool-loading.js";
 import { saveCheckpoint, clearCheckpoint } from "./checkpoint.js";
@@ -164,6 +140,21 @@ import { sanitizePendingGateForPersistence, stripImagesForPersistence, wrapAttac
 
 export { stripImagesForPersistence };
 import type { ProviderTurnSession } from "./agent-loop-contract.js";
+import type {
+  ApprovalChoices,
+  SteerMessage,
+  SessionRewindSnapshot,
+  ApprovalReviewVerdict,
+  ApprovalBatchCandidate,
+  AgentEvent,
+  McpServerResolution,
+  AgentSessionOptions,
+  CompressionProvider,
+  TurnOrigin,
+  SendOptions,
+} from "./agent/contracts.js";
+
+export type * from "./agent/contracts.js";
 
 const DEFAULT_MAX_TOKENS = 32768;
 const DEFAULT_MAX_ITER   = 40;
@@ -219,8 +210,47 @@ type CompactionOutcome = "compressed" | "skipped" | "failed";
  */
 const UI_TOOL_NAMES = new Set(UI_TOOLS.map((t) => t.name));
 
-/** The grant an "Allow All" on an editor diff records, and the one editor/LSP edits consult. */
-const EDIT_WRITE_SCOPE: ApprovalScope = { category: "edit", tier: "write" };
+/** Tools whose result carries a picture, and what to ask of it when the model cannot see. */
+const RESULT_IMAGES: Readonly<Record<string, { field: string; describe: string; optional?: boolean }>> = {
+  reference_zoom_image: {
+    field: "mediaDataUrl",
+    describe: "Describe this cropped/zoomed image region in detail — visible text, UI elements, colors, and anything relevant to why it was zoomed in on.",
+  },
+  sequence_inspect: {
+    field: "mediaDataUrl",
+    optional: true,
+    describe: "Inspect this retained run artifact as evidence. Describe the visible state precisely, and distinguish observations from conclusions.",
+  },
+  // An image file comes back as a data URL rather than text, so the model gets the real picture.
+  file_read: {
+    field: "mediaDataUrl",
+    optional: true,
+    describe: "Describe this image file in detail — visible text, layout, UI elements, colors, and anything relevant to why it was opened.",
+  },
+  browser_screenshot: {
+    field: "dataUrl",
+    describe: "Describe this browser screenshot in detail — visible text, layout, UI elements, colors, and anything relevant to verifying the page rendered correctly.",
+  },
+  // The whole point of this tool is that the agent *looks* at its own preview before the user does,
+  // so the screenshot has to arrive as a real vision block.
+  ui_preview_render: {
+    field: "dataUrl",
+    describe: "Review this rendered UI preview as the user will see it. Judge layout, spacing, hierarchy, typography, "
+      + "state treatment and whether it reads as a finished piece of the product — and name specifically what to fix.",
+  },
+};
+
+/** The one line a finished call shows in the transcript. */
+function describeOutcome(result: unknown, ok: boolean): string {
+  return ok ? summarizeResult(result) : String((result as Record<string, unknown> | undefined)?.["error"] ?? "Failed");
+}
+
+function missingCommandNotice(result: unknown): AgentEvent {
+  const hint = (result as { missingCommand?: { command?: string; alternative?: { command?: string; certain?: boolean } } }).missingCommand;
+  return hint?.alternative?.certain
+    ? { type: "execution_diagnostic", level: "info", message: `\`${hint.command}\` is not on PATH here, but \`${hint.alternative.command}\` is installed; the agent will use that instead.` }
+    : { type: "execution_diagnostic", level: "warn", message: `\`${hint?.command}\` is not installed on this machine. The agent will avoid it for the rest of this turn — install it to unblock commands that need it.` };
+}
 
 /** Bounds on the recorded user prompts: enough history for a reviewer to judge intent, never a
  *  second copy of a long conversation. */
@@ -241,37 +271,6 @@ const MAX_RECORDED_PROMPT_CHARS = 8_000;
  */
 export const UNSHEDDABLE_TOOL_NAMES: readonly string[] = ["question_card"];
 
-/** The JSON schema checks types and required fields, but JSON Schema's optional item-count
- * constraints are not part of the compact tool-definition helpers. Validate the interaction
- * contract here so a malformed model call cannot render a card with nothing selectable and
- * suspend the agent indefinitely. */
-function validateQuestionCardQuestions(questions: QCardQuestion[]): string | null {
-  if (questions.length < 1 || questions.length > 4) {
-    return "Invalid question card: provide between 1 and 4 questions.";
-  }
-  for (let questionIndex = 0; questionIndex < questions.length; questionIndex++) {
-    const question = questions[questionIndex]!;
-    if (!question.question.trim()) return `Invalid question card: question ${questionIndex + 1} is empty.`;
-    if (question.options.length < 1 || question.options.length > 4) {
-      return `Invalid question card: question ${questionIndex + 1} needs between 1 and 4 options.`;
-    }
-    const optionKeys = new Set<string>();
-    for (let optionIndex = 0; optionIndex < question.options.length; optionIndex++) {
-      const option = question.options[optionIndex]!;
-      if (!option.key.trim()) return `Invalid question card: option ${optionIndex + 1} in question ${questionIndex + 1} has no key.`;
-      if (!option.label.trim()) return `Invalid question card: option ${optionIndex + 1} in question ${questionIndex + 1} has no label.`;
-      if (optionKeys.has(option.key)) return `Invalid question card: option keys in question ${questionIndex + 1} must be unique.`;
-      optionKeys.add(option.key);
-      // A preview object carrying neither is almost always a truncated tool call; catching it here
-      // turns a blank iframe the user has to puzzle over into a message the agent can act on.
-      const preview = option.preview;
-      if (preview && !preview.mount && !(preview.code ?? "").trim()) {
-        return `Invalid question card: preview for option "${option.key}" needs either \`code\` or \`mount\`.`;
-      }
-    }
-  }
-  return null;
-}
 
 const MAX_INTERNAL_AUTO_CONTINUE_TURNS = 3;
 /**
@@ -292,6 +291,8 @@ const MAX_VERIFICATION_ENFORCEMENT_CONTINUATIONS = 2;
  * no new evidence and are a reliable loop signal; six arbitrary read-only calls are not.
  */
 const DUPLICATE_TOOL_ROUND_THRESHOLD = 3;
+/** How long a finished tool call waits for its similar-calls hint before going on without it. */
+const SIMILAR_CALLS_GRACE_MS = 150;
 /** Capped so a model that ignores a recovery prompt still reaches its normal turn limit. */
 const MAX_DUPLICATE_TOOL_ROUND_NUDGES = 3;
 /** Safe fallback when neither the live model catalog nor family metadata exposes an output cap. */
@@ -512,73 +513,6 @@ function duplicateToolRoundPrompt(rounds: number, tools: string): string {
   ].join("\n");
 }
 
-// ── Provider config ────────────────────────────────────────────────────────────
-
-
-// ── Public event types ─────────────────────────────────────────────────────────
-
-export type BaseAgentEvent =
-  | ProviderActivityEvent
-  | { type: "iteration_start"; iteration: number }
-  | { type: "text_delta"; text: string }
-  | { type: "thinking_delta"; text: string }
-  /** A retryable failure killed the in-flight generation. Every text/thinking delta emitted
-   *  since the last turn boundary is void — discard the live assistant bubble; the retry's
-   *  output follows and replaces it. */
-  | { type: "turn_reset"; reason: string }
-  /** `serviceTier` is the processing tier that actually served the request, read back from
-   *  OpenAI's echoed `service_tier` — not the one that was requested, which OpenAI may decline
-   *  to honour. Undefined on providers that have no such concept. Cost estimation scales the
-   *  per-model rates by it, so a flex turn is billed at half and a fast turn at double.
-   *  `provider` and `model` name the session that made the call. Cost is priced from them, not
-   *  from settings, because a delegated lane can run on a different provider or model than the
-   *  one configured, and the settings can change while a call is in flight. */
-  | { type: "usage_update"; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cacheWrite1hTokens?: number; webSearchRequests?: number; serviceTier?: string; provider?: ProviderName; model?: string }
-  /** Beta, opt-in (`AgentSessionOptions.pauMetricsEnabled`). Read-only context-utilization
-   *  measurement for the turn that just produced `usage_update` — see pau-metrics.ts. Absent
-   *  entirely when the flag is off; never affects what was already sent to the provider. */
-  | { type: "pau_receipt"; receipt: PauReceipt }
-  /** Opt-in (`blacksite.context.report`). What the turn's requests carried and what the session
-   *  has paid for so far, from the context ledger. Emitted once per turn, before turn_complete.
-   *  Measurement only. */
-  | { type: "context_report"; report: ContextReport }
-  | { type: "runtime_state"; state: SessionRuntimeState }
-  | { type: "execution_diagnostic"; level: "info" | "warn" | "error"; message: string }
-  | { type: "tool_call_start"; toolCallId: string; toolName: string; inputPreview: string; input: Record<string, unknown> }
-  /** `diffs` lists the files this call actually changed, each reopenable as a real diff from
-   *  the transcript row. Present only when an editDiffJournal is wired and the call left bytes
-   *  behind — absent is the normal state for every read-only tool. */
-  | { type: "tool_call_result"; toolCallId: string; toolName: string; ok: boolean; summary: string; result: unknown; elapsedMs: number; diffs?: ToolDiffSummary[] }
-  | { type: "approval_pending"; toolCallId: string; description: string; tier: string; unrecognizedCommand?: boolean }
-  | { type: "approval_result"; toolCallId: string; granted: boolean; decision: ApprovalDecision; deferred?: boolean }
-  /** Auto mode's decision on a gated call, before (or instead of) asking the user. "allowed" runs
-   *  the call once; "escalated" means the user is asked next, with this reason. */
-  | { type: "approval_review"; toolCallId: string; verdict: "allowed" | "escalated"; reason: string }
-  | { type: "question_card_pending"; toolCallId: string; questions: QCardQuestion[] }
-  | { type: "question_card_result"; toolCallId: string; answers: string[][] }
-  /** Messages the user sent while the run was going, now in the model's context (see enqueueSteer). */
-  | { type: "steer_delivered"; ids: string[] }
-  | { type: "turn_complete"; stopReason: AgentStopReason; iterations: number }
-  | { type: "error"; message: string };
-
-/** One piece of a running command's output, for AgentSessionOptions.onToolOutput. */
-export interface ToolOutputEvent {
-  toolCallId: string;
-  toolName: string;
-  stream: "stdout" | "stderr";
-  text: string;
-}
-
-/** A message the user sent while a run was in progress, delivered at the run's next step. */
-export interface SteerMessage {
-  id: string;
-  /** The full content as it should reach the model: mentions, context and attachment notes folded in. */
-  text: string;
-  images?: ImageBlock[];
-  /** Only the words the user typed, for the reviewers that judge intent. */
-  userText?: string;
-}
-
 /** Frames a steer so the model reads it as the user speaking mid-run, not as a new request that
  *  replaces the task. */
 export const STEER_PREFIX = "[Message from the user during the run]";
@@ -587,216 +521,7 @@ export function steerPrompt(text: string): string {
   return `${STEER_PREFIX}\n${text}\n\nTake this into account from your next step. It adds to the current task unless it says otherwise.`;
 }
 
-export type SubagentComplexity = "auto" | "standard" | "complex" | "deep";
-
-export interface SubagentSpawnInput {
-  task: string;
-  context?: string;
-  complexity?: SubagentComplexity;
-  label?: string;
-  parallel?: boolean;
-  profileId?: string;
-  /** Optional link to one step of a tracked plan (see plan_create/plan_update) — when all three
-   *  are set, the linked step is synced automatically as this lane runs (see
-   *  AgentSession._syncSubagentStepStart/_syncSubagentStepEnd). */
-  planId?: string;
-  phaseId?: string;
-  stepId?: string;
-  /** Optional narrowing of the lane's work contract, proposed by the model. Validated strictly by
-   *  the host against what the lane may be given; anything wider refuses the spawn. Ignored while
-   *  orchestration contracts are off. */
-  contract?: unknown;
-}
-
-export interface SubagentBudgetSummary {
-  complexity: Exclude<SubagentComplexity, "auto">;
-  /** No-progress window. The lane is killed only after this long with nothing at all coming
-   *  out of the child — not after this long of running. A lane that is still streaming, still
-   *  running tools, or still waiting on a human keeps going. */
-  idleTimeoutSeconds: number;
-  /** Absolute ceiling on lane wall-clock time, excluding any stretch spent blocked on a human
-   *  decision. Bounds a lane that stays busy forever without converging. */
-  maxRuntimeSeconds: number;
-  maxToolRounds: number;
-}
-
-export interface SubagentSpawnToolResult {
-  ok: true;
-  subRequestId: string;
-  answer: string;
-  toolRounds: number;
-  usage: null;
-  scratchFiles: [];
-  budget: SubagentBudgetSummary;
-  nextStep?: string;
-  /** What the host observed, when the lane ran under a work contract. */
-  receipt?: ReceiptSummary;
-}
-
-/** Why a lane ended without a usable answer. Drives the parent's retry-or-continue call:
- *  a timeout is worth respawning with more budget, a no_answer usually is not. */
-export type SubagentFailureKind = "timeout" | "cancelled" | "no_answer" | "error";
-
-/** One tool the delegated lane executed. */
-export interface SubagentTraceEntry {
-  tool: string;
-  ok: boolean;
-  summary: string;
-}
-
-/**
- * What a failed lane hands back.
- *
- * A bare error string forces the parent to choose blindly between respawning (paying the
- * full cost again, possibly to fail the same way) and giving up. The lane usually did real
- * work before it died — files read, findings established, sometimes a near-complete answer
- * cut off by the timeout — and that work is recoverable if the parent can see it. So a
- * failure returns the same evidence a success would, plus enough forensics to judge
- * whether the remaining gap is worth another lane.
- */
-export interface SubagentSpawnFailureResult {
-  ok: false;
-  subRequestId: string;
-  error: string;
-  failureKind: SubagentFailureKind;
-  budget: SubagentBudgetSummary;
-  toolRounds: number;
-  elapsedMs: number;
-  stopReason: string;
-  /** Whatever the lane produced before failing — on a timeout this is often complete
-   *  enough to use as-is, which is the single most valuable field here. */
-  partialAnswer: string;
-  /** Tools the lane actually ran, oldest first, capped at SUBAGENT_TRACE_LIMIT. */
-  executionTrace: SubagentTraceEntry[];
-  /** Whether executionTrace dropped earlier entries to stay within the cap. */
-  executionTraceTruncated: boolean;
-  /** Distinct workspace paths the lane touched, so the parent can tell coverage from silence. */
-  filesTouched: string[];
-  /** Explicit retry-or-continue guidance, tailored to failureKind. */
-  nextStep: string;
-  /** What the host observed, when the lane ran under a work contract. */
-  receipt?: ReceiptSummary;
-}
-
-export type SubagentProviderMessage =
-  | {
-    type: "subagent_lane_start";
-    parentToolCallId: string;
-    laneId: string;
-    subRequestId: string;
-    label: string;
-    task: string;
-    /** True when this reopens a lane that already ran, rather than starting a new one. The
-     *  laneId is deliberately the original's, so without this flag the transcript cannot tell
-     *  a resumed lane from a redundant start for one it is already showing. */
-    isFollowUp?: boolean;
-    /** What the lane may use, so a view of many lanes can show how much of each is spent. */
-    budget?: SubagentBudgetSummary;
-  }
-  | {
-    type: "subagent_lane_event";
-    parentToolCallId: string;
-    laneId: string;
-    event: BaseAgentEvent;
-  }
-  | {
-    type: "subagent_lane_complete";
-    parentToolCallId: string;
-    laneId: string;
-    subRequestId: string;
-    label: string;
-    ok: boolean;
-    answer: string;
-    error?: string;
-    elapsedMs: number;
-    stopReason: string;
-    toolRounds: number;
-    budget: SubagentBudgetSummary;
-  }
-  | {
-    type: "subagent_tool_result";
-    result: SubagentSpawnFailureResult | SubagentSpawnToolResult;
-  };
-
-/** A conversation at one moment, for rewind. See AgentSession.captureRewindSnapshot. */
-export interface SessionRewindSnapshot {
-  messages: SessionMessage[];
-  fullHistory: SessionMessage[];
-  state: PersistedSessionState;
-}
-
-export interface ApprovalReviewRequest {
-  toolCallId: string;
-  toolName: string;
-  category: ApprovalCategory;
-  tier: string;
-  description: string;
-  unrecognizedCommand?: boolean;
-  /** The call's arguments, for rules that depend on them (which file an edit targets). */
-  input: Record<string, unknown>;
-  /** Kinds of untrusted outside content this session has read: "web", "browser", "mcp", "service". */
-  untrustedSources?: string[];
-}
-
-/** What the batch reviewer is told about the session the calls come from. */
-export interface ApprovalBatchContext {
-  untrustedSources: string[];
-}
-
-export type ApprovalReviewVerdict = { action: "allow" | "escalate"; reason: string };
-
-export interface ApprovalBatchCandidate {
-  toolCallId: string;
-  toolName: string;
-  input: Record<string, unknown>;
-  /** Resolved destination for an MCP call, without credentials. */
-  description?: string;
-}
-
-export interface SubagentSpawnRequest {
-  parentSessionId: string;
-  parentToolCallId: string;
-  input: SubagentSpawnInput;
-  signal?: AbortSignal;
-  /** The parent's active request mode. A lane spawned while the parent plans is itself in plan
-   *  mode — otherwise delegation would be a way around the read-only restriction. */
-  requestMode?: ActiveRequestMode;
-  /** A contract the host issued for this lane (a loop ticket). Never set from model input. */
-  contract?: WorkContract;
-}
-
-export interface SubagentFollowUpInput {
-  subRequestId: string;
-  message: string;
-  complexity?: SubagentComplexity;
-}
-
-export interface SubagentFollowUpRequest {
-  parentSessionId: string;
-  parentToolCallId: string;
-  input: SubagentFollowUpInput;
-  signal?: AbortSignal;
-  /** See SubagentSpawnRequest.requestMode. */
-  requestMode?: ActiveRequestMode;
-}
-
-export interface SubagentProvider {
-  spawn(request: SubagentSpawnRequest): AsyncGenerator<SubagentProviderMessage>;
-  /**
-   * Resume a finished lane with a new message, keeping its accumulated context.
-   *
-   * Optional so a host can supply spawn-only delegation; AgentSession reports the
-   * capability as unavailable rather than failing when this is absent.
-   */
-  followUp?(request: SubagentFollowUpRequest): AsyncGenerator<SubagentProviderMessage>;
-}
-
-export type AgentEvent = BaseAgentEvent
-  | Exclude<SubagentProviderMessage, { type: "subagent_tool_result" }>;
-
 export type { QCardOption, QCardQuestion };
-
-
 
 /** Adds model-facing guidance only when deterministic run inspection requires review. */
 export function withSequenceEvidenceGuidance(value: Record<string, unknown>): Record<string, unknown> {
@@ -814,28 +539,6 @@ export function withSequenceEvidenceGuidance(value: Record<string, unknown>): Re
     _evidence_guidance: `Retained evidence requires review${first?.["label"] ? `: ${String(first["label"])}` : "."}${cursor} Inspect the stable evidence cursor before concluding; compare the declared baseline for regression work.`,
   };
 }
-
-
-
-
-/** Outcome of turning a model-visible MCP server id into something the runtime can contact.
- *  The failure carries prose because the agent's best next move depends on which failure it
- *  was — retry later, ask the user to authorize, or stop reaching for that server. */
-export type McpServerResolution =
-  | {
-    ok: true;
-    server: McpServer;
-    /** The cached input schema of one of the server's tools, when it has been discovered. Lets a
-     *  call with the wrong arguments fail before the user is asked to approve it. */
-    toolSchema?: (toolName: string) => Record<string, unknown> | undefined;
-    /** Set when the user chose to run this tool without asking: "always" (Always allow) or
-     *  "read_only" (the server runs its read-only tools unasked). */
-    autoApproval?: (toolName: string) => "always" | "read_only" | undefined;
-    /** True for a tool the server marks destructive: it is gated as a destructive operation,
-     *  which auto mode never approves on its own. */
-    destructive?: (toolName: string) => boolean;
-  }
-  | { ok: false; message: string };
 
 /** The pseudo tool name an "Always allow" for reading a server's resources is stored under. */
 export const MCP_RESOURCES_APPROVAL = "@resources";
@@ -859,473 +562,9 @@ function mcpArgumentError(resolution: McpServerResolution | undefined, payload: 
     + `Expected args: ${shape}. Correct the arguments and call mcp_call_tool again.`;
 }
 
-export interface AgentSessionOptions {
-  hookProvider?: HookProvider;
-  /** Subscription-backed model calls; credentials never enter the API transports. */
-  subscriptionStream?: SubscriptionStream;
-  apiKey: string;
-  model: string;
-  systemPrompt: string;
-  workspaceRoot: string;
-  runtime: LocalRuntime;
-  /** Output of a shell command while it is still running. A side channel rather than an
-   *  AgentEvent: the run loop is suspended awaiting the command, so it cannot yield until the
-   *  command ends — by which point the live view would only be the final result again. */
-  onToolOutput?: (event: ToolOutputEvent) => void;
-  context: vscode.ExtensionContext;
-  provider?: ProviderName;
-  baseUrl?: string;
-  /** AWS region + credentials for the Bedrock provider (provider === "bedrock"). */
-  bedrock?: BedrockCredentials;
-  /** Selects the Bedrock API path: "converse" (default) or "mantle" (Messages API). */
-  bedrockApi?: "converse" | "mantle";
-  /** Beta PAU context-metrics flag, read live rather than captured at session construction — a
-   *  plain settings toggle for `blacksite.pau.enabled` doesn't flow through the message-handler
-   *  paths that rebuild AgentSession on provider-setting changes, so a frozen boolean here could
-   *  silently ignore a live toggle. AgentSession only imports `vscode` as a type (see the import
-   *  at the top of this file), so the host supplies and owns this closure rather than a config
-   *  read happening inside the class. */
-  pauMetricsEnabled?: () => boolean;
-  /** Rates for this lane's own provider/model, supplied the same way and for the same reason as
-   *  `pauMetricsEnabled`: cache economics needs prices, AgentSession has no business owning a
-   *  rate table, and the host already resolves one per provider/model. Undefined means unpriced,
-   *  which the receipt reports as such rather than papering over with a default. */
-  pauPricing?: () => ModelPricing | undefined;
-  /** "on_demand" loads a small core of tools up front and the rest through tool_search (see
-   *  agent/tool-loading.ts); "all" sends the whole catalog every request. Read live, like the PAU
-   *  flag, so the setting takes effect on a running conversation. Absent means "all". */
-  toolLoading?: () => "on_demand" | "all";
-  /** Context-economy settings (src/context/flags.ts), read live like the PAU flag. Absent means
-   *  every setting at its baseline: today's behaviour. */
-  contextFlags?: () => ContextFlags;
-  /** Directory under which this session's tool-result archive lives (one subdirectory per
-   *  session id). Absent: results are archived in memory only. */
-  contextArchiveRoot?: string;
-  /** Chat auto mode (see auto-approval-policy.ts). Consulted by the approval gate before anyone is
-   *  prompted: "allow" runs the call once, "escalate" asks the user with the reason, null (ask
-   *  mode) leaves the ordinary path in charge. Never consulted for a covered "Allow all" grant. */
-  approvalReviewer?: (request: ApprovalReviewRequest) => Promise<ApprovalReviewVerdict | null>;
-  /** Provisional, per-call decisions for one model tool batch. The runtime gate still checks each call. */
-  approvalReviewerBatch?: (calls: ApprovalBatchCandidate[], context?: ApprovalBatchContext) => Promise<Record<string, ApprovalReviewVerdict>>;
-  approvalReviewerBatchEnabled?: () => boolean;
-  signal?: AbortSignal;
-  maxIterations?: number;
-  temperature?: number;
-  maxTokens?: number;
-  /** Provider/model output ceiling resolved from live catalog metadata or family metadata. */
-  maxOutputTokens?: number;
-  /** When true, ignore `maxTokens` and request the detected provider/model ceiling. Unknown
-   *  models use the conservative MAX_ESCALATED_OUTPUT_TOKENS fallback. */
-  maxTokensUnlimited?: boolean;
-  /** Extended thinking for Claude models that support it (claude-3-7+, claude-4+). */
-  thinking?: ThinkingConfig;
-  /**
-   * Reasoning depth for OpenAI reasoning models (o-series, gpt-5+). Accepts the full
-   * ladder incl. the newer "none"/"minimal"/"xhigh" rungs; clamped per model family at
-   * request time (see {@link resolveReasoningEffort}).
-   */
-  reasoningEffort?: OpenAIReasoningEffort;
-  /**
-   * OpenAI processing tier (direct OpenAI provider only). "flex" runs supported flagship
-   * models at reduced rates with queued, capacity-dependent latency — the session
-   * automatically retries once at the standard tier if flex capacity is unavailable.
-   */
-  serviceTier?: OpenAIServiceTier;
-  /**
-   * Use the OpenAI Responses API instead of Chat Completions for this session's turns.
-   * Only takes effect for `provider: "openai"` on a reasoning model (o-series, gpt-5+) — a
-   * no-op everywhere else (OpenRouter, non-reasoning OpenAI models). The benefit is reasoning
-   * continuity across a tool-call round trip: the model's encrypted reasoning state from one
-   * turn is replayed into the next, instead of Chat Completions' every-turn-from-scratch
-   * reasoning. See {@link isOpenAIReasoningModel}.
-   */
-  useResponsesApi?: boolean;
-  /** Tool names to suppress — these are not passed to the model. */
-  disabledTools?: string[];
-  /**
-   * Service families (github/gitlab/jira/confluence/salesforce) whose credentials are
-   * configured. Only these are advertised to the model; the rest are withheld so the
-   * catalog reflects real capability. Omit (undefined) to advertise all service tools —
-   * back-compat for callers that don't resolve credentials up front.
-   */
-  configuredServices?: ReadonlySet<string>;
-  /**
-   * Supplies the live "Current workspace state" block, refreshed before every provider
-   * turn (including internal post-tool continuations).
-   * Injected at the message tail so it stays current without invalidating the cached
-   * static system prompt. Omit to send no live workspace block.
-   */
-  workspaceContextProvider?: () => Promise<string | WorkspaceContextParts>;
-  /** Provides service-layer credentials for github/gitlab/jira/confluence/salesforce calls. */
-  serviceKeyProvider?: (service: string) => Promise<string | undefined>;
-  /** Provides the user-configured credential destination for non-GitHub integrations.
-   *  Service tool schemas intentionally do not expose these origins to the model. */
-  serviceEndpointProvider?: (service: string) => Promise<string | undefined> | string | undefined;
-  /** Resolves a model-visible server ID to a user-configured MCP destination. The model never
-   *  receives or supplies raw process commands, URLs, headers, or credentials — and the
-   *  resolved descriptor carries the tool policy that decides which of the server's tools it
-   *  is allowed to see at all. Async because resolution refreshes OAuth tokens.
-   *
-   *  A failure returns its own message: "not configured", "requires authorization", and
-   *  "rejected because the URL is not HTTPS" call for very different responses from the
-   *  agent, and collapsing them into one string costs it a turn guessing which happened. */
-  mcpServerProvider?: (serverId: string) => Promise<McpServerResolution> | McpServerResolution;
-  /** The admitted tools of enabled MCP servers as typed definitions (mcp__<server>__<tool>).
-   *  Each dispatches through mcp.call_tool, so it is resolved and gated like mcp_call_tool. */
-  mcpToolCatalog?: () => readonly McpTypedTool[];
-  /** Chromium runner — enables browser_* tools via local Playwright instance. */
-  browserRunner?: BrowserRunner;
-  /** Backs the web_* research tools. `anchor` identifies the tool call on whose behalf the work
-   *  runs, so an approval it raises is shown as that call's own gate in the transcript.
-   *  `context` carries facts only the session knows (which provider route is running). */
-  researchProvider?: {
-    dispatch(action: string, payload: Record<string, unknown>, signal?: AbortSignal, anchor?: { toolCallId: string; toolName: string }, context?: { hostedRoute?: HostedSearchRoute }): Promise<unknown>;
-    /** The model provider's own web search, when it is on for this chat. */
-    hostedSearch?(): HostedSearchPolicy | undefined;
-  };
-  /** Retained execution-run coordinator backing the sequence_* tool family. */
-  sequenceProvider?: SequenceToolProvider;
-  /** Parent-only supervised ticket-loop proposal and control surface. */
-  loopProvider?: LoopToolProvider;
-  /** Resolves question_card tool calls by presenting the question set to the user and returning the
-   *  selected keys for each question, index-aligned with the input array. */
-  questionCardProvider?: (toolCallId: string, questions: QCardQuestion[]) => Promise<string[][]>;
-  /** Workspace-relative stylesheet paths from `blacksite.preview.projectStylesheet`. Passed in
-   *  rather than read here because this module imports vscode as a type only. */
-  previewStylesheetPaths?: string[];
-  /** Resolves approval-gated tool calls through the extension UI instead of a modal host prompt. */
-  approvalProvider?: (toolCallId: string, toolName: string, description: string, tier: string) => Promise<ApprovalDecision>;
-  /** Backs the memory_* tools with persistent project memory/context storage. */
-  memoryProvider?: MemoryProvider;
-  /** Backs the plan_* and todo_* tools with persistent workspace planning state. */
-  planningProvider?: PlanningProvider;
-  /** Backs the ticket_* tools with the project's durable local work queue. */
-  ticketProvider?: TicketToolProvider;
-  /** Backs the map_note_* tools with persistent Codebase Map working memory. */
-  graphProvider?: GraphAnnotationProvider;
-  /**
-   * How hard to push for a Codebase Map note after an edit (`blacksite.graph.agentNotes`).
-   * "suggest" (the default) lists it in the closing checklist as optional; "require" also forces
-   * up to MAX_NOTE_ENFORCEMENT_CONTINUATIONS extra turns; "off" never mentions it. What changed is
-   * recorded on the map automatically in every mode, so a note is for what is not obvious.
-   */
-  mapNotes?: "suggest" | "require" | "off" | (() => "suggest" | "require" | "off");
-  /**
-   * True for a delegated subagent lane. Its edits and checks are relayed into the parent's own
-   * completion tracking, so the lane lists what is outstanding but is never forced to spend its
-   * small iteration budget clearing it — the parent does that once, for the combined work.
-   */
-  delegatedLane?: boolean;
-  /** #20: ignore volatile result metadata for duplicate-round detection. Off by default. */
-  normalizeToolRounds?: boolean;
-  /**
-   * #20: watch for false progress (the same failure despite edits, edits that are undone and
-   * redone, reads that return nothing new). `observe` reports each signal as a diagnostic;
-   * `nudge` also asks the agent to change approach. Absent: nothing is watched.
-   */
-  progressSignals?: { mode: "observe" | "nudge"; thresholds?: Partial<ProgressThresholds> };
-  /**
-   * The work contract this session runs under (a delegated lane with orchestration contracts on).
-   * Writes its tools name outside the contract's territory go through an approval first, and the
-   * session records what it changed and checked for the lane's receipt. See src/orchestration.
-   */
-  workContract?: ActiveWorkContract;
-  /**
-   * Concurrency claims (blacksite.orchestration.claims): checked right before each write this
-   * session makes, so two lanes cannot silently write one file at once. A lane's claims can refuse
-   * a write; the main chat session's only warn. Shell commands are diffed afterwards.
-   */
-  claims?: SessionClaims;
-  /** Backs the read-only work_graph tool ("work.*" runtime types). Absent: the tool is not offered. */
-  workGraphProvider?: { enabled?(): boolean; dispatch(op: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> };
-  /** Probe installed toolchains again (workspace_refresh): something may have been installed since. */
-  refreshToolchains?: () => Promise<void>;
-  /** Backs the db_* tools with the embedded database surface (read-only + classify). */
-  dataProvider?: DataToolProvider;
-  /** Backs the reference_* tools with permanent per-conversation attachment storage. */
-  referenceProvider?: ReferenceToolProvider;
-  /** Backs the skill_* tools with the workspace/user/bundled skill catalog. */
-  skillProvider?: SkillToolProvider;
-  /** True when the active model can see image content blocks directly. A function is read on every
-   *  use, so capability metadata that arrives after the session was built (a live model catalog)
-   *  still applies to it. */
-  supportsVision?: boolean | (() => boolean);
-  /** Describes an image via a secondary model, for reference_zoom_image when supportsVision is false. */
-  visionFallbackProvider?: VisionFallbackProvider;
-  /** Backs the file_edit tool with a diff-preview-and-apply flow in the editor. */
-  editProvider?: EditProvider;
-  /**
-   * Collects language-server diagnostics for freshly mutated files (host-side, needs
-   * vscode). When present, a successful file_write result gains the same `diagnostics`
-   * field file_edit and the mutating code_* tools already attach — every mutation then
-   * reports its fallout in the same turn, instead of file_write alone needing a
-   * follow-up code_diagnostics round.
-   */
-  mutationDiagnosticsProvider?: (paths: string[]) => Promise<unknown | undefined>;
-  /** Workspace-relative paths VS Code still holds diagnostics for that are gone from disk. Backs
-   *  workspace_refresh's report of which diagnostics are stale. */
-  staleDiagnosticFiles?: () => string[];
-  /** Every open workspace folder. Tracked paths from language-server edits are relative to their
-   *  own folder, and map ids lead with its name, so "is this file still on disk" needs them all. */
-  workspaceRoots?: () => string[];
-  /**
-   * Snapshots the files each tool call is about to write so the change can be reopened as a
-   * VS Code diff later (host-side, needs vscode — see edit-diff-journal.ts). Purely
-   * observational: both hooks swallow their own failures, and the summaries they return only
-   * ever add a `diffs` field to the tool-result event.
-   */
-  editDiffJournal?: {
-    captureBefore(toolCallId: string, toolName: string, input: Record<string, unknown> | undefined): Promise<void>;
-    captureAfter(toolCallId: string, ok: boolean): Promise<ToolDiffSummary[]>;
-    /** Snapshot files a call changes that its input did not name (see EditDiffJournal.captureFiles). */
-    captureFiles?(toolCallId: string, toolName: string, relPaths: readonly string[]): Promise<void>;
-  };
-  /** Backs the report_problems tool with VS Code's Problems panel. */
-  diagnosticsProvider?: DiagnosticsProvider;
-  /** Backs the code_* tools with VS Code's language-server intelligence. */
-  lspProvider?: LspProvider;
-  /** HTTP-Referer header for OpenRouter requests. Defaults to "https://blacksite.dev". */
-  httpReferer?: string;
-  /** X-Title header for OpenRouter requests. Defaults to "Blacksite". */
-  xTitle?: string;
-  /** OpenRouter provider-routing preferences (order, fallback policy, ZDR, sort). */
-  openrouterProvider?: OpenRouterProviderPreferences;
-  /** OpenRouter model fallback list — sent as the top-level `models` field alongside
-   *  `model`; OpenRouter tries them in order if the primary is rate-limited/unavailable. */
-  openrouterFallbackModels?: string[];
-  /** Sampling controls beyond temperature (top_p, top_k, penalties, seed …). Only the
-   *  subset {@link modelSupportedParameters} says the routed model accepts is sent. */
-  sampling?: Partial<Record<SamplingKey, number | undefined>>;
-  /** Request parameters the active model accepts, from the provider catalog
-   *  (ModelInfo.supportedParameters). Undefined falls back to the OpenAI-compatible core. */
-  modelSupportedParameters?: string[];
-  /** Prompt-cache breakpoint TTL for every provider path that marks `cache_control`
-   *  (Anthropic, Bedrock Mantle, OpenRouter). Omit for the "5m" default. */
-  cacheTtl?: CacheTtl;
-  /** Bedrock Converse: map `model_context_window_exceeded` to a context overflow (compaction)
-   *  rather than a protocol violation. Read per turn so the setting applies without a restart;
-   *  absent means on (`blacksite.bedrock.extendedStopReasons`). */
-  bedrockExtendedStopReasons?: () => boolean;
-  /**
-   * Anthropic fast mode (beta fast-mode-2026-02-01, Opus 4.8/4.7 only, first-party API).
-   * Runs the same model at up to 2.5x higher output tokens/sec at premium pricing. No-op on
-   * an ineligible model or a non-Anthropic provider — see {@link supportsFastMode}.
-   */
-  fastMode?: boolean;
-  /**
-   * Task budget (beta task-budgets-2026-03-13) in tokens — gives the model a self-paced
-   * ceiling for an agentic loop instead of an enforced per-response cut-off. Minimum 20,000
-   * (clamped up). Anthropic-direct only (not available on Bedrock/Vertex/Foundry); no-op on
-   * an ineligible model — see {@link supportsTaskBudget}.
-   */
-  taskBudgetTokens?: number;
-  /**
-   * Context editing (beta context-management-2025-06-27) — clears stale tool_use/tool_result
-   * content server-side before the model sees it, keeping the effective prompt lean without
-   * summarizing. Available on Anthropic-direct and Bedrock Mantle.
-   */
-  contextEditingEnabled?: boolean;
-  /**
-   * Server-side compaction (beta compact-2026-01-12) in input tokens — when the conversation's
-   * input reaches this size, the API summarizes earlier history into a `compaction` content
-   * block server-side before generating, and automatically drops everything before that block
-   * on future requests. Minimum 50,000 (clamped up). Undefined/0 disables it. Available on
-   * Anthropic-direct and Bedrock Mantle. When set, the session skips its own client-side
-   * auto-compaction trigger for this provider — running both would double-summarize and waste
-   * a full extra model call for no benefit.
-   */
-  compactionTriggerTokens?: number;
-  /**
-   * Server-side refusal fallback (beta server-side-fallback-2026-06-01) for Claude Fable 5 /
-   * Mythos 5 — retries a policy-declined turn on claude-opus-4-8 within the same request.
-   * Anthropic recommends opting in by default; set `false` to disable. No-op on non-Fable
-   * models or on Bedrock Mantle (the server-side param isn't available there — see the
-   * skill's refusal-fallback docs for the client-side-middleware alternative this session
-   * does not implement).
-   */
-  refusalFallbackEnabled?: boolean;
-  /** Maximum number of concurrent parallel subagent lanes per turn. Default: 4. */
-  subagentMaxConcurrent?: number;
-  /** Spawns delegated child sessions that stream into nested transcript lanes. */
-  subagentProvider?: SubagentProvider;
-  /** Persist checkpoints for resume; disable for delegated child sessions. */
-  checkpointingEnabled?: boolean;
-  /** Maximum context window for the current model (tokens). Used for the context usage meter. */
-  contextLength?: number;
-  /**
-   * Transient-failure retry policy for provider calls (429 / 529 / 5xx / dropped sockets).
-   * Omit for {@link DEFAULT_RETRY_POLICY}. Set `{ maxAttempts: 1, … }` to disable retrying.
-   */
-  retryPolicy?: RetryPolicy;
-  /**
-   * How long to keep waiting out a provider outage once the fast retries are used up, in ms. Read
-   * on every failure so a plan run can start or end mid-session. Zero or absent fails the turn as
-   * before. Only a plan run sets this: an unattended run should survive a few minutes of outage,
-   * where a typed message is better answered quickly with an error.
-   */
-  providerOutageWaitMs?: () => number;
-  /**
-   * How a confirm-tier (write/network/destructive) tool call is resolved when no
-   * interactive approver is wired — i.e. autonomous/headless runs and delegated
-   * subagents. "interactive" (default) prompts via the host modal and can block
-   * indefinitely; "deny" refuses with an actionable error so the model can adapt;
-   * "allow" auto-confirms. Ignored when an approvalProvider is supplied.
-   */
-  autonomousApprovalPolicy?: "interactive" | "deny" | "allow";
-  /** When set, enables model-based compression of older history once the context fills up. */
-  compressionProvider?: CompressionProvider;
-  /** Percentage of contextLength (0–100) that triggers compression. Default: 60. */
-  compressionTriggerPct?: number;
-  /** Wait for automatic compaction before continuing; defaults to background. */
-  compressionMode?: "background" | "paused";
-  /** Number of most-recent messages to keep verbatim after compression. Default: 20. */
-  compressionKeepRecent?: number;
-  /** Provides the agent's transcript_read tool with access to the full uncompressed history. */
-  transcriptProvider?: TranscriptProvider;
-  /** Creates long-form Markdown deliverables as conversation-scoped attachments. */
-  transcriptDocumentProvider?: TranscriptDocumentProvider;
-  /** Checks, saves, and edits the diagrams kept with the project. Enables the diagram_* tools. */
-  diagramProvider?: DiagramProvider;
-  /** Semantic memory index — enables tool-call similarity injection and rolling transcript chunk search. */
-  agentMemoryIndex?: AgentMemoryIndex;
-  providerTurnSessionFactory?: (session: AgentSession) => ProviderTurnSession;
-  /** Streams the model turns instead of the built-in client for `provider` (a gateway that holds the
-   *  credentials, a recorded transport in tests). Requests are built exactly as for the built-in one. */
-  modelTransport?: ModelTransport;
-}
-
-export interface MemoryProvider {
-  append(note: string): void;
-  readMemory(): string;
-  readContext(): string;
-  /** Persist a settled UI/visual decision to .blacksite/ui-preferences.json. Optional so a host
-   *  without preference storage still satisfies the contract; see {@link recordUiPreferenceFromAnswer}
-   *  for why this is captured by the harness rather than left to the agent to remember. */
-  recordUiPreference?(entry: UiPreferenceRecord): void;
-}
-
-/** A settled visual decision, shaped to match MemoryStore's on-disk UiPreferenceEntry. */
-export interface UiPreferenceRecord {
-  elementKey: string;
-  elementType?: string;
-  selection: { optionId?: string; optionLabel?: string; rationale?: string };
-  technicalDetails?: { notes?: string[] };
-}
-
-/** Slug fallback for a question with no `preferenceKey` — stable across identical wording, which
- *  is enough for the common case of the same question being asked again in a later session. */
-export function uiPreferenceKeyFor(question: QCardQuestion): string {
-  if (question.preferenceKey?.trim()) return question.preferenceKey.trim();
-  return question.question.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80) || "unnamed-choice";
-}
-
-/**
- * Build the preference record for one answered question, or null if this answer is not a visual
- * decision worth persisting.
- *
- * The trigger is that at least one option carried a `preview`: that is the harness's own signal
- * that the question was about how something should look or behave, as opposed to a scope or
- * sequencing choice that has no business in a UI preference file.
- *
- * Capturing this here rather than asking the agent to call a "save preference" tool is deliberate.
- * MemoryStore has had `upsertUiPreference` and a fully-specified on-disk schema all along, and
- * ui-preferences.json was still `{"preferences": []}` after a session that made a dozen explicit
- * visual choices — because nothing ever called it. A step the agent has to remember, after the
- * user has already answered and the interesting moment has passed, is a step that does not happen.
- */
-export function recordUiPreferenceFromAnswer(
-  question: QCardQuestion,
-  selectedKeys: string[],
-): UiPreferenceRecord | null {
-  if (!question.options.some((o) => o.preview)) return null;
-  if (!selectedKeys.length) return null;
-
-  const chosen = selectedKeys.map((key) => question.options.find((o) => o.key === key)).filter((o): o is QCardOption => !!o);
-  if (!chosen.length) return null;
-
-  const notes = chosen.map((o) => o.description).filter((d): d is string => !!d);
-  return {
-    elementKey: uiPreferenceKeyFor(question),
-    elementType: "question_card",
-    selection: {
-      optionId: chosen.map((o) => o.key).join(","),
-      optionLabel: chosen.map((o) => o.label).join(", "),
-      // The question text is the only durable record of *what* was being decided; without it a
-      // bare option label ("Option B", "Compact") is unreadable months later.
-      rationale: question.question,
-    },
-    ...(notes.length ? { technicalDetails: { notes } } : {}),
-  };
-}
-
-/** Routes db_* tool calls to the embedded database surface. Writes are never executed. */
-export interface DataToolProvider {
-  dispatch(op: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
-}
-
-/** Routes reference_* tool calls to permanent per-conversation attachment storage, scoped by sessionId. */
-export interface ReferenceToolProvider {
-  dispatch(op: string, payload: Record<string, unknown>, ctx: { sessionId: string; signal?: AbortSignal }): Promise<Record<string, unknown>>;
-}
-
-/** Structurally matches src/skills/skill-tools.ts's SkillToolProvider; declared here so the
- *  session keeps its no-vscode, no-store dependency shape like every other provider port. */
-export interface SkillToolProvider {
-  dispatch(
-    op: string,
-    payload: Record<string, unknown>,
-    ctx: { sessionId: string; loaded: readonly string[] },
-  ): Promise<Record<string, unknown> & { loadedBody?: { name: string; markdown: string } }>;
-}
-
-/** Describes an image via a configured secondary model, for models with no vision support. */
-export interface VisionFallbackProvider {
-  describeImage(mediaType: string, base64Data: string, instruction: string): Promise<string>;
-}
-
-export interface CompressionProvider {
-  /** The built-in compressor owns retries and a total deadline; do not retry it again. */
-  handlesRetries?: boolean;
-  compress(messages: AgentMessage[]): Promise<string>;
-}
-
-export interface TranscriptProvider {
-  getFullHistory(): AgentMessage[];
-}
-
-/** Routes transcript_document to durable storage tied to the current conversation. */
-export interface TranscriptDocumentProvider {
-  dispatch(op: string, payload: Record<string, unknown>, ctx: { sessionId: string }): Promise<Record<string, unknown>>;
-}
-
-/** Routes the diagram tools to the project's saved diagrams and the diagram checker. */
-export interface DiagramProvider {
-  dispatch(op: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
-}
-
-/** Options for {@link AgentSession.send}. */
-/**
- * Who started a turn. A turn the user typed starts with no standing approvals; a turn the harness
- * starts on the user's behalf (the plan conductor, a Stop hook, a resume) is the same request
- * carrying on, so it keeps the "Allow all" answers already given for it.
- */
-export type TurnOrigin = "user" | "run" | "conductor" | "resume" | "stop_hook" | "steer";
-
 /** Origins that continue the request they follow instead of starting a new one. */
 export function continuesRequest(origin: TurnOrigin | undefined): boolean {
   return origin === "conductor" || origin === "resume" || origin === "stop_hook";
-}
-
-export interface SendOptions {
-  images?: ImageBlock[];
-  requestMode?: RequestMode;
-  preserveRequestMode?: boolean;
-  /** Who started this turn. Absent means a user message. */
-  origin?: TurnOrigin;
-  userText?: string;
-  /** Image attachments the caller left out because the model is not vision-capable, so the turn
-   *  can say so where the user will see it rather than only in a note to the model. */
-  withheldImages?: number;
 }
 
 // ── AgentSession ───────────────────────────────────────────────────────────────
@@ -1359,7 +598,7 @@ export class AgentSession {
    * approves a command. Turns the harness starts to continue the same request keep them.
    * See approval-scope.ts.
    */
-  private readonly _approvalGrants = new TurnApprovalGrants();
+  private readonly _approvalGrants: TurnApprovalGrants;
   /** Tools tool_search has loaded this session (on-demand loading). Sticky: a loaded tool is never
    *  unloaded, because re-listing it later would cost another cache miss on client-side routes. */
   private _loadedTools = new Set<string>();
@@ -1388,7 +627,11 @@ export class AgentSession {
   /** Number of compressions applied this session. */
   private _compressionCount = 0;
   /** Total input token count from the most recent API response (including cache tokens). */
-  private _lastInputTokens = 0;
+  /** How full the context is, between provider reports as well as at them. See pressure.ts. */
+  private readonly _pressure = new ContextPressure();
+  private get _lastInputTokens(): number { return this._pressure.reported; }
+  /** Whether "not enough history to compress" has been said since the context last crossed the trigger. */
+  private _saidNothingToCompress = false;
   /** Whether a compression pass is currently running. */
   private _isCompacting = false;
   /**
@@ -1420,7 +663,13 @@ export class AgentSession {
   private get _compactionCircuitOpen(): boolean {
     return Date.now() < this._compactionCircuitOpenUntil;
   }
+  /** Automatic compaction would not help right now: it keeps failing, or the last pass showed that
+   *  older history is not what fills the context. */
+  private get _compactionSuspended(): boolean {
+    return this._compactionCircuitOpen || this._pressure.futile(this._compactionThresholdTokens());
+  }
   private get _compactionSuspensionReason(): string {
+    if (!this._compactionCircuitOpen) return "compacting older history again would free almost nothing";
     return Number.isFinite(this._compactionCircuitOpenUntil)
       ? "automatic compaction is cooling down after repeated failures"
       : "automatic compaction is disabled after repeated failures";
@@ -1509,6 +758,8 @@ export class AgentSession {
   private _learnedContextLengths: Record<string, number> = {};
   /** Set once a browser call reports the runtime missing; stops re-advertising browser tools. */
   private _browserUnavailable = false;
+  /** The last question was sent back because its previews did not work. */
+  private _previewsRejected = false;
   /** Live "Current workspace state" block, refreshed before each provider turn and injected at the message tail. */
   private _workspaceContext: WorkspaceContextParts = { combined: "", stable: "", live: "" };
   /** Per-user-request behavior layer. Kept out of the static system prompt so mode changes do
@@ -1561,6 +812,7 @@ export class AgentSession {
   private _disabledTools: Set<string>;
 
   constructor(private readonly opts: AgentSessionOptions) {
+    this._approvalGrants = opts.approvalGrants ?? new TurnApprovalGrants();
     this.sessionId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     this.provider = opts.provider ?? "anthropic";
     if (opts.progressSignals) this._progress = new ProgressMonitor(opts.progressSignals.thresholds);
@@ -1715,6 +967,11 @@ export class AgentSession {
   /** Drop a pause that was requested but not yet taken. */
   clearPause(): void {
     this._pauseRequested = false;
+  }
+
+  /** This turn's "allow similar" answers, for a lane that works on the same request. */
+  get approvalGrants(): TurnApprovalGrants {
+    return this._approvalGrants;
   }
 
   /** Forget every "Allow all" answer. A plan run calls this when it ends; a user message does it anyway. */
@@ -1930,7 +1187,7 @@ export class AgentSession {
         .map((entry) => [entry.toolUseId, entry.names.map(String)]),
     );
     this._compressionCount = state.compressionCount ?? 0;
-    this._lastInputTokens = state.lastInputTokens ?? 0;
+    this._pressure.reset(state.lastInputTokens ?? 0);
     this._lastCompressedAt = state.lastCompressedAt;
     this._lastCompressedMessageCount = state.lastCompressedMessageCount;
     this._learnedContextLengths = { ...(state.learnedContextLengths ?? {}) };
@@ -2538,80 +1795,13 @@ export class AgentSession {
   }
 
   /**
-   * When a subagent_spawn call links to a plan step (planId/phaseId/stepId all set), mark that
-   * step in_progress the moment the lane actually starts — the observable, unambiguous fact of
-   * "this step's work has been delegated," recorded automatically so the orchestrating agent
-   * doesn't have to remember a separate plan_update call just to say a lane is running. A linked
-   * lane must honor the plan's execution gate: if the status update is explicitly rejected (for
-   * example because execution is still awaiting approval), the lane must not start and thereby
-   * bypass the guard. Transport/storage failures remain best-effort so a bookkeeping outage never
-   * blocks valid delegated work.
-   */
-  private async _syncSubagentStepStart(input: SubagentSpawnInput): Promise<{ canStart: boolean; error?: string }> {
-    if (!this.opts.planningProvider || !input.planId || !input.phaseId || !input.stepId) return { canStart: true };
-    try {
-      const result = await this.opts.planningProvider.dispatch("update", {
-        planId: input.planId,
-        phaseId: input.phaseId,
-        stepId: input.stepId,
-        stepStatus: "in_progress",
-        stepNote: `Delegated to a subagent lane${input.label ? ` ("${input.label}")` : ""}.`,
-      }, { sessionId: this.sessionId, requestId: undefined });
-      if (result.ok === false) {
-        return { canStart: false, error: typeof result.error === "string" ? result.error : "The linked plan step could not be started." };
-      }
-    } catch {
-      // Best-effort bookkeeping only: an unavailable store is not execution approval denial.
-    }
-    return { canStart: true };
-  }
-
-  /**
-   * Counterpart to _syncSubagentStepStart, called once the lane finishes. A timeout or
-   * cancellation is an execution interruption, not evidence that the underlying work is
-   * blocked, so those return the step to pending for a clean retry. Other lane failures mark
-   * it blocked. A successful lane only gets a note with its answer — actually marking the step
-   * completed is left to the orchestrating agent once it reviews the answer against acceptance
-   * criteria (the same discipline plan_update asks for around maxIterations steps).
-   */
-  private async _syncSubagentStepEnd(
-    input: SubagentSpawnInput,
-    finalResult: { ok: false; error: string; failureKind?: SubagentFailureKind } | SubagentSpawnToolResult,
-  ): Promise<void> {
-    if (!this.opts.planningProvider || !input.planId || !input.phaseId || !input.stepId) return;
-    try {
-      if (finalResult.ok === true) {
-        await this.opts.planningProvider.dispatch("update", {
-          planId: input.planId,
-          phaseId: input.phaseId,
-          stepId: input.stepId,
-          stepNote: `Subagent lane finished: ${String(finalResult.answer ?? "").slice(0, 400)}${receiptNote(finalResult)}`,
-        }, { sessionId: this.sessionId, requestId: undefined });
-      } else {
-        const interrupted = finalResult.failureKind === "timeout" || finalResult.failureKind === "cancelled";
-        await this.opts.planningProvider.dispatch("update", {
-          planId: input.planId,
-          phaseId: input.phaseId,
-          stepId: input.stepId,
-          stepStatus: interrupted ? "pending" : "blocked",
-          stepNote: `${interrupted ? "Subagent lane interrupted" : "Subagent lane failed"}: ${String(finalResult.error ?? "unknown error").slice(0, 400)}${receiptNote(finalResult)}`,
-        }, { sessionId: this.sessionId, requestId: undefined });
-      }
-    } catch { /* best-effort bookkeeping only */ }
-  }
-
-  /**
    * Records an entire completed tool round. Unlike the former edit-only counter, this treats
    * research, diagnosis, planning, and a no-code final answer as normal work. It intervenes
    * only after the model repeats the *same* requests and receives the *same* output, which
    * cannot advance the task without a different decision.
    */
   private _observeToolRound(toolCalls: ToolUseBlock[], results: ToolResultBlock[]): { rounds: number; tools: string } | null {
-    const fingerprint = this.opts.normalizeToolRounds ? toolRoundFingerprint(toolCalls, results) : stableJson(toolCalls.map((tc, index) => ({
-      name: tc.name,
-      input: tc.input,
-      result: results[index]?.content ?? "",
-    })));
+    const fingerprint = toolRoundFingerprint(toolCalls, results);
     if (fingerprint === this._lastToolRoundFingerprint) {
       this._duplicateToolRoundCount += 1;
     } else {
@@ -2638,6 +1828,7 @@ export class AgentSession {
       : text;
     this.messages.push({ role: "user", content });
     this._fullHistory.push({ role: "user", content });
+    this._pressure.grow(this._calibrated(estimateContentTokens(content)));
   }
 
   /**
@@ -2688,12 +1879,14 @@ export class AgentSession {
     const message = assistantMessageFromTurn(result);
     this.messages.push(message);
     this._fullHistory.push({ role: "assistant", content: message.content });
+    this._pressure.grow(this._calibrated(estimateContentTokens(message.content)));
   }
 
   private _appendToolResults(results: ToolResultBlock[], images?: ImageBlock[]): void {
     const content: ContentBlock[] = images?.length ? [...results, ...images] : results;
     this.messages.push({ role: "user", content });
     this._fullHistory.push({ role: "user", content });
+    this._pressure.grow(this._calibrated(estimateContentTokens(content)));
   }
 
   private _recordUsage(event: {
@@ -2701,8 +1894,9 @@ export class AgentSession {
     outputTokens: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    contextTokens?: number;
   }): void {
-    this._lastInputTokens = event.inputTokens + event.cacheReadTokens + event.cacheWriteTokens;
+    this._pressure.report(event.contextTokens ?? event.inputTokens + event.cacheReadTokens + event.cacheWriteTokens);
   }
 
   /**
@@ -2902,13 +2096,13 @@ export class AgentSession {
    * Fold the request that just produced `usage` into the ledger's calibration and, when reports
    * are on, the session report. Never throws: measurement must not reach the agent loop.
    */
-  private _recordContextUsage(usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }): void {
+  private _recordContextUsage(usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; contextTokens?: number }): void {
     const request = this._lastModelRequest;
     const flags = this._contextFlags();
     if (!request || !contextLedgerActive(flags)) return;
     try {
       const snapshot = this._contextLedger.snapshot(this._requestShape(request));
-      const reported = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+      const reported = usage.contextTokens ?? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
       this._contextLedger.calibrate(snapshot.estimatedTokens, reported);
       this._lastContextSnapshot = snapshot;
       if (!flags.report) return;
@@ -3482,38 +2676,24 @@ export class AgentSession {
   }
 
   /**
-   * Compiles every authored or mounted preview in a question card into a self-contained module
-   * before the card reaches either rendering surface. The webview and comparison panel therefore
-   * need no filesystem/package access, and there is exactly one place where a build can fail.
+   * Builds and checks every preview on a question before it is shown (see question-previews.ts).
    *
-   * A build failure fails the whole tool call rather than degrading to a preview-less option:
-   * silently dropping a package, component, or edit would hand the user a question whose options
-   * no longer show what they claim to.
+   * Broken previews go back to the agent once, with the reason, while the user has seen nothing.
+   * If they come back broken a second time the question is asked without them: a missing picture
+   * is a smaller loss than a question the user never gets.
    */
-  private async _compileQuestionPreviews(questions: QCardQuestion[]): Promise<string | null> {
-    for (const question of questions) {
-      for (const option of question.options) {
-        const preview = option.preview;
-        if (!preview) continue;
-        const mount = preview.mount as PreviewMount | undefined;
-        const code = preview.code ?? "";
-        if (!mount && !code.trim()) continue;
-        const built = mount
-          ? await buildMountPreview(this.opts.workspaceRoot, mount)
-          : await buildCodePreview(this.opts.workspaceRoot, { code, resolveFrom: preview.resolveFrom });
-        if (!built.ok) {
-          return `Preview for option "${option.key}" could not be built. ${built.error ?? ""}`.trim();
-        }
-        option.preview = {
-          ...preview,
-          code: built.code ?? "",
-          mountCss: built.css,
-          mount: undefined,
-          resolveFrom: undefined,
-        };
-      }
-    }
-    return null;
+  private async _prepareQuestionPreviews(questions: QCardQuestion[]): Promise<{ problems: PreviewProblem[]; reject: boolean }> {
+    const diagrams = this.opts.diagramProvider;
+    const problems = await prepareQuestionPreviews(questions, {
+      workspaceRoot: this.opts.workspaceRoot,
+      projectCss: this._previewProjectCss().css,
+      ...(diagrams ? { checkDiagram: (source, language) => diagrams.dispatch("check", { source, language }) } : {}),
+      ...(this.opts.browserRunner && !this._browserUnavailable ? { runner: this.opts.browserRunner } : {}),
+      signal: this._signal,
+    });
+    const reject = problems.length > 0 && !this._previewsRejected;
+    this._previewsRejected = reject;
+    return { problems, reject };
   }
 
   /**
@@ -3699,6 +2879,7 @@ export class AgentSession {
     unrecognizedCommand: boolean | undefined,
     input: Record<string, unknown>,
     batchReviews?: Readonly<Record<string, ApprovalReviewVerdict>>,
+    choices: ApprovalChoices = {},
   ): AsyncGenerator<AgentEvent, { granted: boolean; decision: ApprovalDecision; deniedByPolicy: boolean; deferredMessage?: string }> {
     const tier = scope.tier;
     let decision: ApprovalDecision;
@@ -3746,7 +2927,7 @@ export class AgentSession {
         this._pendingGate = { kind: "approval", toolCallId: tc.id, toolName: tc.name, description, tier, unrecognizedCommand };
         yield { type: "runtime_state", state: this.runtimeState };
         if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint();
-        yield { type: "approval_pending", toolCallId: tc.id, description, tier, unrecognizedCommand };
+        yield { type: "approval_pending", toolCallId: tc.id, description, tier, unrecognizedCommand, ...choices };
         try {
           decision = this.opts.approvalProvider
             ? await this.opts.approvalProvider(tc.id, tc.name, description, tier)
@@ -3763,7 +2944,10 @@ export class AgentSession {
           if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint();
         }
       }
-      if (decision === "allow_all") this._approvalGrants.grant(scope);
+      // An irreversible command takes one answer at a time, whatever was pressed.
+      if (scope.once && (decision === "allow_all" || decision === "allow_always")) decision = "allow";
+      // A saved rule reaches the runtime a moment later; the grant covers the calls until it does.
+      if (decision === "allow_all" || decision === "allow_always") this._approvalGrants.grant(scope);
     }
     const granted = !deferredMessage && decision !== "deny";
     yield { type: "approval_result", toolCallId: tc.id, granted, decision, ...(deferredMessage ? { deferred: true } : {}) };
@@ -3786,16 +2970,21 @@ export class AgentSession {
    * percentage, and the larger of the two wins: the budget can only bring compaction forward.
    */
   private _compactionFillPct(): number {
-    const windowPct = this._lastInputTokens / this._effectiveContextLength() * 100;
+    const windowPct = this._pressure.size / this._effectiveContextLength() * 100;
     const budget = this._contextFlags().historyBudgetTokens;
     if (!(budget > 0)) return windowPct;
-    return Math.max(windowPct, this._lastInputTokens / budget * (this.opts.compressionTriggerPct ?? 60));
+    return Math.max(windowPct, this._pressure.size / budget * (this.opts.compressionTriggerPct ?? 60));
+  }
+
+  /** An estimate in the units the provider counts in, once a few requests have shown the ratio. */
+  private _calibrated(estimatedTokens: number): number {
+    return Math.round(estimatedTokens * (this._contextLedger.calibrationRatio ?? 1));
   }
 
   private _contextFillLabel(pct: number): string {
     const budget = this._contextFlags().historyBudgetTokens;
-    const windowPct = this._lastInputTokens / this._effectiveContextLength() * 100;
-    if (budget > 0 && pct > windowPct) return `${Math.round(this._lastInputTokens / 1000)}k tokens against a ${Math.round(budget / 1000)}k history budget`;
+    const windowPct = this._pressure.size / this._effectiveContextLength() * 100;
+    if (budget > 0 && pct > windowPct) return `${Math.round(this._pressure.size / 1000)}k tokens against a ${Math.round(budget / 1000)}k history budget`;
     return `${Math.round(pct)}%`;
   }
 
@@ -3919,7 +3108,7 @@ export class AgentSession {
       this._contextReport.noteAgingPass("applied", applied.ids.length, applied.freedTokens);
       // The compaction check that follows reads the last reported size. Take off what was just
       // freed until the next response reports the real figure.
-      this._lastInputTokens = Math.max(0, this._lastInputTokens - Math.round(applied.freedTokens * (this._contextLedger.calibrationRatio ?? 1)));
+      this._pressure.free(this._calibrated(applied.freedTokens));
       yield { type: "execution_diagnostic", level: "info", message: `Set aside ${applied.ids.length} older tool results (~${k(applied.freedTokens)} tokens) at ~${k(current)} of ${k(threshold)}; each is readable with tool_output_page.` };
       yield { type: "runtime_state", state: this.runtimeState };
     } catch { /* aging is an optimisation; a failure leaves history as it was */ }
@@ -4136,6 +3325,12 @@ export class AgentSession {
       // restore put a different conversation in place. Applying the result then would slice the
       // wrong messages and attach a summary of a conversation that no longer exists.
       if (toCompress.some((message, index) => this.messages[index] !== message)) return "skipped";
+      // The size that started this pass was reported before it; take off what the pass removed, or
+      // every check until the next report still sees a full context and starts another.
+      const freed = this._calibrated(Math.max(0, toCompress.reduce((sum, message) => sum + estimateContentTokens(message.content), 0)
+        - estimateTokens(Math.max(0, nextSummary.length - this._compressedSummary.length))));
+      this._pressure.free(freed);
+      this._pressure.passFinished(freed, this._compactionThresholdTokens());
       this._compressedSummary = nextSummary;
       // Used once: a note written now is about the history it was written alongside.
       if (carried && this._carryForwardNote === carried) this._carryForwardNote = "";
@@ -4210,10 +3405,10 @@ export class AgentSession {
           this._pendingCompactionNotices.push(
             this._compactionCircuitOpen
               ? {
-                  level: "error",
+                  level: "warn",
                   message: `Background compression has failed ${this._consecutiveCompressionFailures} times in a row (${this._lastCompressionError}) — ${Number.isFinite(this._compactionCircuitOpenUntil) ? "automatic compaction will retry after a 60-second cooldown" : "automatic compaction is disabled for the rest of this session"}. Context will be managed by shedding old tool output instead. Check the compression provider/model/API key in settings, or trigger a manual compaction to retry.`,
                 }
-              : { level: "warn", message: `Background compression failed: ${this._lastCompressionError} — session continues at full context.` },
+              : { level: "info", message: `Background compression failed: ${this._lastCompressionError} — session continues at full context.` },
           );
         }
         // "skipped": a legitimate no-op (not enough history yet, or the compressible prefix
@@ -4299,7 +3494,7 @@ export class AgentSession {
     // same oversized prompt verbatim and immediately re-provoke the same overflow.
     const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
     yield freed > 0
-      ? { type: "execution_diagnostic", level: "warn", message: `Compaction could not free enough — shed ~${Math.round(freed / 1000)}k chars of old tool output to fit the context window.` }
+      ? { type: "execution_diagnostic", level: "info", message: `Compaction could not free enough — shed ~${Math.round(freed / 1000)}k chars of old tool output to fit the context window.` }
       : { type: "execution_diagnostic", level: "error", message: "Context window exceeded and there is nothing left to compact or shed." };
     return freed > 0;
   }
@@ -4356,7 +3551,10 @@ export class AgentSession {
       });
       if (changed) this.messages[i] = { role: msg.role, content: nextBlocks };
     }
-    if (stubbed > 0) this._contextReport.noteSetAside("emergency", stubbed, estimateTokens(freed));
+    if (stubbed > 0) {
+      this._contextReport.noteSetAside("emergency", stubbed, estimateTokens(freed));
+      this._pressure.free(this._calibrated(estimateTokens(freed)));
+    }
     return freed;
   }
 
@@ -4553,6 +3751,344 @@ export class AgentSession {
     return outcome.blocked ? { ok: false, error: outcome.blocked } : null;
   }
 
+  // ── Running tools ───────────────────────────────────────────────────────────────────────
+
+  private _toolHostView: ToolHost | undefined;
+  /** What tool handlers may use of this session (agent/tool-host.ts). */
+  private get _toolHost(): ToolHost {
+    if (this._toolHostView) return this._toolHostView;
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the getters below need the session
+    const session = this;
+    return this._toolHostView = {
+      opts: this.opts,
+      get sessionId() { return session.sessionId; },
+      get signal() { return session._signal; },
+      get requestMode() { return session._activeRequestMode; },
+      get runtimeState() { return session.runtimeState; },
+      get toolOutput() { return session._toolOutput; },
+      editsAllowed: () => this._approvalGrants.has(EDIT_WRITE_SCOPE),
+      allowEdits: () => this._approvalGrants.grant(EDIT_WRITE_SCOPE),
+      approve: (...args) => this._approvalGate(...args),
+      setPendingGate: (gate) => {
+        this._pendingGate = gate;
+        return { type: "runtime_state", state: this.runtimeState };
+      },
+      saveCheckpoint: () => { if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint(); },
+      journalBeforeApply: (tc) => this._journalBeforeApply(tc),
+      projectCss: () => this._previewProjectCss(),
+      prepareQuestionPreviews: (questions) => this._prepareQuestionPreviews(questions),
+      // Stops the agent retrying a guaranteed failure, so it pivots (starts a local server and hands
+      // the user the URL, per the system prompt).
+      noteBrowserResult: (result) => { if (this._isBrowserUnavailableResult(result)) this._browserUnavailable = true; },
+      browserUnavailable: () => this._browserUnavailable,
+      hostedSearchRoute: () => this._hostedSearchRoute(),
+      searchTools: (toolCallId, payload) => this._handleToolSearch(toolCallId, payload),
+      readTranscript: (payload) => this._handleTranscriptRead(payload),
+      memory: (op, payload) => this._handleMemory(op, payload),
+      searchMemory: (payload) => this._handleMemorySemanticSearch(payload),
+      refreshWorkspace: () => this._handleWorkspaceRefresh(),
+      contextTool: (payload) => this._handleContextTool(payload),
+      noteRecovery: (payload) => this._noteRecovery(payload),
+      loadedSkills: () => this.loadedSkills,
+      keepSkill: (name, markdown) => { this._loadedSkills.set(name, markdown); },
+      withServiceCredentials: (runtimeType, payload) => this._enrichServicePayload(runtimeType, payload),
+      relayLaneEvent: (event, inputs) => this._relayLaneToolEvent(event, inputs),
+      advertisedToolNames: () => this._getTools().map((tool) => tool.name),
+    };
+  }
+
+  /**
+   * Reviews the model's submitted batch before sequential execution reaches its first gate.
+   * Only these runtime types can reach the command reviewer. Never pre-dispatch a tool just to
+   * discover whether it needs approval.
+   */
+  private async _reviewBatch(toolCalls: ToolUseBlock[]): Promise<BatchReview> {
+    const descriptions = new Map<string, string>();
+    if (!this.opts.approvalReviewerBatch || toolCalls.length < 2 || !(this.opts.approvalReviewerBatchEnabled?.() ?? true)) return { descriptions };
+    const candidates: ApprovalBatchCandidate[] = [];
+    const servers = new Map<string, Promise<McpServerResolution | undefined>>();
+    for (const tc of toolCalls) {
+      const { runtimeType, payload } = this._dispatch(tc);
+      if (!["system.shell", "system.process.start", "test.run", "mcp.call_tool", "mcp.list_tools"].includes(runtimeType)) continue;
+      // Most commands never ask, and one the user already allowed this turn will not either.
+      // Reviewing them would spend a model call on a question nobody raises.
+      if (!runtimeType.startsWith("mcp.") && this.opts.runtime.confirmationFor) {
+        const ask = this.opts.runtime.confirmationFor({ type: runtimeType, payload });
+        if (!ask || ask.level === "irreversible" || ask.tier === "destructive") continue;
+        if (this._approvalGrants.has(commandApprovalScope(tc.name, runtimeType, ask.tier, payload, ask.unrecognizedCommand, ask))) continue;
+      }
+      const input = JSON.stringify(payload);
+      // Large inputs are left to the ordinary per-call review; truncating an approval proposal
+      // could hide the part that changes its meaning.
+      if (!input || input.length > 4_000) continue;
+      const candidate: ApprovalBatchCandidate = { toolCallId: tc.id, toolName: tc.name, input: payload };
+      if (runtimeType.startsWith("mcp.")) {
+        const serverId = String(payload["serverId"] ?? "").trim();
+        let server = servers.get(serverId);
+        if (!server) {
+          server = Promise.resolve().then(() => this.opts.mcpServerProvider?.(serverId)).catch(() => undefined);
+          servers.set(serverId, server);
+        }
+        const resolution = await server;
+        if (!resolution?.ok) continue;
+        // A call that will be refused for its arguments must not reach a review either.
+        if (runtimeType === "mcp.call_tool" && mcpArgumentError(resolution, payload)) continue;
+        const url = resolution.server.url;
+        const remote = /^https?:\/\//i.test(url);
+        const destination = remote ? (() => { try { return new URL(url).origin; } catch { return url; } })() : url;
+        const action = runtimeType === "mcp.list_tools" ? "list its tools" : `call the tool '${String(payload["toolName"] ?? "")}'`;
+        candidate.description = remote
+          ? `Connect to the configured MCP server at ${destination} and ${action}`
+          : `Launch the configured local MCP process \`${destination}\` and ${action}`;
+        descriptions.set(tc.id, candidate.description);
+      }
+      candidates.push(candidate);
+    }
+    if (candidates.length < 2) return { descriptions };
+    try {
+      return { descriptions, verdicts: await this.opts.approvalReviewerBatch(candidates, { untrustedSources: [...this._untrustedSources] }) };
+    } catch {
+      // A failed batch falls back to the ordinary per-call reviewer at each gate.
+      return { descriptions };
+    }
+  }
+
+  /** Runs one round of the model's calls and returns their results in the order it made them.
+   *  Neighbouring lanes marked parallel overlap; everything else runs one at a time. */
+  private async *_runToolCalls(toolCalls: ToolUseBlock[], pendingImages: ImageBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock[]> {
+    if (this._signal?.aborted) {
+      yield { type: "execution_diagnostic", level: "info", message: "Cancelled before batch review." };
+      throw new Error("Cancelled.");
+    }
+    const batch = await this._reviewBatch(toolCalls);
+    const results: ToolResultBlock[] = [];
+    for (let at = 0; at < toolCalls.length;) {
+      if (this._signal?.aborted) {
+        yield { type: "execution_diagnostic", level: "info", message: "Cancelled before tool execution." };
+        throw new Error("Cancelled.");
+      }
+      let end = at;
+      while (end < toolCalls.length && isParallelSubagent(toolCalls[end]!)) end++;
+      if (end > at) {
+        results.push(...yield* this._runLanes(toolCalls.slice(at, end)));
+        at = end;
+      } else {
+        results.push(yield* this._runToolCall(toolCalls[at]!, batch, pendingImages));
+        at++;
+      }
+    }
+    return results;
+  }
+
+  /** Delegated lanes side by side, no more than the configured number at once. */
+  private async *_runLanes(toolCalls: ToolUseBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock[]> {
+    const results: ToolResultBlock[] = new Array(toolCalls.length);
+    const lanes: AsyncGenerator<AgentEvent>[] = [];
+    for (const [index, tc] of toolCalls.entries()) {
+      const refused = this._toolValidationError(tc) ?? await this._preToolError(tc);
+      const startedAt = Date.now();
+      const session = this._runLane.bind(this);
+      lanes.push((async function* () { results[index] = yield* session(tc, refused, startedAt); })());
+    }
+    const maxConcurrent = Math.max(1, this.opts.subagentMaxConcurrent ?? 4);
+    for (let i = 0; i < lanes.length; i += maxConcurrent) yield* mergeAsyncGenerators(lanes.slice(i, i + maxConcurrent));
+    return results;
+  }
+
+  private async *_runLane(tc: ToolUseBlock, refused: { ok: false; error: string } | null, startedAt: number): AsyncGenerator<AgentEvent, ToolResultBlock> {
+    if (refused) return yield* this._refuseCall(tc, refused, startedAt);
+    let result = yield* spawnLane(this._toolHost, { tc, payload: resolveToolDispatch(tc.name, tc.input).payload });
+    const elapsedMs = Math.max(Date.now() - startedAt, 0);
+    const ok = isOk(result);
+    const hookOutcome = await this._runHook({ event: "PostToolUse", toolCallId: tc.id, toolName: tc.name, toolInput: tc.input, result, ok });
+    for (const message of hookOutcome.warnings ?? []) yield { type: "execution_diagnostic", level: "warn", message };
+    result = withHookFeedback(result, hookOutcome.context);
+    const block = this._resultBlock(tc, result);
+    yield { type: "tool_call_result", toolCallId: tc.id, toolName: tc.name, ok, summary: describeOutcome(result, ok), result, elapsedMs };
+    return block;
+  }
+
+  private _resultBlock(tc: ToolUseBlock, result: unknown): ToolResultBlock {
+    return { type: "tool_result", tool_use_id: tc.id, content: this._capToolResult(tc.id, JSON.stringify(result), tc.name) };
+  }
+
+  /** A call that never ran: the model and the transcript are both told why. */
+  private *_refuseCall(tc: ToolUseBlock, reason: { ok: false; error: string }, startedAt: number): Generator<AgentEvent, ToolResultBlock> {
+    const block = this._resultBlock(tc, reason);
+    yield {
+      type: "tool_call_result", toolCallId: tc.id, toolName: tc.name, ok: false,
+      summary: reason.error, result: reason, elapsedMs: Math.max(Date.now() - startedAt, 0),
+    };
+    return block;
+  }
+
+  /** Turns the server id the model named into the host's own descriptor, or says why it cannot. */
+  private async _resolveMcpCall(runtimeType: string, payload: Record<string, unknown>): Promise<{ payload: Record<string, unknown>; destructive: boolean } | { ok: false; error: string }> {
+    const serverId = String(payload["serverId"] ?? "").trim();
+    const resolution = await this.opts.mcpServerProvider?.(serverId);
+    if (!resolution?.ok) {
+      return { ok: false, error: resolution?.message ?? `MCP server '${serverId || "(missing)"}' is not configured and enabled.` };
+    }
+    const argumentError = runtimeType === "mcp.call_tool" ? mcpArgumentError(resolution, payload) : undefined;
+    if (argumentError) return { ok: false, error: argumentError };
+    // The model-supplied id is dropped rather than forwarded: what reaches the runtime is the
+    // host's own descriptor, credentials and tool policy included.
+    const { serverId: _modelServerId, ...modelPayload } = payload;
+    // Listing a server's tools or resources sends nothing but the request, to a server the user
+    // configured and enabled (background discovery lists it anyway), so it is not gated. A call is
+    // pre-approved only by the user's own "Always allow" for that tool, or a server set to run its
+    // read-only tools unasked.
+    const mcpTool = String(payload["toolName"] ?? "");
+    const preApproved = runtimeType === "mcp.list_tools" || runtimeType === "mcp.list_resources"
+      || (runtimeType === "mcp.call_tool" && !!resolution.autoApproval?.(mcpTool))
+      || (runtimeType === "mcp.read_resource" && resolution.autoApproval?.(MCP_RESOURCES_APPROVAL) === "always");
+    return {
+      payload: { ...modelPayload, server: resolution.server, ...(preApproved ? { confirmed: true } : {}) },
+      destructive: runtimeType === "mcp.call_tool" && !!resolution.destructive?.(mcpTool),
+    };
+  }
+
+  /** One call from start to finish: the checks before it, the tool itself, and what follows. */
+  private async *_runToolCall(tc: ToolUseBlock, batch: BatchReview, pendingImages: ImageBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock> {
+    const { runtimeType, payload: requested } = this._dispatch(tc);
+    let payload = requested;
+    const startedAt = Date.now();
+
+    const refused = this._toolValidationError(tc) ?? await this._preToolError(tc)
+      ?? (yield* this._contractScopeGate(tc, payload)) ?? this._claimGate(tc, payload);
+    if (refused) return yield* this._refuseCall(tc, refused, startedAt);
+
+    this._noteToolUse(tc.name);
+    const similarCalls = this.opts.agentMemoryIndex?.similarToolCalls(tc.name, tc.input, this.sessionId).catch(() => []);
+
+    let mcpDestructive = false;
+    if (runtimeType.startsWith("mcp.")) {
+      const mcp = await this._resolveMcpCall(runtimeType, payload);
+      if ("error" in mcp) return yield* this._refuseCall(tc, mcp, startedAt);
+      payload = mcp.payload;
+      mcpDestructive = mcp.destructive;
+    }
+
+    // Last moment at which the files this call is about to rewrite still hold their previous
+    // content. Must stay ahead of the handler below, and must never throw.
+    await this.opts.editDiffJournal?.captureBefore(tc.id, tc.name, payload);
+    // A shell command's writes cannot be known before it runs: capture the working tree so the
+    // claims can see afterwards what it changed (claims on, delegated lanes only).
+    if (this.opts.claims?.beforeShell && SHELL_TOOLS.has(tc.name)) {
+      try {
+        await this.opts.claims.beforeShell();
+        this._shellCaptured.add(tc.id);
+      } catch { /* without a "before" there is nothing to diff; the command still runs */ }
+    }
+
+    let result: unknown;
+    try {
+      const outcome = toolHandlerFor(runtimeType)(this._toolHost, { tc, runtimeType, payload, mcpDestructive, batch });
+      result = isEventStream(outcome) ? yield* outcome : await outcome;
+    } catch (err) {
+      result = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    // Defence-in-depth: JSON.stringify(undefined) would crash _capToolResult and take down the turn.
+    if (result === undefined) result = { ok: false, error: "Tool returned no result." };
+
+    // Formatters finish before diagnostics and the journal's after-snapshot.
+    // Send the original model input, never the credential-enriched dispatch payload.
+    const hookOutcome = await this._runHook({ event: "PostToolUse", toolCallId: tc.id,
+      toolName: tc.name, toolInput: tc.input, result, ok: isOk(result) });
+    for (const message of hookOutcome.warnings ?? []) yield { type: "execution_diagnostic", level: "warn", message };
+    result = withHookFeedback(result, hookOutcome.context);
+    result = await this._withSimilarCalls(tc, result, similarCalls);
+
+    const ok = isOk(result);
+    result = this._annotateFileFreshness(tc.name, tc.input, result, ok, tc.id);
+    result = await this._settleClaims(tc, result, ok);
+    this._trackToolResultForNotes(tc.name, result);
+    result = this._trackVerification(tc.name, tc.input, result, ok);
+    if (ok && tc.name === "file_write") result = await this._withWriteDiagnostics(result);
+
+    const forModel = await this._modelCopy(tc, runtimeType, result, ok, pendingImages);
+    result = forModel.shown;
+    const summary = browserTool(tc.name)
+      ? `${tc.name}: ${ok ? "completed" : String((result as Record<string, unknown> | undefined)?.["code"] ?? "failed")}`
+      : describeOutcome(result, ok);
+    const block = this._resultBlock(tc, forModel.model);
+
+    // Pair the before-snapshots with the files' current bytes. Reports the files whose content
+    // genuinely differs, so a rejected approval or a failed match contributes nothing rather than
+    // an empty diff.
+    const diffs = this.opts.editDiffJournal ? await this.opts.editDiffJournal.captureAfter(tc.id, ok) : [];
+    yield {
+      type: "tool_call_result",
+      toolCallId: tc.id,
+      toolName: tc.name,
+      ok,
+      summary,
+      result: browserTool(tc.name) ? redactBrowserPayload(result, { keepErrors: tc.name.startsWith("web_") }) : result,
+      elapsedMs: Math.max(Date.now() - startedAt, 0),
+      ...(diffs.length ? { diffs } : {}),
+    };
+    if (ok) this._noteUntrustedContent(runtimeType);
+
+    // Remember a missing executable so later calls are refused without spawning, and say so once in
+    // the transcript: the user has to install it for the run to make progress, which is not
+    // something to leave buried in a failed tool card.
+    if (this._recordMissingCommand(result)) yield missingCommandNotice(result);
+    return block;
+  }
+
+  /** Adds similar past calls to a successful result. The lookup started with the call, and a result
+   *  never waits for it beyond this moment: it is a hint, not part of the answer. */
+  private async _withSimilarCalls(tc: ToolUseBlock, result: unknown, lookup: ReturnType<AgentMemoryIndex["similarToolCalls"]> | undefined): Promise<unknown> {
+    const index = this.opts.agentMemoryIndex;
+    if (!index || !isOk(result)) return result;
+    void index.indexToolCall(this.sessionId, tc.name, tc.input, result, this._iteration);
+    const similar = await Promise.race([
+      lookup ?? [],
+      new Promise<never[]>((res) => setTimeout(() => res([]), SIMILAR_CALLS_GRACE_MS)),
+    ]);
+    if (similar.length === 0 || typeof result !== "object" || result === null || Array.isArray(result)) return result;
+    return {
+      ...result,
+      _related: similar.map((s) => `${s.toolName} ${s.inputSummary} → "${s.resultSummary}" [ref:${s.sessionId.slice(-6)}:t${s.turnIndex}]`),
+    };
+  }
+
+  /** Attaches post-write diagnostics so file_write reports its fallout in the same turn, matching
+   *  the `diagnostics` field file_edit and the mutating code_* tools already carry. */
+  private async _withWriteDiagnostics(result: unknown): Promise<unknown> {
+    const writtenPath = (result as Record<string, unknown>)["path"];
+    if (!this.opts.mutationDiagnosticsProvider || typeof writtenPath !== "string" || !writtenPath) return result;
+    try {
+      const diagnostics = await this.opts.mutationDiagnosticsProvider([writtenPath]);
+      return diagnostics === undefined ? result : { ...(result as object), diagnostics };
+    } catch { return result; /* the write succeeded; diagnostics are an enrichment */ }
+  }
+
+  /**
+   * The model-facing copy of a result: image fields are pulled out into real vision blocks (or
+   * described by the fallback model) instead of being JSON.stringify'd as unreadable, cap-eating
+   * base64. `shown` is what the transcript gets, which needs the raw data URL to draw a thumbnail.
+   */
+  private async _modelCopy(tc: ToolUseBlock, runtimeType: string, result: unknown, ok: boolean, pendingImages: ImageBlock[]): Promise<{ model: unknown; shown: unknown }> {
+    const value = result as Record<string, unknown>;
+    if (tc.name === "browser_run_script") return { model: await this._extractRunScriptImages(value, pendingImages), shown: result };
+    if ((runtimeType === "mcp.call_tool" || runtimeType === "mcp.read_resource") && Array.isArray(value?.["images"])) {
+      const model = await this._extractMcpImages(tc.name, value, pendingImages);
+      // The transcript keeps a note of each image, not megabytes of base64.
+      const images = (value["images"] as Array<{ mimeType?: string }>).map((image) => ({ mimeType: image.mimeType, omitted: true }));
+      return { model, shown: { ...value, images } };
+    }
+    if (!ok) return { model: result, shown: result };
+    const image = RESULT_IMAGES[tc.name];
+    if (image && (!image.optional || typeof value[image.field] === "string")) {
+      return { model: await this._extractImageForModel(tc.name, value, image.field, pendingImages, image.describe), shown: result };
+    }
+    // Clean retained evidence adds no prompt overhead. Only a result that the host's deterministic
+    // inspection classified as review-required gets this compact nudge.
+    if (tc.name === "sequence_execute") return { model: withSequenceEvidenceGuidance(value), shown: result };
+    return { model: result, shown: result };
+  }
+
   private async *_sendCore(userContent: string, sendOpts?: SendOptions): AsyncGenerator<AgentEvent> {
     const typed = sendOpts?.userText?.trim();
     if (typed) {
@@ -4587,14 +4123,14 @@ export class AgentSession {
     // A turn the harness starts to carry the same request on (the plan conductor, a Stop hook, a
     // resume) is that run, not a later one — clearing there made unattended work stop at the first
     // gated operation of every automatic turn.
-    if (!continuesRequest(sendOpts?.origin)) this._approvalGrants.clear();
+    if (!continuesRequest(sendOpts?.origin) && !this.opts.approvalGrants) this._approvalGrants.clear();
     yield { type: "runtime_state", state: this.runtimeState };
     if (attachmentNotice) yield { type: "execution_diagnostic", level: "warn", message: attachmentNotice };
     if (!this.opts.contextLength && !this._contextLengthWarned) {
       this._contextLengthWarned = true;
       yield {
         type: "execution_diagnostic",
-        level: "warn",
+        level: "info",
         message: `Context window metadata is unavailable for model "${this.opts.model}". The percentage meter may read unknown, but compaction and emergency shedding stay active against a conservative assumed ${ASSUMED_CONTEXT_LENGTH.toLocaleString()}-token window so the session can't grow unbounded into a context-overflow error.`,
       };
     }
@@ -4609,7 +4145,7 @@ export class AgentSession {
     while (this._iteration - turnStartIteration < maxIter) {
       if (this._signal?.aborted) {
         this._lastStopReason = "cancelled";
-        yield { type: "execution_diagnostic", level: "warn", message: "Run cancelled before the next iteration started." };
+        yield { type: "execution_diagnostic", level: "info", message: "Run cancelled before the next iteration started." };
         yield { type: "runtime_state", state: this.runtimeState };
         if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint(true);
         yield { type: "turn_complete", stopReason: "cancelled", iterations: this._iteration - turnStartIteration };
@@ -4663,14 +4199,14 @@ export class AgentSession {
         const preTurnPct = this._compactionFillPct();
         const threshold = this.opts.compressionTriggerPct ?? 60;
         const compressible = this._compressibleMessageCount();
-        if ((preTurnPct >= COMPACTION_CRITICAL_PCT || (this.opts.compressionMode === "paused" && preTurnPct >= threshold && !this._compactionCircuitOpen)) && (this._compactionInFlight || compressible > 4)) {
-          if (this._compactionCircuitOpen) {
-            // Compaction is known-broken this session — don't waste the bounded wait on
+        if ((preTurnPct >= COMPACTION_CRITICAL_PCT || (this.opts.compressionMode === "paused" && preTurnPct >= threshold && !this._compactionSuspended)) && (this._compactionInFlight || compressible > 4)) {
+          if (this._compactionSuspended && !this._compactionInFlight) {
+            // Compaction is failing or not helping — don't waste the bounded wait on
             // another doomed call. Shed old tool output directly instead.
             const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
             yield {
               type: "execution_diagnostic",
-              level: "warn",
+              level: "info",
               message: freed > 0
                 ? `Context at ${this._contextFillLabel(preTurnPct)} — ${this._compactionSuspensionReason}; shed ~${Math.round(freed / 1000)}k chars of old tool output instead.`
                 : `Context at ${this._contextFillLabel(preTurnPct)} and ${this._compactionSuspensionReason} — nothing left to shed either.`,
@@ -4689,7 +4225,7 @@ export class AgentSession {
             }
           }
           yield { type: "runtime_state", state: this.runtimeState };
-        } else if (preTurnPct >= threshold && compressible > 4 && !this._compactionInFlight && !this._compactionCircuitOpen) {
+        } else if (preTurnPct >= threshold && compressible > 4 && !this._compactionInFlight && !this._compactionSuspended) {
           yield {
             type: "execution_diagnostic",
             level: "info",
@@ -4718,6 +4254,7 @@ export class AgentSession {
 
       try {
         const streamEvents = new ProviderTurnEventQueue<ProviderTurnStreamEvent>();
+        this._pressure.requestStarted();
         const turnPromise = this._providerTurnSession.runTurn({
           emit: (event) => streamEvents.push(event),
         }).then((result) => {
@@ -4809,7 +4346,7 @@ export class AgentSession {
           this._maxTokensOverride = observedOutputLimit;
           yield {
             type: "execution_diagnostic",
-            level: "warn",
+            level: "info",
             message: `Provider reported a ${observedOutputLimit}-token output ceiling for ${this.opts.model}. Applying it and retrying (${autoContinueCount}/${MAX_INTERNAL_AUTO_CONTINUE_TURNS})…`,
           };
           yield { type: "runtime_state", state: this.runtimeState };
@@ -4838,7 +4375,7 @@ export class AgentSession {
           }
           yield {
             type: "execution_diagnostic",
-            level: "warn",
+            level: "info",
             message: `Provider turn failed: ${message} — compacting history and retrying (${autoContinueCount}/${MAX_INTERNAL_AUTO_CONTINUE_TURNS})…`,
           };
           const freed = yield* this._recoverContextOverflow();
@@ -4856,14 +4393,10 @@ export class AgentSession {
 
         const stopReason: AgentStopReason = this._signal?.aborted ? "cancelled" : "error";
         this._lastStopReason = stopReason;
-        yield {
-          type: "execution_diagnostic",
-          level: stopReason === "cancelled" ? "warn" : "error",
-          message: stopReason === "cancelled"
-            ? "Cancelled during provider turn."
-            : `Provider turn failed: ${message}`,
-        };
-        if (stopReason === "error") yield { type: "error", message };
+        // One report per failure: the error event is the one the user sees, with what to do about it.
+        yield stopReason === "cancelled"
+          ? { type: "execution_diagnostic", level: "info", message: "Cancelled during provider turn." }
+          : { type: "error", message };
         yield { type: "runtime_state", state: this.runtimeState };
         if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint(true);
         yield { type: "turn_complete", stopReason, iterations: this._iteration - turnStartIteration };
@@ -4884,9 +4417,10 @@ export class AgentSession {
       this._lastStopReason = turnResult.stopReason;
 
       if (turnResult.stopReason === "protocol_violation") {
-        yield { type: "execution_diagnostic", level: "error", message: "Provider turn ended without a valid terminal event. Run marked as protocol_violation." };
+        // Reported once, by the error event below.
       } else if (turnResult.stopReason === "max_tokens") {
-        yield { type: "execution_diagnostic", level: "warn", message: "Output token limit reached - the model response was cut off. Increase max tokens or enable compression to avoid this." };
+        // Recovered below while retries last; only the cut-off that stands is worth a warning.
+        yield { type: "execution_diagnostic", level: autoContinueCount < MAX_INTERNAL_AUTO_CONTINUE_TURNS ? "info" : "warn", message: "Output token limit reached - the model response was cut off. Increase max tokens or enable compression to avoid this." };
       } else if (turnResult.stopReason === "refusal") {
         // Reported as what it is. It is deliberately NOT part of _truncatedTurn below: a refusal
         // is a completed response, so the truncation-recovery path would revert it and re-ask
@@ -4911,7 +4445,7 @@ export class AgentSession {
         this._autoContinueCount = autoContinueCount;
         yield {
           type: "execution_diagnostic",
-          level: "warn",
+          level: "info",
           message: `The prompt exceeded the model's context window. Compacting history and retrying (${autoContinueCount}/${MAX_INTERNAL_AUTO_CONTINUE_TURNS})…`,
         };
 
@@ -4966,7 +4500,7 @@ export class AgentSession {
           : `Already at the detected ${this._maxTokensOverride}-token model ceiling; retrying in a fresh turn`;
         yield {
           type: "execution_diagnostic",
-          level: "warn",
+          level: "info",
           message: `Truncated tool call(s) [${callNames}] — response cut off before arguments were populated. ${budgetMessage} (${autoContinueCount}/${MAX_INTERNAL_AUTO_CONTINUE_TURNS})…`,
         };
         if (this.opts.compressionProvider && (this._compactionInFlight || this._compressibleMessageCount() > 4)) {
@@ -5001,7 +4535,7 @@ export class AgentSession {
           : `Already at the detected ${this._maxTokensOverride}-token model ceiling; continuing in a fresh turn`;
         yield {
           type: "execution_diagnostic",
-          level: "warn",
+          level: "info",
           message: `Response cut off by the output token limit. ${budgetMessage} (${autoContinueCount}/${MAX_INTERNAL_AUTO_CONTINUE_TURNS})…`,
         };
         if (this.opts.compressionProvider && (this._compactionInFlight || this._compressibleMessageCount() > 4)) {
@@ -5122,7 +4656,7 @@ export class AgentSession {
             };
             yield {
               type: "execution_diagnostic",
-              level: this._verification.status === "failed" ? "warn" : "info",
+              level: "info",
               message: `Edit verification ${this._verification.status} for ${owedChecks.join(", ")} — issuing internal continuation ${this._verificationEnforcementCount}/${MAX_VERIFICATION_ENFORCEMENT_CONTINUATIONS}.`,
             };
           } else {
@@ -5154,13 +4688,20 @@ export class AgentSession {
         // the turn would already have thrown it as a ProviderStreamError instead of reaching
         // here). Name what's known at this call site since there's nothing more specific to say.
         if (turnResult.stopReason === "error") yield { type: "error", message: `Provider reported an error terminal state (${this.provider}/${this.opts.model} returned finish_reason "error" with no further detail).` };
-        if (turnResult.stopReason === "protocol_violation") yield { type: "error", message: "Provider turn violated the normalized turn contract." };
+        if (turnResult.stopReason === "protocol_violation") yield { type: "error", message: "Provider turn ended without a valid terminal event." };
         yield { type: "runtime_state", state: this.runtimeState };
-        if (this.opts.checkpointingEnabled !== false) {
-          if (turnResult.stopReason === "end_turn") clearCheckpoint(this.opts.context);
-          else this._saveCheckpoint();
+        const clearAfterHandoff = this.opts.checkpointingEnabled !== false && turnResult.stopReason === "end_turn";
+        if (this.opts.checkpointingEnabled !== false && !clearAfterHandoff) this._saveCheckpoint();
+        /* A finished turn's checkpoint is cleared only after turn_complete has been handled. The
+           host saves the conversation when it sees turn_complete, before the webview is told to
+           draw the final reply; clearing first left a moment where neither the checkpoint nor the
+           saved session held this turn, and a window that died drawing the reply lost all of it.
+           `finally` so a consumer that stops iterating at turn_complete still clears it. */
+        try {
+          yield { type: "turn_complete", stopReason: turnResult.stopReason, iterations: this._iteration - turnStartIteration };
+        } finally {
+          if (clearAfterHandoff) clearCheckpoint(this.opts.context);
         }
-        yield { type: "turn_complete", stopReason: turnResult.stopReason, iterations: this._iteration - turnStartIteration };
         return;
       }
 
@@ -5174,1034 +4715,9 @@ export class AgentSession {
       // silently killing the generator and leaving the UI stuck in "streaming" state.
       try {
 
-      // Group tool calls based on whether they are parallel subagents
-      const groups: { parallel: boolean; toolCalls: ToolUseBlock[] }[] = [];
-      for (const tc of turnResult.toolCalls) {
-        const isParallel = isParallelSubagent(tc);
-        const lastGroup = groups[groups.length - 1];
-        if (lastGroup && lastGroup.parallel === isParallel) {
-          lastGroup.toolCalls.push(tc);
-        } else {
-          groups.push({ parallel: isParallel, toolCalls: [tc] });
-        }
-      }
-
-      // Map tool calls to their original indices for in-order results
-      const tcToIndex = new Map<string, number>();
-      turnResult.toolCalls.forEach((tc, idx) => tcToIndex.set(tc.id, idx));
-
-      const toolResults: ToolResultBlock[] = new Array(turnResult.toolCalls.length);
-      if (this._signal?.aborted) {
-        yield { type: "execution_diagnostic", level: "warn", message: "Cancelled before batch review." };
-        throw new Error("Cancelled.");
-      }
-      // Review the model's submitted batch before sequential execution reaches its first gate.
-      // Only these runtime types can reach the command reviewer. Never pre-dispatch a tool
-      // just to discover whether it needs approval.
-      const batchDescriptions = new Map<string, string>();
-      let batchReviews: Record<string, ApprovalReviewVerdict> | undefined;
-      if (this.opts.approvalReviewerBatch && turnResult.toolCalls.length > 1
-        && (this.opts.approvalReviewerBatchEnabled?.() ?? true)) {
-        const batchCandidates: ApprovalBatchCandidate[] = [];
-        const mcpResolutions = new Map<string, Promise<McpServerResolution | undefined>>();
-        for (const tc of turnResult.toolCalls) {
-          const { runtimeType, payload } = this._dispatch(tc);
-          if (!["system.shell", "system.process.start", "test.run", "mcp.call_tool", "mcp.list_tools"].includes(runtimeType)) continue;
-          const input = JSON.stringify(payload);
-          // Large inputs are left to the ordinary per-call review; truncating an approval
-          // proposal could hide the part that changes its meaning.
-          if (!input || input.length > 4_000) continue;
-          const candidate: ApprovalBatchCandidate = { toolCallId: tc.id, toolName: tc.name, input: payload };
-          if (runtimeType.startsWith("mcp.")) {
-            const serverId = String(payload["serverId"] ?? "").trim();
-            let resolutionPromise = mcpResolutions.get(serverId);
-            if (!resolutionPromise) {
-              resolutionPromise = Promise.resolve().then(() => this.opts.mcpServerProvider?.(serverId)).catch(() => undefined);
-              mcpResolutions.set(serverId, resolutionPromise);
-            }
-            const resolution = await resolutionPromise;
-            if (!resolution?.ok) continue;
-            // A call that will be refused for its arguments must not reach a review either.
-            if (runtimeType === "mcp.call_tool" && mcpArgumentError(resolution, payload)) continue;
-            const url = resolution.server.url;
-            const destination = /^https?:\/\//i.test(url)
-              ? (() => { try { return new URL(url).origin; } catch { return url; } })()
-              : url;
-            const action = runtimeType === "mcp.list_tools"
-              ? "list its tools"
-              : `call the tool '${String(payload["toolName"] ?? "")}'`;
-            candidate.description = /^https?:\/\//i.test(url)
-              ? `Connect to the configured MCP server at ${destination} and ${action}`
-              : `Launch the configured local MCP process \`${destination}\` and ${action}`;
-            batchDescriptions.set(tc.id, candidate.description);
-          }
-          batchCandidates.push(candidate);
-        }
-        if (batchCandidates.length > 1) {
-          try { batchReviews = await this.opts.approvalReviewerBatch(batchCandidates, { untrustedSources: [...this._untrustedSources] }); }
-          catch { /* A failed batch falls back to the ordinary per-call reviewer at each gate. */ }
-        }
-      }
-      // Populated when reference_zoom_image runs with a vision-capable model — appended
-      // as sibling content in the same tool-result turn (never a separate message).
+      // Images a tool returned, appended as sibling content in the same tool-result turn.
       const pendingImages: ImageBlock[] = [];
-
-      for (const group of groups) {
-        if (this._signal?.aborted) {
-          yield { type: "execution_diagnostic", level: "warn", message: "Cancelled between tool groups." };
-          throw new Error("Cancelled.");
-        }
-
-        if (group.parallel) {
-          // Parallel execution of subagents — respects maxConcurrent limit
-          const maxConcurrent = Math.max(1, this.opts.subagentMaxConcurrent ?? 4);
-          const generators: AsyncGenerator<AgentEvent>[] = [];
-          
-          for (const tc of group.toolCalls) {
-            const dispatch = resolveToolDispatch(tc.name, tc.input);
-            const payload = dispatch.payload;
-            const subagentInput = normalizeSubagentSpawnInput(payload);
-            const toolStartedAt = Date.now();
-            const idx = tcToIndex.get(tc.id)!;
-
-            const validationError = this._toolValidationError(tc) ?? await this._preToolError(tc);
-            if (validationError) {
-              toolResults[idx] = {
-                type: "tool_result",
-                tool_use_id: tc.id,
-                content: this._capToolResult(tc.id, JSON.stringify(validationError), tc.name),
-              };
-              const toolName = tc.name;
-              const toolId = tc.id;
-              generators.push((async function* (): AsyncGenerator<AgentEvent> {
-                yield { type: "tool_call_result", toolCallId: toolId, toolName, ok: false, summary: validationError.error, result: validationError, elapsedMs: 0 };
-              })());
-              continue;
-            }
-
-            const runSubagent = async function* (self: AgentSession): AsyncGenerator<AgentEvent> {
-              if (!self.opts.subagentProvider) {
-                const res = { ok: false, error: "Subagents are not available in this context." };
-                const elapsedMs = Math.max(Date.now() - toolStartedAt, 0);
-                toolResults[idx] = {
-                  type: "tool_result",
-                  tool_use_id: tc.id,
-                  content: self._capToolResult(tc.id, JSON.stringify(res), tc.name),
-                };
-                yield {
-                  type: "tool_call_result",
-                  toolCallId: tc.id,
-                  toolName: tc.name,
-                  ok: false,
-                  summary: "Subagents are not available in this context.",
-                  result: res,
-                  elapsedMs,
-                };
-                return;
-              }
-
-              let finalResult: { ok: false; error: string } | SubagentSpawnToolResult = {
-                ok: false,
-                error: "Delegated lane did not return a result.",
-              };
-
-              const planStepStart = await self._syncSubagentStepStart(subagentInput);
-              if (!planStepStart.canStart) {
-                finalResult = { ok: false, error: `Linked plan step is not ready to delegate: ${planStepStart.error ?? "execution is not approved."}` };
-              } else {
-                try {
-                  const laneInputs = new Map<string, Record<string, unknown>>();
-                  for await (const subEvent of self.opts.subagentProvider.spawn({
-                    parentSessionId: self.sessionId,
-                    requestMode: self._activeRequestMode,
-                    parentToolCallId: tc.id,
-                    input: subagentInput,
-                    signal: self._signal,
-                  })) {
-                    if (subEvent.type === "subagent_tool_result") {
-                      finalResult = subEvent.result;
-                    } else {
-                      if (subEvent.type === "subagent_lane_event") self._relayLaneToolEvent(subEvent.event, laneInputs);
-                      yield subEvent;
-                    }
-                  }
-                } catch (err) {
-                  finalResult = { ok: false, error: err instanceof Error ? err.message : String(err) };
-                } finally {
-                  await self._syncSubagentStepEnd(subagentInput, finalResult);
-                }
-              }
-              const elapsedMs = Math.max(Date.now() - toolStartedAt, 0);
-              const ok = isOk(finalResult);
-              const hookOutcome = await self._runHook({ event: "PostToolUse", toolCallId: tc.id,
-                toolName: tc.name, toolInput: tc.input, result: finalResult, ok });
-              for (const message of hookOutcome.warnings ?? []) yield { type: "execution_diagnostic", level: "warn", message };
-              finalResult = withHookFeedback(finalResult, hookOutcome.context) as typeof finalResult;
-              const summary = ok ? summarizeResult(finalResult) : String((finalResult as Record<string, unknown> | undefined)?.["error"] ?? "Failed");
-
-              toolResults[idx] = {
-                type: "tool_result",
-                tool_use_id: tc.id,
-                content: self._capToolResult(tc.id, JSON.stringify(finalResult), tc.name),
-              };
-
-              yield {
-                type: "tool_call_result",
-                toolCallId: tc.id,
-                toolName: tc.name,
-                ok,
-                summary,
-                result: finalResult,
-                elapsedMs,
-              };
-            };
-
-            generators.push(runSubagent(this));
-          }
-
-          // Interleave events from parallel subagents, respecting maxConcurrent
-          for (let i = 0; i < generators.length; i += maxConcurrent) {
-            const batch = generators.slice(i, i + maxConcurrent);
-            for await (const event of mergeAsyncGenerators(batch)) {
-              yield event;
-            }
-          }
-
-        } else {
-          // Sequential execution
-          for (const tc of group.toolCalls) {
-            if (this._signal?.aborted) {
-              yield { type: "execution_diagnostic", level: "warn", message: "Cancelled before tool execution." };
-              throw new Error("Cancelled.");
-            }
-            const dispatch = this._dispatch(tc);
-            const runtimeType = dispatch.runtimeType;
-            let payload = dispatch.payload;
-            let result: unknown;
-            const toolStartedAt = Date.now();
-            const idx = tcToIndex.get(tc.id)!;
-
-            const validationError = this._toolValidationError(tc) ?? await this._preToolError(tc);
-            if (validationError) {
-              toolResults[idx] = {
-                type: "tool_result",
-                tool_use_id: tc.id,
-                content: this._capToolResult(tc.id, JSON.stringify(validationError), tc.name),
-              };
-              yield {
-                type: "tool_call_result",
-                toolCallId: tc.id,
-                toolName: tc.name,
-                ok: false,
-                summary: validationError.error,
-                result: validationError,
-                elapsedMs: Math.max(Date.now() - toolStartedAt, 0),
-              };
-              continue;
-            }
-
-            const scopeRefusal = (yield* this._contractScopeGate(tc, payload)) ?? this._claimGate(tc, payload);
-            if (scopeRefusal) {
-              toolResults[idx] = {
-                type: "tool_result",
-                tool_use_id: tc.id,
-                content: this._capToolResult(tc.id, JSON.stringify(scopeRefusal), tc.name),
-              };
-              yield {
-                type: "tool_call_result",
-                toolCallId: tc.id,
-                toolName: tc.name,
-                ok: false,
-                summary: scopeRefusal.error,
-                result: scopeRefusal,
-                elapsedMs: Math.max(Date.now() - toolStartedAt, 0),
-              };
-              continue;
-            }
-
-            this._noteToolUse(tc.name);
-
-            let mcpDestructive = false;
-            if (runtimeType.startsWith("mcp.")) {
-              const serverId = String(payload["serverId"] ?? "").trim();
-              const resolution = await this.opts.mcpServerProvider?.(serverId);
-              if (!resolution?.ok) {
-                const resolutionError = {
-                  ok: false,
-                  error: resolution?.message ?? `MCP server '${serverId || "(missing)"}' is not configured and enabled.`,
-                };
-                toolResults[idx] = {
-                  type: "tool_result",
-                  tool_use_id: tc.id,
-                  content: this._capToolResult(tc.id, JSON.stringify(resolutionError), tc.name),
-                };
-                yield {
-                  type: "tool_call_result",
-                  toolCallId: tc.id,
-                  toolName: tc.name,
-                  ok: false,
-                  summary: resolutionError.error,
-                  result: resolutionError,
-                  elapsedMs: Math.max(Date.now() - toolStartedAt, 0),
-                };
-                continue;
-              }
-              const argumentError = runtimeType === "mcp.call_tool" ? mcpArgumentError(resolution, payload) : undefined;
-              if (argumentError) {
-                const invalid = { ok: false, error: argumentError };
-                toolResults[idx] = {
-                  type: "tool_result",
-                  tool_use_id: tc.id,
-                  content: this._capToolResult(tc.id, JSON.stringify(invalid), tc.name),
-                };
-                yield {
-                  type: "tool_call_result",
-                  toolCallId: tc.id,
-                  toolName: tc.name,
-                  ok: false,
-                  summary: argumentError,
-                  result: invalid,
-                  elapsedMs: Math.max(Date.now() - toolStartedAt, 0),
-                };
-                continue;
-              }
-              // The model-supplied id is dropped rather than forwarded: what reaches the
-              // runtime is the host's own descriptor, credentials and tool policy included.
-              const { serverId: _modelServerId, ...modelPayload } = payload;
-              payload = { ...modelPayload, server: resolution.server };
-              // Listing a server's tools or resources sends nothing but the request, to a server
-              // the user configured and enabled (background discovery lists it anyway), so it is
-              // not gated. A call is pre-approved only by the user's own "Always allow" for that
-              // tool, or a server set to run its read-only tools unasked.
-              const mcpTool = String(payload["toolName"] ?? "");
-              const preApproved = runtimeType === "mcp.list_tools" || runtimeType === "mcp.list_resources"
-                || (runtimeType === "mcp.call_tool" && !!resolution.autoApproval?.(mcpTool))
-                || (runtimeType === "mcp.read_resource" && resolution.autoApproval?.(MCP_RESOURCES_APPROVAL) === "always");
-              if (preApproved) payload = { ...payload, confirmed: true };
-              mcpDestructive = runtimeType === "mcp.call_tool" && !!resolution.destructive?.(mcpTool);
-            }
-
-            // Last moment at which the files this call is about to rewrite still hold their
-            // previous content. Must stay ahead of the dispatch below, and must never throw.
-            if (this.opts.editDiffJournal) {
-              await this.opts.editDiffJournal.captureBefore(tc.id, tc.name, payload);
-            }
-            // A shell command's writes cannot be known before it runs: capture the working tree so
-            // the claims can see afterwards what it changed (claims on, delegated lanes only).
-            if (this.opts.claims?.beforeShell && SHELL_TOOLS.has(tc.name)) {
-              try {
-                await this.opts.claims.beforeShell();
-                this._shellCaptured.add(tc.id);
-              } catch { /* without a "before" there is nothing to diff; the command still runs */ }
-            }
-
-            try {
-              if (runtimeType === "ui.question_card") {
-                if (!this.opts.questionCardProvider) {
-                  result = { ok: false, error: "No question card handler is available in this context." };
-                } else {
-                  const raw = payload as { questions?: unknown };
-                  const questions: QCardQuestion[] = Array.isArray(raw.questions)
-                    ? (raw.questions as Array<Record<string, unknown>>).map((item) => ({
-                        question: String(item?.question ?? ""),
-                        // Compile a detached option/preview object. The provider turn and the
-                        // persisted assistant tool_use share the original input by reference;
-                        // replacing preview.code on that object leaked a multi-MB bundle into the
-                        // next request's historical function-call arguments.
-                        options: Array.isArray(item?.options)
-                          ? (item.options as QCardOption[]).map((option) => ({
-                              ...option,
-                              preview: option.preview ? { ...option.preview } : undefined,
-                            }))
-                          : [],
-                        context: item?.context != null ? String(item.context) : undefined,
-                        multiSelect: item?.multiSelect === true,
-                        preferenceKey: item?.preferenceKey != null ? String(item.preferenceKey) : undefined,
-                      }))
-                    : [];
-                  const questionError = validateQuestionCardQuestions(questions)
-                    ?? await this._compileQuestionPreviews(questions);
-                  if (questionError) {
-                    result = { ok: false, error: questionError };
-                  } else {
-                    this._pendingGate = { kind: "question", toolCallId: tc.id, questions };
-                    yield { type: "runtime_state", state: this.runtimeState };
-                    if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint();
-                    yield { type: "question_card_pending", toolCallId: tc.id, questions };
-                    try {
-                      const answers = await this.opts.questionCardProvider(tc.id, questions);
-                      yield { type: "question_card_result", toolCallId: tc.id, answers };
-                      // Persist any settled *visual* choice before the moment passes. Best-effort:
-                      // a preference-store failure must never fail the question the user answered.
-                      const recordPreference = this.opts.memoryProvider?.recordUiPreference;
-                      if (recordPreference) {
-                        questions.forEach((q, i) => {
-                          const entry = recordUiPreferenceFromAnswer(q, answers[i] ?? []);
-                          if (!entry) return;
-                          try { recordPreference.call(this.opts.memoryProvider, entry); }
-                          catch { /* preference memory is an optimisation, never a hard dependency */ }
-                        });
-                      }
-                      result = {
-                        ok: true,
-                        answers: questions.map((q, i) => ({
-                          question: q.question,
-                          selectedKeys: answers[i] ?? [],
-                          selectedLabels: (answers[i] ?? []).map((key) => q.options.find((o) => o.key === key)?.label ?? key),
-                        })),
-                      };
-                    } catch (error) {
-                      result = isGateDeferred(error)
-                        ? { ok: false, deferred: true, error: error.message }
-                        : { ok: false, error: this._signal?.aborted ? "Cancelled." : "Question was cancelled." };
-                    } finally {
-                      this._pendingGate = undefined;
-                      yield { type: "runtime_state", state: this.runtimeState };
-                      if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint();
-                    }
-                  }
-                }
-              } else if (runtimeType === "ui.design_tokens") {
-                const { css, origin } = this._previewProjectCss();
-                if (!css) {
-                  result = {
-                    ok: true,
-                    origin: "none",
-                    note: "No project stylesheet was found, so previews carry only the bridged editor theme. "
-                      + "Style with the --bs-* variables and expect lower fidelity, or point "
-                      + "`blacksite.preview.projectStylesheet` at the project's compiled CSS.",
-                  };
-                } else {
-                  const filter = String(payload["filter"] ?? "").trim().toLowerCase();
-                  const limit = Math.max(1, Math.min(Number(payload["limit"]) || DEFAULT_DIGEST_LIMITS.maxComponents, 1500));
-                  const digest = buildDesignDigest(css, origin, {
-                    ...DEFAULT_DIGEST_LIMITS,
-                    maxComponents: limit,
-                    // A filtered lookup is a targeted "does this exist" question, so the per-group
-                    // cap that keeps the unfiltered listing readable would only hide the answer.
-                    maxPerGroup: filter ? limit : DEFAULT_DIGEST_LIMITS.maxPerGroup,
-                  });
-                  result = filter
-                    ? {
-                        ok: true,
-                        origin: digest.origin,
-                        filter,
-                        tokens: digest.tokens
-                          .map((group) => ({ ...group, tokens: group.tokens.filter((t) => t.name.toLowerCase().includes(filter)) }))
-                          .filter((group) => group.tokens.length > 0),
-                        components: digest.components
-                          .map((group) => ({ ...group, classes: group.classes.filter((c) => c.toLowerCase().includes(filter)) }))
-                          .filter((group) => group.classes.length > 0),
-                        fontStacks: digest.fontStacks,
-                        totals: digest.totals,
-                      }
-                    : { ok: true, ...digest };
-                }
-              } else if (runtimeType === "ui.preview_render") {
-                if (!this.opts.browserRunner || this._browserUnavailable) {
-                  result = {
-                    ok: false,
-                    error: "The local browser runtime is unavailable, so previews cannot be rendered for checking. "
-                      + "Author the preview conservatively and tell the user it could not be verified.",
-                  };
-                } else {
-                  const { css } = this._previewProjectCss();
-                  const rendered = await renderPreview(
-                    this.opts.browserRunner,
-                    {
-                      html: payload["html"] != null ? String(payload["html"]) : undefined,
-                      code: payload["code"] != null ? String(payload["code"]) : undefined,
-                      resolveFrom: payload["resolveFrom"] != null ? String(payload["resolveFrom"]) : undefined,
-                      mount: payload["mount"] as PreviewMount | undefined,
-                      width: payload["width"] != null ? Number(payload["width"]) : undefined,
-                      height: payload["height"] != null ? Number(payload["height"]) : undefined,
-                      settleMs: payload["settleMs"] != null ? Number(payload["settleMs"]) : undefined,
-                    },
-                    { workspaceRoot: this.opts.workspaceRoot, projectCss: css, signal: this._signal },
-                  );
-                  if (this._isBrowserUnavailableResult(rendered)) this._browserUnavailable = true;
-                  result = rendered;
-                }
-              } else if (runtimeType === "editor.apply_edit") {
-                if (!this.opts.editProvider) {
-                  result = { ok: false, error: "File editing is not available in this context." };
-                } else {
-                  const r = await this.opts.editProvider.applyEdit(
-                    {
-                      path: String(payload["path"] ?? ""),
-                      oldString: String(payload["oldString"] ?? ""),
-                      newString: String(payload["newString"] ?? ""),
-                      replaceAll: payload["replaceAll"] === true,
-                      expectedReplacements: typeof payload["expectedReplacements"] === "number" ? payload["expectedReplacements"] : undefined,
-                      rationale: typeof payload["rationale"] === "string" ? payload["rationale"] : undefined,
-                    },
-                    { autoApprove: this._approvalGrants.has(EDIT_WRITE_SCOPE), beforeApply: this._journalBeforeApply(tc) },
-                  );
-                  if (r.ok && r.autoApproveAll) this._approvalGrants.grant(EDIT_WRITE_SCOPE);
-                  if ("autoApproveAll" in r) delete (r as { autoApproveAll?: boolean }).autoApproveAll;
-                  result = r;
-                }
-              } else if (runtimeType === "editor.apply_edit_batch") {
-                if (!this.opts.editProvider) {
-                  result = { ok: false, error: "File editing is not available in this context." };
-                } else {
-                  const edits = Array.isArray(payload["edits"])
-                    ? (payload["edits"] as Array<Record<string, unknown>>).map((edit) => ({
-                      path: String(edit.path ?? ""),
-                      oldString: String(edit.oldString ?? ""),
-                      newString: String(edit.newString ?? ""),
-                      replaceAll: edit.replaceAll === true,
-                      expectedReplacements: typeof edit.expectedReplacements === "number" ? edit.expectedReplacements : undefined,
-                    }))
-                    : [];
-                  const r = await this.opts.editProvider.applyBatchEdits(
-                    { edits, rationale: typeof payload["rationale"] === "string" ? payload["rationale"] : undefined },
-                    { autoApprove: this._approvalGrants.has(EDIT_WRITE_SCOPE), beforeApply: this._journalBeforeApply(tc) },
-                  );
-                  if (r.ok && r.autoApproveAll) this._approvalGrants.grant(EDIT_WRITE_SCOPE);
-                  if ("autoApproveAll" in r) delete (r as { autoApproveAll?: boolean }).autoApproveAll;
-                  result = r;
-                }
-              } else if (runtimeType === "editor.rename_path") {
-                if (!this.opts.editProvider?.movePath) {
-                  result = { ok: false, error: "File moving is not available in this context." };
-                } else {
-                  result = await this.opts.editProvider.movePath(
-                    {
-                      source: String(payload["source"] ?? ""),
-                      destination: String(payload["destination"] ?? ""),
-                      overwrite: payload["overwrite"] === true,
-                    },
-                    { autoApprove: this._approvalGrants.has(EDIT_WRITE_SCOPE), beforeApply: this._journalBeforeApply(tc) },
-                  );
-                }
-              } else if (runtimeType === "editor.json_edit") {
-                if (!this.opts.editProvider) {
-                  result = { ok: false, error: "File editing is not available in this context." };
-                } else {
-                  // `value` is intentionally passed through as-is (any JSON type) rather than
-                  // coerced like the string fields above — applyJsonEdit validates op/pointer/value shape itself.
-                  const operations = Array.isArray(payload["operations"])
-                    ? (payload["operations"] as Array<Record<string, unknown>>).map((operation) => ({
-                      op: operation["op"],
-                      pointer: operation["pointer"],
-                      value: operation["value"],
-                    }))
-                    : [];
-                  const r = await this.opts.editProvider.applyJsonEdit(
-                    {
-                      path: String(payload["path"] ?? ""),
-                      operations: operations as JsonOperation[],
-                      rationale: typeof payload["rationale"] === "string" ? payload["rationale"] : undefined,
-                    },
-                    { autoApprove: this._approvalGrants.has(EDIT_WRITE_SCOPE), beforeApply: this._journalBeforeApply(tc) },
-                  );
-                  if (r.ok && r.autoApproveAll) this._approvalGrants.grant(EDIT_WRITE_SCOPE);
-                  if ("autoApproveAll" in r) delete (r as { autoApproveAll?: boolean }).autoApproveAll;
-                  result = r;
-                }
-              } else if (runtimeType === "editor.report_problems") {
-                if (!this.opts.diagnosticsProvider) {
-                  result = { ok: false, error: "The Problems panel is not available in this context." };
-                } else {
-                  const problems = Array.isArray(payload["problems"]) ? (payload["problems"] as ProblemInput[]) : [];
-                  result = this.opts.diagnosticsProvider.report(problems, payload["clear"] === true);
-                }
-              } else if (runtimeType.startsWith("lsp.")) {
-                if (!this.opts.lspProvider) {
-                  result = { ok: false, error: "Code intelligence is not available in this context." };
-                } else {
-                  const r = await this.opts.lspProvider.dispatch(
-                    runtimeType.slice("lsp.".length),
-                    payload,
-                    { autoApprove: this._approvalGrants.has(EDIT_WRITE_SCOPE), signal: this._signal, beforeApply: this._journalBeforeApply(tc) },
-                  );
-                  if (r.ok && (r as { autoApproveAll?: boolean }).autoApproveAll) this._approvalGrants.grant(EDIT_WRITE_SCOPE);
-                  if ("autoApproveAll" in r) delete (r as { autoApproveAll?: boolean }).autoApproveAll;
-                  result = r;
-                }
-              } else if (runtimeType === "tools.search") {
-                result = this._handleToolSearch(tc.id, payload);
-              } else if (runtimeType === "memory.semantic_search") {
-                result = await this._handleMemorySemanticSearch(payload);
-              } else if (runtimeType.startsWith("memory.")) {
-                result = this._handleMemory(runtimeType.slice("memory.".length), payload);
-              } else if (runtimeType === "transcript.read") {
-                result = this._handleTranscriptRead(payload);
-              } else if (runtimeType.startsWith("transcript.document")) {
-                if (!this.opts.transcriptDocumentProvider) {
-                  result = { ok: false, error: "Transcript documents are not available in this workspace." };
-                } else {
-                  result = await this.opts.transcriptDocumentProvider.dispatch(
-                    runtimeType.slice("transcript.".length),
-                    payload,
-                    { sessionId: this.sessionId },
-                  );
-                }
-              } else if (runtimeType.startsWith("diagram.")) {
-                result = this.opts.diagramProvider
-                  ? await this.opts.diagramProvider.dispatch(runtimeType.slice("diagram.".length), payload)
-                  : { ok: false, error: "Diagram tools are not available in this workspace." };
-              } else if (runtimeType === "session.workspace_refresh") {
-                result = await this._handleWorkspaceRefresh();
-              } else if (runtimeType === "session.tool_output_page") {
-                this._noteRecovery(payload);
-                result = this._toolOutput.page(payload);
-              } else if (runtimeType === "session.tool_output_search") {
-                this._noteRecovery(payload);
-                result = this._toolOutput.search(payload);
-              } else if (runtimeType === "session.context") {
-                result = this._handleContextTool(payload);
-              } else if (runtimeType.startsWith("planning.")) {
-                if (!this.opts.planningProvider) {
-                  result = { ok: false, error: "Planning is not available in this context." };
-                } else {
-                  result = await this.opts.planningProvider.dispatch(
-                    runtimeType.slice("planning.".length),
-                    payload,
-                    { sessionId: this.sessionId, requestId: undefined },
-                  );
-                }
-              } else if (runtimeType.startsWith("tickets.")) {
-                if (!this.opts.ticketProvider) {
-                  result = { ok: false, error: "Tickets are not available in this context." };
-                } else {
-                  result = await this.opts.ticketProvider.dispatch(
-                    runtimeType.slice("tickets.".length),
-                    payload,
-                    { sessionId: this.sessionId, signal: this._signal },
-                  );
-                }
-              } else if (runtimeType.startsWith("work.")) {
-                result = this.opts.workGraphProvider
-                  ? await this.opts.workGraphProvider.dispatch(String(payload["op"] ?? ""), payload)
-                  : { ok: false, error: "The work graph is off. Turn on blacksite.orchestration.workGraph to use it." };
-              } else if (runtimeType.startsWith("graph.")) {
-                if (!this.opts.graphProvider) {
-                  result = { ok: false, error: "The Codebase Map is not available in this context." };
-                } else {
-                  result = await this.opts.graphProvider.dispatch(
-                    runtimeType.slice("graph.".length),
-                    payload,
-                    { sessionId: this.sessionId },
-                  );
-                }
-              } else if (runtimeType.startsWith("data.")) {
-                if (!this.opts.dataProvider) {
-                  result = { ok: false, error: "The local database is not available in this context." };
-                } else {
-                  result = await this.opts.dataProvider.dispatch(runtimeType.slice("data.".length), payload);
-                }
-              } else if (runtimeType.startsWith("skill.")) {
-                if (!this.opts.skillProvider) {
-                  result = { ok: false, error: "Skills are not available in this context." };
-                } else {
-                  const skillResult = await this.opts.skillProvider.dispatch(
-                    runtimeType.slice("skill.".length),
-                    payload,
-                    { sessionId: this.sessionId, loaded: this.loadedSkills },
-                  );
-                  // The body never reaches the model as a tool result — it is moved into the
-                  // durable tail block instead, and stripped here so the two can't diverge or
-                  // double up. See _loadedSkills for why the tail is the right home.
-                  const { loadedBody, ...visible } = skillResult;
-                  if (loadedBody?.name && loadedBody.markdown) {
-                    this._loadedSkills.set(loadedBody.name, loadedBody.markdown);
-                  }
-                  result = visible;
-                }
-              } else if (runtimeType.startsWith("reference.")) {
-                if (!this.opts.referenceProvider) {
-                  result = { ok: false, error: "Reference files are not available in this context." };
-                } else {
-                  result = await this.opts.referenceProvider.dispatch(
-                    runtimeType.slice("reference.".length),
-                    payload,
-                    { sessionId: this.sessionId, signal: this._signal },
-                  );
-                }
-              } else if (runtimeType === "subagent.spawn") {
-                if (!this.opts.subagentProvider) {
-                  result = { ok: false, error: "Subagents are not available in this context." };
-                } else {
-                  const subagentInput = normalizeSubagentSpawnInput(payload);
-                  let finalResult: { ok: false; error: string } | SubagentSpawnToolResult = {
-                    ok: false,
-                    error: "Delegated lane did not return a result.",
-                  };
-                  const planStepStart = await this._syncSubagentStepStart(subagentInput);
-                  if (!planStepStart.canStart) {
-                    finalResult = { ok: false, error: `Linked plan step is not ready to delegate: ${planStepStart.error ?? "execution is not approved."}` };
-                  } else {
-                    try {
-                      const laneInputs = new Map<string, Record<string, unknown>>();
-                      for await (const subEvent of this.opts.subagentProvider.spawn({
-                        parentSessionId: this.sessionId,
-                        requestMode: this._activeRequestMode,
-                        parentToolCallId: tc.id,
-                        input: subagentInput,
-                        signal: this._signal,
-                      })) {
-                        if (subEvent.type === "subagent_tool_result") {
-                          finalResult = subEvent.result;
-                        } else {
-                          if (subEvent.type === "subagent_lane_event") this._relayLaneToolEvent(subEvent.event, laneInputs);
-                          yield subEvent;
-                        }
-                      }
-                    } catch (err) {
-                      finalResult = { ok: false, error: err instanceof Error ? err.message : String(err) };
-                    } finally {
-                      await this._syncSubagentStepEnd(subagentInput, finalResult);
-                    }
-                  }
-                  result = finalResult;
-                }
-              } else if (runtimeType === "subagent.followup") {
-                // Always sequential: a follow-up reacts to a result the parent has already
-                // read, so there is nothing to overlap it with. No plan-step sync either —
-                // the linked step was already opened and closed by the original spawn.
-                if (!this.opts.subagentProvider?.followUp) {
-                  result = { ok: false, error: "Subagent follow-up is not available in this context." };
-                } else {
-                  const followUpInput = normalizeSubagentFollowUpInput(payload);
-                  let finalResult: SubagentSpawnFailureResult | SubagentSpawnToolResult = {
-                    ok: false,
-                    subRequestId: followUpInput.subRequestId,
-                    error: "Delegated lane did not return a result.",
-                    failureKind: "error",
-                    budget: { complexity: "standard", idleTimeoutSeconds: 0, maxRuntimeSeconds: 0, maxToolRounds: 0 },
-                    toolRounds: 0,
-                    elapsedMs: 0,
-                    stopReason: "",
-                    partialAnswer: "",
-                    executionTrace: [],
-                    executionTraceTruncated: false,
-                    filesTouched: [],
-                    nextStep: "The lane produced no result. Spawn a fresh lane with the context you already have.",
-                  };
-                  try {
-                    const laneInputs = new Map<string, Record<string, unknown>>();
-                    for await (const subEvent of this.opts.subagentProvider.followUp({
-                      parentSessionId: this.sessionId,
-                      requestMode: this._activeRequestMode,
-                      parentToolCallId: tc.id,
-                      input: followUpInput,
-                      signal: this._signal,
-                    })) {
-                      if (subEvent.type === "subagent_tool_result") {
-                        finalResult = subEvent.result;
-                      } else {
-                        if (subEvent.type === "subagent_lane_event") this._relayLaneToolEvent(subEvent.event, laneInputs);
-                        yield subEvent;
-                      }
-                    }
-                  } catch (err) {
-                    finalResult = { ok: false, error: err instanceof Error ? err.message : String(err) } as unknown as SubagentSpawnFailureResult;
-                  }
-                  result = finalResult;
-                }
-              } else if (runtimeType.startsWith("loop.")) {
-                if (!this.opts.loopProvider) {
-                  result = { ok: false, error: "Ticket Loops are not available in this workspace." };
-                } else {
-                  result = await this.opts.loopProvider.dispatch(
-                    runtimeType.slice("loop.".length),
-                    payload,
-                    { sessionId: this.sessionId },
-                  );
-                }
-              } else if (runtimeType.startsWith("sequence.")) {
-                if (!this.opts.sequenceProvider) {
-                  result = { ok: false, error: "Execution Runs are not available in this workspace." };
-                } else {
-                  const operation = runtimeType.slice("sequence.".length);
-                  // Never pre-confirmed: whether an earlier "Allow All" covers this depends on the
-                  // tier the sequence reports, which is only known once it asks.
-                  const firstResult = await this.opts.sequenceProvider.dispatch(operation, payload, {
-                    sessionId: this.sessionId,
-                    signal: this._signal,
-                    confirmed: false,
-                  });
-                  if (isConfirmationRequired(firstResult)) {
-                    const { tier, description, unrecognizedCommand } = firstResult as {
-                      tier: string;
-                      description: string;
-                      unrecognizedCommand?: boolean;
-                    };
-                    const { granted, deniedByPolicy, deferredMessage } = yield* this._approvalGate(
-                      tc,
-                      { category: "sequence", tier },
-                      description,
-                      unrecognizedCommand,
-                      payload,
-                    );
-                    if (!granted) {
-                      const denial = deferredMessage ?? (deniedByPolicy
-                        ? `This ${tier} operation requires approval, but this run has no interactive approver to grant it — it was automatically denied.`
-                        : "User denied the operation.");
-                      this.opts.sequenceProvider.rejectPendingApproval?.(
-                        payload,
-                        { sessionId: this.sessionId },
-                        denial,
-                      );
-                      result = { ok: false, error: denial, runId: firstResult["runId"] };
-                    } else {
-                      result = await this.opts.sequenceProvider.dispatch(operation, payload, {
-                        sessionId: this.sessionId,
-                        signal: this._signal,
-                        confirmed: true,
-                      });
-                    }
-                  } else {
-                    result = firstResult;
-                  }
-                }
-              } else if (runtimeType.startsWith("research.") && this.opts.researchProvider) {
-                result = await this.opts.researchProvider.dispatch(runtimeType.slice("research.".length), payload, this._signal, { toolCallId: tc.id, toolName: tc.name }, { hostedRoute: this._hostedSearchRoute() });
-              } else if (runtimeType.startsWith("browser.") && this.opts.browserRunner) {
-                const browserAction = runtimeType.slice("browser.".length);
-                const urlValidation = validateBrowserActionUrls(browserAction, payload);
-                if (!urlValidation.ok) {
-                  result = { ...urlValidation, code: "invalid_url" };
-                } else {
-                  result = this.opts.browserRunner.managedApprovals === true
-                    ? await this.opts.browserRunner.dispatch(browserAction, payload, this._signal)
-                    : { ok: false, code: "capability_unavailable", error: "This runner does not support shared browser authorization. Use the managed Chromium runner or web_read." };
-                }
-                // If the browser runtime is missing, disable browser tools for the rest of the
-                // session so the agent stops retrying a guaranteed failure and pivots (e.g. start a
-                // local server and hand the user the URL, per the system prompt guidance).
-                if (this._isBrowserUnavailableResult(result)) this._browserUnavailable = true;
-              } else if (runtimeType.startsWith("service.")) {
-                // Inject service credentials from SecretStorage before dispatching
-                const enriched = await this._enrichServicePayload(runtimeType, payload);
-                if (enriched["_serviceError"]) {
-                  result = { ok: false, error: enriched["_serviceError"] };
-                } else {
-                  let granted = true;
-                  let deniedByPolicy = false;
-                  let deferredMessage: string | undefined;
-                  const mutating = isMutatingServiceTool(tc.name);
-                  const destination = String(enriched["host"] ?? enriched["instanceUrl"] ?? "the configured service");
-                  const description = `${tc.name.replace(/_/g, " ")} on ${destination}`;
-                  if (mutating) {
-                    ({ granted, deniedByPolicy, deferredMessage } = yield* this._approvalGate(
-                      tc,
-                      { category: "service", tier: "network" },
-                      description,
-                      undefined,
-                      payload,
-                    ));
-                  }
-                  if (!granted) {
-                    result = deferredMessage
-                      ? { ok: false, deferred: true, error: deferredMessage }
-                      : deniedByPolicy
-                        ? { ok: false, error: "This external mutation requires approval, but this run has no interactive approver, so it was denied." }
-                        : { ok: false, error: "User denied the external service mutation." };
-                  } else {
-                    const resp = await this.opts.runtime.handleMessage({ type: runtimeType, payload: enriched }, this._signal);
-                    result = runtimeResultOrError(resp, tc.name, () => this._getTools().map((t) => t.name));
-                  }
-                }
-              } else {
-                const onToolOutput = this.opts.onToolOutput;
-                const outputHooks = onToolOutput && runtimeType === "system.shell"
-                  ? { onOutput: (stream: "stdout" | "stderr", text: string) => onToolOutput({ toolCallId: tc.id, toolName: tc.name, stream, text }) }
-                  : undefined;
-                const firstResponse = await this.opts.runtime.handleMessage({ type: runtimeType, payload }, this._signal, outputHooks);
-                const firstResult = runtimeResultOrError(firstResponse, tc.name, () => this._getTools().map((t) => t.name));
-                if (isConfirmationRequired(firstResult)) {
-                  const confirmation = firstResult as { tier: string; description: string; unrecognizedCommand?: boolean };
-                  const { unrecognizedCommand } = confirmation;
-                  // A tool its server marks destructive is gated as a destructive operation: the
-                  // prompt says so, and auto mode always leaves it to the user.
-                  const tier = mcpDestructive ? "destructive" : confirmation.tier;
-                  const description = mcpDestructive
-                    ? `${confirmation.description}. The server marks this tool as destructive.`
-                    : confirmation.description;
-                  const { granted, deniedByPolicy, deferredMessage } = yield* this._approvalGate(
-                    tc,
-                    commandApprovalScope(tc.name, runtimeType, tier, payload, unrecognizedCommand),
-                    description,
-                    unrecognizedCommand,
-                    payload,
-                    runtimeType.startsWith("mcp.") && batchDescriptions.get(tc.id) !== description
-                      ? undefined : batchReviews,
-                  );
-                  if (!granted) {
-                    result = deferredMessage
-                      ? { ok: false, deferred: true, error: deferredMessage }
-                      : deniedByPolicy
-                        ? { ok: false, error: `This ${tier} operation requires approval, but this run has no interactive approver to grant it — it was automatically denied. Continue without it, or take a read-only / non-${tier} approach.` }
-                        : { ok: false, error: "User denied the operation." };
-                  } else {
-                    const confirmed = await this.opts.runtime.handleMessage(
-                      { type: runtimeType, payload: { ...payload, confirmed: true } },
-                      this._signal,
-                      outputHooks,
-                    );
-                    result = runtimeResultOrError(confirmed, tc.name, () => this._getTools().map((t) => t.name));
-                  }
-                } else {
-                  result = firstResult;
-                }
-              }
-            } catch (err) {
-              result = { ok: false, error: err instanceof Error ? err.message : String(err) };
-            }
-            // Defence-in-depth: no dispatch branch should leave `result` undefined, but if one
-            // ever does, JSON.stringify(undefined) → undefined would crash _capToolResult and
-            // take down the whole turn. Normalize to a clean error instead.
-            if (result === undefined) result = { ok: false, error: "Tool returned no result." };
-
-            // Formatters finish before diagnostics and the journal's after-snapshot.
-            // Send the original model input, never the credential-enriched dispatch payload.
-            const hookOutcome = await this._runHook({ event: "PostToolUse", toolCallId: tc.id,
-              toolName: tc.name, toolInput: tc.input, result, ok: isOk(result) });
-            for (const message of hookOutcome.warnings ?? []) yield { type: "execution_diagnostic", level: "warn", message };
-            result = withHookFeedback(result, hookOutcome.context);
-
-            // Augment successful tool results with semantically similar past calls.
-            // The lookup is time-bounded (1.8 s) and fully non-blocking if the index
-            // is not configured or the embedding service is unavailable.
-            const memIdx = this.opts.agentMemoryIndex;
-            if (memIdx && isOk(result)) {
-              // Index this call asynchronously — don't await, don't block
-              void memIdx.indexToolCall(this.sessionId, tc.name, tc.input, result, this._iteration);
-              const similar = await Promise.race([
-                memIdx.similarToolCalls(tc.name, tc.input, this.sessionId),
-                new Promise<never[]>((res) => setTimeout(() => res([]), 1_800)),
-              ]).catch(() => []);
-              if (similar.length > 0 && typeof result === "object" && result !== null && !Array.isArray(result)) {
-                result = {
-                  ...(result as object),
-                  _related: similar.map((s) =>
-                    `${s.toolName} ${s.inputSummary} → "${s.resultSummary}" [ref:${s.sessionId.slice(-6)}:t${s.turnIndex}]`,
-                  ),
-                };
-              }
-            }
-
-            const ok = isOk(result);
-            result = this._annotateFileFreshness(tc.name, tc.input, result, ok, tc.id);
-            result = await this._settleClaims(tc, result, ok);
-            this._trackToolResultForNotes(tc.name, result);
-            result = this._trackVerification(tc.name, tc.input, result, ok);
-            // Attach post-write diagnostics so file_write reports its fallout in the
-            // same turn, matching the `diagnostics` field file_edit and the mutating
-            // code_* tools already carry. Best-effort: a provider failure must never
-            // fail the write that already succeeded.
-            if (ok && tc.name === "file_write" && this.opts.mutationDiagnosticsProvider) {
-              const writtenPath = (result as Record<string, unknown>)["path"];
-              if (typeof writtenPath === "string" && writtenPath) {
-                try {
-                  const diagnostics = await this.opts.mutationDiagnosticsProvider([writtenPath]);
-                  if (diagnostics !== undefined) result = { ...(result as object), diagnostics };
-                } catch { /* the write succeeded; diagnostics are an enrichment */ }
-              }
-            }
-            // The model-facing copy: image fields get pulled out into real vision
-            // blocks (or described via the fallback model) instead of being
-            // JSON.stringify'd as unreadable, cap-eating base64 text. `result` itself
-            // stays untouched below for the UI event, which needs the raw data URL
-            // to render a thumbnail.
-            let modelResult: unknown = result;
-            if (ok && tc.name === "reference_zoom_image") {
-              modelResult = await this._extractImageForModel(
-                tc.name, result as Record<string, unknown>, "mediaDataUrl", pendingImages,
-                "Describe this cropped/zoomed image region in detail — visible text, UI elements, colors, and anything relevant to why it was zoomed in on.",
-              );
-            } else if (ok && tc.name === "sequence_inspect"
-              && typeof (result as Record<string, unknown>)["mediaDataUrl"] === "string") {
-              modelResult = await this._extractImageForModel(
-                tc.name, result as Record<string, unknown>, "mediaDataUrl", pendingImages,
-                "Inspect this retained run artifact as evidence. Describe the visible state precisely, and distinguish observations from conclusions.",
-              );
-            } else if (ok && tc.name === "file_read" && typeof (result as Record<string, unknown>)["mediaDataUrl"] === "string") {
-              // file_read on an image file returns a data URL rather than text — hand the model
-              // the real picture, exactly as reference_zoom_image/browser_screenshot already do.
-              modelResult = await this._extractImageForModel(
-                tc.name, result as Record<string, unknown>, "mediaDataUrl", pendingImages,
-                "Describe this image file in detail — visible text, layout, UI elements, colors, and anything relevant to why it was opened.",
-              );
-            } else if (ok && tc.name === "browser_screenshot") {
-              modelResult = await this._extractImageForModel(
-                tc.name, result as Record<string, unknown>, "dataUrl", pendingImages,
-                "Describe this browser screenshot in detail — visible text, layout, UI elements, colors, and anything relevant to verifying the page rendered correctly.",
-              );
-            } else if (ok && tc.name === "ui_preview_render") {
-              // The whole point of this tool is that the agent *looks* at its own preview before
-              // the user does, so the screenshot has to arrive as a real vision block.
-              modelResult = await this._extractImageForModel(
-                tc.name, result as Record<string, unknown>, "dataUrl", pendingImages,
-                "Review this rendered UI preview as the user will see it. Judge layout, spacing, hierarchy, typography, "
-                + "state treatment and whether it reads as a finished piece of the product — and name specifically what to fix.",
-              );
-            } else if (tc.name === "browser_run_script") {
-              modelResult = await this._extractRunScriptImages(result as Record<string, unknown>, pendingImages);
-            } else if ((runtimeType === "mcp.call_tool" || runtimeType === "mcp.read_resource")
-              && Array.isArray((result as Record<string, unknown> | undefined)?.["images"])) {
-              modelResult = await this._extractMcpImages(tc.name, result as Record<string, unknown>, pendingImages);
-              // The transcript keeps a note of each image, not megabytes of base64.
-              result = { ...(result as Record<string, unknown>), images: ((result as Record<string, unknown>)["images"] as Array<{ mimeType?: string }>).map((image) => ({ mimeType: image.mimeType, omitted: true })) };
-            } else if (ok && tc.name === "sequence_execute") {
-              const value = result as Record<string, unknown>;
-              // Clean retained evidence adds no prompt overhead. Only a result that the host's
-              // deterministic inspection classified as review-required gets this compact nudge.
-              modelResult = withSequenceEvidenceGuidance(value);
-            }
-            const summary = browserTool(tc.name)
-              ? `${tc.name}: ${ok ? "completed" : String((result as Record<string, unknown> | undefined)?.["code"] ?? "failed")}`
-              : ok ? summarizeResult(result) : String((result as Record<string, unknown> | undefined)?.["error"] ?? "Failed");
-
-            toolResults[idx] = {
-              type: "tool_result",
-              tool_use_id: tc.id,
-              content: this._capToolResult(tc.id, JSON.stringify(modelResult), tc.name),
-            };
-
-            // Pair the before-snapshots with the files' current bytes. Reports the files whose
-            // content genuinely differs, so a rejected approval or a failed match contributes
-            // nothing rather than an empty diff.
-            const diffs = this.opts.editDiffJournal
-              ? await this.opts.editDiffJournal.captureAfter(tc.id, ok)
-              : [];
-
-            yield {
-              type: "tool_call_result",
-              toolCallId: tc.id,
-              toolName: tc.name,
-              ok,
-              summary,
-              result: browserTool(tc.name) ? redactBrowserPayload(result, { keepErrors: tc.name.startsWith("web_") }) : result,
-              elapsedMs: Math.max(Date.now() - toolStartedAt, 0),
-              ...(diffs.length ? { diffs } : {}),
-            };
-            if (ok) this._noteUntrustedContent(runtimeType);
-
-            // Remember a missing executable so later calls are refused without spawning, and
-            // say so once in the transcript — the user has to install it for the run to make
-            // progress, which is not something to leave buried in a failed tool card.
-            if (this._recordMissingCommand(result)) {
-              const hint = (result as { missingCommand?: { command?: string; alternative?: { command?: string; certain?: boolean } } }).missingCommand;
-              const alternative = hint?.alternative;
-              yield alternative?.certain
-                ? {
-                  type: "execution_diagnostic",
-                  level: "info",
-                  message: `\`${hint?.command}\` is not on PATH here, but \`${alternative.command}\` is installed; the agent will use that instead.`,
-                }
-                : {
-                  type: "execution_diagnostic",
-                  level: "warn",
-                  message: `\`${hint?.command}\` is not installed on this machine. The agent will avoid it for the rest of this turn — install it to unblock commands that need it.`,
-                };
-            }
-          }
-        }
-      }
+      const toolResults = yield* this._runToolCalls(turnResult.toolCalls, pendingImages);
 
       if (this._withheldToolImages.length) {
         const withheld = this._withheldToolImages;
@@ -6224,14 +4740,14 @@ export class AgentSession {
         const threshold = this.opts.compressionTriggerPct ?? 60;
         const compressible = this._compressibleMessageCount();
         if (usedPct >= threshold && compressible > 4) {
-          if (usedPct >= COMPACTION_CRITICAL_PCT && this._compactionCircuitOpen) {
-            // Compaction is known-broken this session — skip the wait and shed directly.
+          if (usedPct >= COMPACTION_CRITICAL_PCT && this._compactionSuspended && !this._compactionInFlight) {
+            // Compaction is failing or not helping — skip the wait and shed directly.
             const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
             yield freed > 0
-              ? { type: "execution_diagnostic", level: "warn", message: `Context at ${this._contextFillLabel(usedPct)} — ${this._compactionSuspensionReason}; shed ~${Math.round(freed / 1000)}k chars of old tool output instead.` }
+              ? { type: "execution_diagnostic", level: "info", message: `Context at ${this._contextFillLabel(usedPct)} — ${this._compactionSuspensionReason}; shed ~${Math.round(freed / 1000)}k chars of old tool output instead.` }
               : { type: "execution_diagnostic", level: "warn", message: `Context at ${this._contextFillLabel(usedPct)} and ${this._compactionSuspensionReason} — nothing left to shed either.` };
             yield { type: "runtime_state", state: this.runtimeState };
-          } else if (usedPct >= COMPACTION_CRITICAL_PCT || (this.opts.compressionMode === "paused" && !this._compactionCircuitOpen)) {
+          } else if (usedPct >= COMPACTION_CRITICAL_PCT || (this.opts.compressionMode === "paused" && !this._compactionSuspended)) {
             yield { type: "execution_diagnostic", level: "info", message: `Context at ${this._contextFillLabel(usedPct)} — compacting ${compressible} older messages before continuing…` };
             const compaction = this._awaitCompactionBounded(this.opts.compressionProvider);
             yield { type: "runtime_state", state: this.runtimeState };
@@ -6244,7 +4760,7 @@ export class AgentSession {
               // Do NOT shed history: emergency truncation is irreversible, the run is
               // ending anyway, and the still-running background pass will summarise the
               // same prefix cleanly for a resumed session.
-              yield { type: "execution_diagnostic", level: "warn", message: "Cancelled while waiting for compaction — leaving history untouched." };
+              yield { type: "execution_diagnostic", level: "info", message: "Cancelled while waiting for compaction — leaving history untouched." };
             } else if (outcome !== "compressed") {
               // Compaction didn't free headroom in time (skipped, failed, or still running past
               // the deadline): shed the oldest large tool-result payloads in place so context
@@ -6256,19 +4772,23 @@ export class AgentSession {
                 : "";
               const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
               yield freed > 0
-                ? { type: "execution_diagnostic", level: "warn", message: `Compaction did not free enough${detail}. Shed ~${Math.round(freed / 1000)}k chars of old tool output to stay under the context limit.` }
-                : { type: "execution_diagnostic", level: "warn", message: `Compaction did not complete in time${detail} — session continues at full context.` };
+                ? { type: "execution_diagnostic", level: "info", message: `Compaction did not free enough${detail}. Shed ~${Math.round(freed / 1000)}k chars of old tool output to stay under the context limit.` }
+                : { type: "execution_diagnostic", level: "info", message: `Compaction did not complete in time${detail} — session continues at full context.` };
             }
             yield { type: "runtime_state", state: this.runtimeState };
-          } else if (!this._compactionInFlight && !this._compactionCircuitOpen) {
+          } else if (!this._compactionInFlight && !this._compactionSuspended) {
             yield { type: "execution_diagnostic", level: "info", message: `Context at ${this._contextFillLabel(usedPct)} — compacting ${compressible} older messages in the background…` };
             void this._beginBackgroundCompaction(this.opts.compressionProvider, "auto");
             yield { type: "runtime_state", state: this.runtimeState };
           }
           // else: a background pass is already running, or the circuit is open and below the
           // critical line — nothing to do until either the pass lands or the line is crossed.
-        } else if (usedPct >= threshold) {
+        } else if (usedPct >= threshold && !this._saidNothingToCompress) {
+          // Once per crossing. This check runs after every tool round, and nothing changes between them.
+          this._saidNothingToCompress = true;
           yield { type: "execution_diagnostic", level: "info", message: `Context at ${this._contextFillLabel(usedPct)} — not enough history to compress yet (${this.messages.length} messages).` };
+        } else if (usedPct < threshold) {
+          this._saidNothingToCompress = false;
         }
       }
 
@@ -6303,14 +4823,9 @@ export class AgentSession {
         const msg = toolErr instanceof Error ? toolErr.message : String(toolErr);
         const stopReason: AgentStopReason = this._signal?.aborted ? "cancelled" : "error";
         this._lastStopReason = stopReason;
-        yield {
-          type: "execution_diagnostic",
-          level: stopReason === "cancelled" ? "warn" : "error",
-          message: stopReason === "cancelled"
-            ? "Cancelled during tool execution."
-            : `Unexpected error during tool execution: ${msg}`,
-        };
-        if (stopReason === "error") yield { type: "error", message: msg };
+        yield stopReason === "cancelled"
+          ? { type: "execution_diagnostic", level: "info", message: "Cancelled during tool execution." }
+          : { type: "error", message: `Unexpected error during tool execution: ${msg}` };
         yield { type: "runtime_state", state: this.runtimeState };
         if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint(true);
         yield { type: "turn_complete", stopReason, iterations: this._iteration - turnStartIteration };
@@ -6364,9 +4879,6 @@ export function filterConfiguredServiceTools(configured: ReadonlySet<string> | u
   return SERVICE_TOOLS.filter((t) => configured.has(t.name.split("_")[0] ?? ""));
 }
 
-
-
-
 /**
  * OpenAI-format twin of appendWorkspaceContextTail: append the live workspace block as a
  * trailing user message AFTER any cache breakpoints were placed, so the stable
@@ -6377,43 +4889,6 @@ export function filterConfiguredServiceTools(configured: ReadonlySet<string> | u
  */
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
-
-function isConfirmationRequired(result: unknown): boolean {
-  return result !== null && typeof result === "object" && "requiresConfirmation" in result
-    && (result as Record<string, unknown>)["requiresConfirmation"] === true;
-}
-
-/**
- * Extract the tool result from a runtime JSON-RPC response, converting the *error* shape
- * (which carries no `result`) into a clean `{ ok: false, error }` the model can act on —
- * rather than letting `undefined` propagate into JSON.stringify and crash the turn. A
- * JSON-RPC "method not found" (-32601) means the model called a tool this session doesn't
- * expose (typically a hallucinated name), so it gets a targeted, self-correcting message.
- */
-function runtimeResultOrError(resp: unknown, toolName: string, advertisedNames?: () => string[]): unknown {
-  const r = resp as { result?: unknown; error?: { code?: number; message?: string } } | null;
-  if (r && r.result !== undefined) return r.result;
-  if (r && r.error) {
-    if (r.error.code === -32601) {
-      // Suggest only from the tools this session actually advertises — recommending a
-      // disabled/unavailable tool would send the model straight into a second rejection.
-      const suggestion = suggestToolName(toolName, advertisedNames?.());
-      return {
-        ok: false,
-        error: `Unknown tool "${toolName}" — it is not available in this session.`
-          + (suggestion ? ` Did you mean "${suggestion}"?` : "")
-          + " Re-check the tool list and call one of the advertised tools by its exact name.",
-      };
-    }
-    return { ok: false, error: r.error.message ?? "Tool runtime error." };
-  }
-  return { ok: false, error: "Tool returned no result." };
-}
-
-function isOk(result: unknown): boolean {
-  return typeof result === "object" && result !== null
-    && (result as Record<string, unknown>)["ok"] === true;
-}
 
 /** Reduce a spawned command to the bare executable name used to key missing-command state:
  *  drops any directory part and the Windows extension/shim suffix, so "npm", "npm.cmd" and
@@ -6449,168 +4924,4 @@ export function shellLineInvokes(line: string, name: string): boolean {
 function parseDataUrl(dataUrl: string): { mediaType: string; data: string } | null {
   const match = /^data:([^;]+);base64,([\s\S]+)$/.exec(dataUrl);
   return match ? { mediaType: match[1]!, data: match[2]! } : null;
-}
-
-export function summarizeResult(result: unknown): string {
-  if (typeof result !== "object" || result === null) return "Done";
-  const r = result as Record<string, unknown>;
-  if (typeof r["progress"] === "string") return r["progress"] as string;
-  if (typeof r["planId"] === "string") return `plan ${r["planId"] as string}`;
-  if (typeof r["todoId"] === "string") return `task items ${r["todoId"] as string}`;
-  if (typeof r["content"]  === "string") return `${(r["content"] as string).slice(0, 80)}…`;
-  if (typeof r["path"]     === "string") return r["path"] as string;
-  if (typeof r["exitCode"] === "number") return `exit ${r["exitCode"] as number}`;
-  // A shell_run/process spawn failure (ENOENT, EACCES, …) resolves exitCode to null rather
-  // than a number — see runShellCommand's "error" listener in packages/local-runtime/src/shell.ts.
-  // Without this branch that falls through to the generic "OK" below, indistinguishable from a
-  // command that actually ran and succeeded. A timeout kill also yields exitCode: null, but is
-  // already self-describing via timedOut, so it's excluded here rather than double-reported.
-  if (r["exitCode"] === null && r["timedOut"] !== true && typeof r["stderr"] === "string") {
-    const stderr = (r["stderr"] as string).trim();
-    return stderr ? `spawn failed: ${stderr.slice(0, 80)}` : "spawn failed";
-  }
-  if (typeof r["planCount"] === "number") return `${r["planCount"] as number} plan(s)`;
-  if (typeof r["runCount"] === "number") return `${r["runCount"] as number} task run(s)`;
-  if (Array.isArray(r["results"])) return `${(r["results"] as unknown[]).length} result(s)`;
-  if (Array.isArray(r["entries"])) return `${(r["entries"] as unknown[]).length} entries`;
-  if (Array.isArray(r["commits"])) return `${(r["commits"] as unknown[]).length} commit(s)`;
-  return "OK";
-}
-
-/** Deterministic JSON for loop detection: model tool arguments are objects, whose insertion
- * order must not turn the same request into a fake "new" step. Values that JSON itself omits
- * (undefined/functions) are normalized the same way as a normal JSON request payload. */
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, entry]) => entry !== undefined && typeof entry !== "function")
-      .sort(([a], [b]) => a.localeCompare(b));
-    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
-/** The receipt line a linked plan step's note carries, so the step shows evidence, not just the answer. */
-function receiptNote(result: unknown): string {
-  const receipt = result && typeof result === "object" ? (result as { receipt?: ReceiptSummary }).receipt : undefined;
-  if (!receipt) return "";
-  const label = receipt.status === "verified" ? "verified" : receipt.status === "succeeded_unverified" ? "not verified" : receipt.status.replace(/_/g, " ");
-  return ` [receipt ${receipt.id}: ${label}]`;
-}
-
-function normalizeSubagentSpawnInput(payload: Record<string, unknown>): SubagentSpawnInput {
-  const complexity = String(payload["complexity"] ?? "").trim().toLowerCase();
-  const profileId = payload["profileId"] != null ? String(payload["profileId"]).trim() : undefined;
-  const planId = payload["planId"] != null ? String(payload["planId"]).trim() : "";
-  const phaseId = payload["phaseId"] != null ? String(payload["phaseId"]).trim() : "";
-  const stepId = payload["stepId"] != null ? String(payload["stepId"]).trim() : "";
-  return {
-    task: String(payload["task"] ?? ""),
-    context: payload["context"] != null ? String(payload["context"]) : undefined,
-    complexity: complexity === "standard" || complexity === "complex" || complexity === "deep"
-      ? complexity
-      : "auto",
-    label: payload["label"] != null ? String(payload["label"]) : undefined,
-    parallel: payload["parallel"] === true || payload["parallel"] === "true",
-    profileId: profileId || undefined,
-    // Only meaningful as a complete triple — a partial link (e.g. planId with no stepId)
-    // can't identify a step, so it's dropped rather than silently syncing the wrong thing.
-    planId: planId && phaseId && stepId ? planId : undefined,
-    phaseId: planId && phaseId && stepId ? phaseId : undefined,
-    stepId: planId && phaseId && stepId ? stepId : undefined,
-    ...(payload["contract"] !== undefined && payload["contract"] !== null ? { contract: payload["contract"] } : {}),
-  };
-}
-
-function normalizeSubagentFollowUpInput(payload: Record<string, unknown>): SubagentFollowUpInput {
-  const complexity = String(payload["complexity"] ?? "").trim().toLowerCase();
-  return {
-    subRequestId: String(payload["subRequestId"] ?? "").trim(),
-    message: String(payload["message"] ?? ""),
-    complexity: complexity === "standard" || complexity === "complex" || complexity === "deep"
-      ? complexity
-      : "auto",
-  };
-}
-
-function isParallelSubagent(tc: ToolUseBlock): boolean {
-  const dispatch = resolveToolDispatch(tc.name, tc.input);
-  if (dispatch.runtimeType !== "subagent.spawn") return false;
-  const input = normalizeSubagentSpawnInput(dispatch.payload);
-  return input.parallel === true;
-}
-
-
-/**
- * Interleave several lanes into one stream, ending as soon as any lane throws.
- *
- * Ending early is the whole point on a failure — but the lanes that did *not* fail have to be
- * closed on the way out, and closing them is easy to forget because abandoning an async
- * generator looks like it stops it. It does not: a lane left open keeps running its subagent,
- * which keeps calling tools (edits, shell commands) and keeps spending tokens against a turn
- * that has already reported failure. Same story when the consumer walks away early.
- */
-export async function* mergeAsyncGenerators<T>(generators: AsyncGenerator<T>[]): AsyncGenerator<T> {
-  const queue: T[] = [];
-  let resolveNext: (() => void) | null = null;
-  let activeCount = generators.length;
-  let errorOccurred: unknown = null;
-
-  const startGenerator = async (gen: AsyncGenerator<T>) => {
-    try {
-      for await (const val of gen) {
-        queue.push(val);
-        if (resolveNext) {
-          resolveNext();
-          resolveNext = null;
-        }
-      }
-    } catch (err) {
-      errorOccurred = err;
-      if (resolveNext) {
-        resolveNext();
-        resolveNext = null;
-      }
-    } finally {
-      activeCount--;
-      if (resolveNext) {
-        resolveNext();
-        resolveNext = null;
-      }
-    }
-  };
-
-  // Deliberately not awaited: each generator's own try/catch/finally funnels
-  // completion and errors into activeCount/errorOccurred/queue for the loop below.
-  generators.forEach((gen) => void startGenerator(gen));
-
-  try {
-    while (activeCount > 0 || queue.length > 0) {
-      if (errorOccurred) {
-        throw errorOccurred;
-      }
-      if (queue.length > 0) {
-        yield queue.shift()!;
-      } else {
-        await new Promise<void>((resolve) => {
-          resolveNext = resolve;
-        });
-      }
-    }
-    if (errorOccurred) {
-      throw errorOccurred;
-    }
-  } finally {
-    // Runs on every exit: the throw above, the consumer abandoning us, and the ordinary
-    // drained-everything case (where each return() is a no-op on an already-finished lane).
-    //
-    // Not awaited, deliberately. return() unwinds a lane at its next suspension point, which
-    // is what stops the work; awaiting it would mean a lane blocked in a provider call that
-    // ignores the abort signal could hold up reporting the failure indefinitely. Losing a few
-    // milliseconds of overlap is the right trade against a wedged turn.
-    for (const gen of generators) {
-      void Promise.resolve(gen.return(undefined as never)).catch(() => undefined);
-    }
-  }
 }

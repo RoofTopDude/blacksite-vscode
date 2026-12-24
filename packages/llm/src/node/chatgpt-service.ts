@@ -83,6 +83,8 @@ interface LiveThread {
   /** Token totals as of the last round, so each round reports only what it spent. */
   reported: Totals;
   latest: Totals;
+  /** Input of the thread's most recent request alone: how full the context is. */
+  contextTokens?: number;
   contextSent?: string;
   unsubscribe: () => void;
 }
@@ -714,7 +716,7 @@ export class ChatGptService {
       live.reported = { ...totals };
       const silent = this.silentReasoning(state, spent.reasoning);
       if (silent) yield silent;
-      if (spent.input > 0 || spent.output > 0) yield { type: "usage_update", inputTokens: Math.max(0, spent.input - spent.cached - spent.written), outputTokens: spent.output, cacheReadTokens: spent.cached, cacheWriteTokens: spent.written };
+      if (spent.input > 0 || spent.output > 0) yield { type: "usage_update", inputTokens: Math.max(0, spent.input - spent.cached - spent.written), outputTokens: spent.output, cacheReadTokens: spent.cached, cacheWriteTokens: spent.written, ...(live.contextTokens ? { contextTokens: live.contextTokens } : {}) };
       // What the next round must find in the transcript for this thread to still be the right one.
       live.synced = request.messages.length;
       live.fingerprint = sha(JSON.stringify(request.messages));
@@ -757,8 +759,9 @@ export class ChatGptService {
     live.unsubscribe = this.rpc.subscribe((message) => {
       if (message.params?.threadId !== live.threadId) return;
       if (message.method === "thread/tokenUsage/updated") {
-        const tokenUsage = message.params.tokenUsage as { total?: Totals; modelContextWindow?: number | null } | undefined;
+        const tokenUsage = message.params.tokenUsage as { total?: Totals; last?: Totals; modelContextWindow?: number | null } | undefined;
         if (tokenUsage?.total) live.latest = { ...ZERO_TOTALS, ...tokenUsage.total };
+        if (tokenUsage?.last) live.contextTokens = tokenUsage.last.inputTokens;
         const extended = this.options().extendedContext;
         if (tokenUsage?.modelContextWindow) this.observedWindows.set(`${request.model}|${extended}`, tokenUsage.modelContextWindow);
       }
@@ -850,10 +853,12 @@ export class ChatGptService {
     let turnId: string | undefined;
     const state = this.newState(request);
     let usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheWriteInputTokens?: number; reasoningOutputTokens?: number } | undefined;
+    let contextTokens: number | undefined;
     const unsubscribe = this.rpc.subscribe((message) => {
       if (message.params?.threadId === threadId && message.method === "thread/tokenUsage/updated") {
-        const tokenUsage = message.params.tokenUsage as { total?: typeof usage; modelContextWindow?: number | null } | undefined;
+        const tokenUsage = message.params.tokenUsage as { total?: typeof usage; last?: typeof usage; modelContextWindow?: number | null } | undefined;
         usage = tokenUsage?.total;
+        contextTokens = tokenUsage?.last?.inputTokens;
         if (tokenUsage?.modelContextWindow) this.observedWindows.set(`${request.model}|${extendedApplied}`, tokenUsage.modelContextWindow);
       }
       if (message.params?.threadId === threadId) { queue.push(message); wake?.(); }
@@ -885,7 +890,7 @@ export class ChatGptService {
     request.signal?.throwIfAborted();
     const silent = this.silentReasoning(state, usage?.reasoningOutputTokens ?? 0);
     if (silent) yield silent;
-    if (usage) yield { type: "usage_update", inputTokens: Math.max(0, usage.inputTokens - usage.cachedInputTokens - (usage.cacheWriteInputTokens ?? 0)), outputTokens: usage.outputTokens, cacheReadTokens: usage.cachedInputTokens, cacheWriteTokens: usage.cacheWriteInputTokens ?? 0 };
+    if (usage) yield { type: "usage_update", inputTokens: Math.max(0, usage.inputTokens - usage.cachedInputTokens - (usage.cacheWriteInputTokens ?? 0)), outputTokens: usage.outputTokens, cacheReadTokens: usage.cachedInputTokens, cacheWriteTokens: usage.cacheWriteInputTokens ?? 0, ...(contextTokens ? { contextTokens } : {}) };
     const call = state.calls[0];
     if (call) yield { type: "tool_use_block", block: { type: "tool_use", id: call.callId, name: call.name, input: call.input } };
     yield { type: "stop_reason", reason: call ? "tool_use" : "end_turn" };

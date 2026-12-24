@@ -13,7 +13,6 @@ import {
   Columns2,
   ExternalLink,
   Flag,
-  Film,
   GitCompareArrows,
   ImageIcon,
   Map as MapIcon,
@@ -32,6 +31,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { PageActions } from "@/components/PanelHeader";
 import { Select } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -897,29 +897,12 @@ function RunHeader({
 
   return (
     <header className="runs-header">
-      <div className="runs-title-row">
-        <div className="runs-brand">
-          <span className="runs-brand-icon"><Activity aria-hidden /></span>
-          <div>
-            <span className="eyebrow">Execution evidence</span>
-            <h1>Execution Runs</h1>
-          </div>
-        </div>
-        <div className="runs-header-status">
-          <StatusBadge status={run.status} />
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            disabled={refreshing}
-            onClick={runActions.refresh}
-            title="Refresh runs"
-            aria-label="Refresh runs"
-          >
-            <RefreshCw className={cn(refreshing && "runs-spin")} />
-          </Button>
-        </div>
-      </div>
-
+      <PageActions>
+        <StatusBadge status={run.status} />
+        <button type="button" className="workspace-action" disabled={refreshing} onClick={runActions.refresh} title="Refresh runs" aria-label="Refresh runs">
+          <RefreshCw className={cn(refreshing && "runs-spin")} />
+        </button>
+      </PageActions>
       <div className="runs-run-picker">
         <Select
           value={run.id}
@@ -938,11 +921,8 @@ function RunHeader({
         />
       </div>
 
-      <Button className="runs-open-workbench" variant="default" size="sm" onClick={runActions.openWorkbench}>
-        <Film data-icon="inline-start" /> Open full workbench
-      </Button>
-
       <div className="runs-primary-actions">
+        <Button variant="default" size="sm" onClick={runActions.openWorkbench} title="Play the run back step by step in an editor tab">Open workbench</Button>
         <Button variant={isPinned ? "secondary" : "ghost"} size="sm" onClick={runActions.togglePinned}>
           {isPinned ? <PinOff data-icon="inline-start" /> : <Pin data-icon="inline-start" />}
           {isPinned ? "Unkeep" : "Keep"}
@@ -1017,7 +997,7 @@ function RunHeader({
       </details>
 
       <div className="runs-summary-row">
-        <Metric label="Steps" value={`${coverage.completed}/${coverage.total}`} tone="ok" />
+        <Metric label="Steps" value={`${coverage.completed}/${coverage.total}`} />
         <Metric label="Events" value={formatCount(run.summary?.eventCount ?? totalEvents)} />
         <Metric
           label="Issues"
@@ -1036,17 +1016,17 @@ function RunDigest({ run, steps }: { run: ExecutionRun; steps: RunStep[] }) {
   return (
     <section className="runs-digest" aria-label="Run at a glance">
       <div className="runs-digest-heading">
-        <div><span className="eyebrow">At a glance</span><h2>{humanize(run.status)}</h2></div>
-        <span>{run.summary?.replayability ?? "R0"} replay</span>
+        <h2>Steps</h2>
+        {run.summary?.replayability && run.summary.replayability !== "R0" && <span>Replay {run.summary.replayability}</span>}
       </div>
-      {run.summary?.failure?.message && (
+      {run.summary?.failure?.message && !ordered.some((step) => step.failure?.message === run.summary?.failure?.message) && (
         <div className="runs-digest-alert" role="status"><AlertTriangle aria-hidden /><span>{run.summary.failure.message}</span></div>
       )}
       <div className="runs-step-list">
         {ordered.map((step) => (
           <div key={step.id} className="runs-step-row" data-status={step.status}>
             <span className="runs-step-index">{step.ordinal + 1}</span>
-            <span className="runs-step-title">{step.title || step.declaredAction?.type || `Step ${step.ordinal + 1}`}</span>
+            <span className="runs-step-title">{step.title || step.declaredAction?.type || `Step ${step.ordinal + 1}`}{step.failure?.message && <small>{step.failure.message}</small>}</span>
             <span className="runs-step-status">{humanize(step.status)}</span>
           </div>
         ))}
@@ -1103,7 +1083,6 @@ export function RunExplorer() {
     return (
       <div className="runs-root">
         <div className="runs-loading">
-          <span className="runs-brand-icon"><Activity aria-hidden /></span>
           <RefreshCw className="runs-spin" aria-hidden />
           <strong>Loading execution runs…</strong>
         </div>
@@ -1114,16 +1093,9 @@ export function RunExplorer() {
   if (!store.selectedRun) {
     return (
       <div className="runs-root">
-        <header className="runs-header runs-empty-header">
-          <div className="runs-brand">
-            <span className="runs-brand-icon"><Activity aria-hidden /></span>
-            <div><span className="eyebrow">Execution evidence</span><h1>Execution Runs</h1></div>
-          </div>
-          <Button variant="outline" size="sm" onClick={runActions.refresh}>
-            <RefreshCw data-icon="inline-start" />
-            Refresh
-          </Button>
-        </header>
+        <PageActions>
+          <button type="button" className="workspace-action" onClick={runActions.refresh} title="Refresh runs" aria-label="Refresh runs"><RefreshCw /></button>
+        </PageActions>
         <main className="runs-zero-state">
           <EmptyMessage
             icon={<CheckCircle2 />}
@@ -1173,7 +1145,7 @@ export function RunExplorer() {
 
         <details className="runs-evidence-disclosure">
           <summary>
-            <span><Activity aria-hidden /><span><strong>Quick evidence</strong><small>Timeline, captures, and synchronized events</small></span></span>
+            <span><span><strong>Evidence</strong><small>Timeline, captures, and events</small></span></span>
             <ChevronDown className="runs-disclosure-chevron" aria-hidden />
           </summary>
           <div className="runs-workspace">

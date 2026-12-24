@@ -1,19 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell, FileDiff, FileText, GitBranch, Inbox, ListChecks, Map as MapIcon, Pause, Play, RotateCw, ShieldAlert, Square, X } from "lucide-react";
+import { Bell, GitBranch, RotateCw, ShieldAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
 import { iterationProgressLabel } from "@/lib/format";
 import { useLiveClock } from "@/lib/use-live-clock";
 import type { PlanRunView } from "@/lib/protocol";
 import { RUN_STATE_META, formatCountdown, formatRunDuration, runClockMs, runIsOver, runIsTicking } from "@/lib/run-format";
-import { LiveAction } from "@/components/chat/LiveAction";
 import { StatusPill, LiveDot } from "@/components/chat/signal";
 import { BudgetMeter, RunProgressBar } from "./bits";
 import { StepTimeline } from "./StepTimeline";
 import { LaneStrip } from "./LaneStrip";
 import { DecisionsPanel } from "./DecisionsPanel";
 
-const button = "chat-interactive inline-flex h-6 items-center gap-1 rounded-md border border-border bg-white/[0.03] px-1.5 text-xs font-medium text-muted-foreground hover:border-primary/40 hover:text-foreground";
+const button = "rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-50";
 
 /**
  * The plan run, pinned above the chat for as long as it exists.
@@ -99,55 +98,55 @@ function Rail({ run }: { run: PlanRunView }) {
       <RailLine run={run} live={live} now={now} waitingOnYou={waitingOnYou} />
       {live && <LaneStrip turn={live} />}
 
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="-ml-1.5 flex flex-wrap items-center gap-0.5">
         {!over && run.liveState !== "paused" && run.liveState !== "interrupted" && run.status !== "failed" && (
           <button type="button" className={button} onClick={() => actions.pausePlanRun()} disabled={run.pauseRequested}
             title="Pause the run at the end of the step it is on. Nothing is cut off mid-command.">
-            <Pause className="size-3" />{run.pauseRequested ? "Pausing…" : "Pause"}
+            {run.pauseRequested ? "Pausing…" : "Pause"}
           </button>
         )}
         {!over && (run.liveState === "paused" || run.liveState === "interrupted" || run.status === "failed") && (
-          <button type="button" className={cn(button, "border-primary/40 text-primary")} onClick={() => actions.resumePlanRun()}
+          <button type="button" className={cn(button, "text-foreground")} onClick={() => actions.resumePlanRun()}
             title="Carry on from where the run stopped. The agent is told what was done and what is next.">
-            <Play className="size-3" />Resume
+            Resume
           </button>
         )}
         {!over && (
           <button type="button" className={button} onClick={() => actions.stopPlanRun()}
             title="End the run. Work already done stays; the run's approvals are dropped and it will not continue.">
-            <Square className="size-3" />Stop
+            Stop
           </button>
         )}
         {(run.decisions.length > 0 || run.whenBlocked === "defer") && (
-          <button type="button" className={cn(button, store.decisionsOpen && "border-primary/40 text-primary", run.openDecisions > 0 && "border-[color:var(--s-warn)]/50 text-[color:var(--s-warn)]")}
+          <button type="button" className={cn(button, store.decisionsOpen && "text-foreground", run.openDecisions > 0 && "text-[color:var(--s-warn)]")}
             onClick={() => actions.toggleDecisions()} aria-pressed={store.decisionsOpen}
             title={run.openDecisions > 0 ? `${run.openDecisions} decision${run.openDecisions === 1 ? "" : "s"} the run queued for you instead of waiting.` : "Decisions the run queues for you when nobody answers in time."}>
-            <Inbox className="size-3" />Decisions{run.openDecisions > 0 ? ` · ${run.openDecisions}` : ""}
+            Decisions{run.openDecisions > 0 ? ` · ${run.openDecisions}` : ""}
           </button>
         )}
-        <button type="button" className={cn(button, store.timelineOpen && "border-primary/40 text-primary")} onClick={() => actions.toggleTimeline()}
+        <button type="button" className={cn(button, store.timelineOpen && "text-foreground")} onClick={() => actions.toggleTimeline()}
           aria-pressed={store.timelineOpen} title="Show every phase and step, how long each took, and what checked it.">
-          <ListChecks className="size-3" />Steps
+          Steps
         </button>
         {(run.hasBaseline || run.stepsDone > 0) && (
           <button type="button" className={button} onClick={() => actions.reviewChanges("run")}
             title="Open every file changed since the run started as one review, each against how it was before the run.">
-            <FileDiff className="size-3" />Changes
+            Changes
           </button>
         )}
         <button type="button" className={button} onClick={() => actions.showRunOnMap()}
           title="Open the Codebase Map where the run is working: the last file it changed, or the files its current phase names.">
-          <MapIcon className="size-3" />Map
+          Map
         </button>
         {run.hasReport && (
           <button type="button" className={button} onClick={() => actions.openRunReport()}
             title="Open the report: what was done, how long it took, what checked it, and what was never checked.">
-            <FileText className="size-3" />Report
+            Report
           </button>
         )}
         {over && (
           <button type="button" className={cn(button, "ml-auto")} onClick={() => actions.dismissRun()} title="Hide this bar. The record of the run stays in the workspace.">
-            <X className="size-3" />Dismiss
+            Dismiss
           </button>
         )}
       </div>
@@ -165,15 +164,19 @@ function RailLine({ run, live, now, waitingOnYou }: { run: PlanRunView; live: Re
     case "quiet":
       return (
         <div className="min-w-0">
-          {live ? <LiveAction turn={live} /> : (
-            <div className="run-rail-line">Between steps — deciding what to do next.</div>
-          )}
+          {/* What it is doing within the step is on the status line above the composer. */}
+          {!live && <div className="run-rail-line">Between steps, deciding what to do next.</div>}
           {run.liveState === "quiet" && run.quietMs !== undefined && (
             <div className="run-rail-line text-[color:var(--s-warn)]" role="status">
               No response for {formatRunDuration(run.quietMs)}. Providers can go quiet while they think; if this goes on, stop the turn and resume.
             </div>
           )}
-          {run.nextStep && <div className="run-rail-line text-muted-foreground/80" title="The next step in the plan.">Next: {run.nextStep.title}</div>}
+          {(run.currentStep || run.nextStep) && (
+            <div className="run-rail-line flex gap-x-2.5">
+              {run.currentStep && <span className="min-w-0 truncate text-foreground" title={`The step it is on: ${run.currentStep.title}`}>{run.currentStep.title}</span>}
+              {run.nextStep && <span className="min-w-0 flex-[0_2_auto] truncate" title={`The next step in the plan: ${run.nextStep.title}`}>Next: {run.nextStep.title}</span>}
+            </div>
+          )}
         </div>
       );
     case "needs_you":

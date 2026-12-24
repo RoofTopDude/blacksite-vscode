@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "327e1d49cf002104",
+    "bodySha256": "81bb2ecf7401c581",
     "body": {
       "modelId": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
       "messages": [
@@ -105,7 +105,7 @@
             "ui_preview_render",
             "<cachePoint>"
           ],
-          "sha256": "bf94bdfd70036177"
+          "sha256": "16dc09cad7478046"
         }
       },
       "additionalModelRequestFields": {
@@ -124,7 +124,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "45c2bb76181ac764",
+    "bodySha256": "da390bc1cf225114",
     "body": {
       "modelId": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
       "messages": [
@@ -264,7 +264,7 @@
             "ui_preview_render",
             "<cachePoint>"
           ],
-          "sha256": "bf94bdfd70036177"
+          "sha256": "16dc09cad7478046"
         }
       },
       "additionalModelRequestFields": {

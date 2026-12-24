@@ -22,10 +22,13 @@ const required = [
   "extension/out/graph-worker.js",
   // Mermaid's parser in a worker, so the agent can check a diagram before sending it.
   "extension/out/diagram-check-worker.js",
+  // The thread file searches run in; without it they run on, and can freeze, the extension host.
+  "extension/out/search-worker.js",
   "extension/out/webview/shell.html",
   "extension/out/webview/diagram.js",
   // The Hooks page ("Blacksite: Manage Hooks"); its command answered "not found" before 1.32.0.
   "extension/out/webview/hooks.js",
+  "extension/out/webview/question.js",
   // The Markdown-preview Mermaid fallback: loader, its styles, and the library it loads on demand.
   "extension/out/markdown-preview/mermaid-preview.js",
   "extension/out/markdown-preview/mermaid-preview.css",
@@ -56,6 +59,7 @@ const forbiddenPrefixes = [
   "extension/.vscode/",
   "extension/coverage/",
   "extension/docs/",
+  "extension/eval-results/",
   "extension/packages/",
   "extension/scripts/",
   "extension/site/",

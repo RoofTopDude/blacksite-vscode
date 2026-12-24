@@ -319,9 +319,8 @@ describe("built diagram viewer", () => {
       const saved = await openViewer(null, FILE);
       await saved.locator(".dv-viewport").focus();
       await saved.keyboard.press("2");
-      await saved.waitForTimeout(300);
-      const before = await transform(saved);
-      expect(before.scale).toBeCloseTo(2, 2);
+      // The zoom is animated, and a busy machine takes longer over it than any fixed wait.
+      await expect.poll(async () => (await transform(saved)).scale, { timeout: 5_000 }).toBeCloseTo(2, 2);
 
       const updated = SOURCE.replace("Final answer", "Final answer, revised");
       await saved.evaluate((source) => window.postMessage({ type: "diagram_update", source, file: { name: "request-flow.mmd", path: ".blacksite/context/diagrams/request-flow.mmd" } }, "*"), updated);

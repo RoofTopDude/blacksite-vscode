@@ -67,7 +67,7 @@ describe("AgentSession — plain-text truncation recovery", () => {
     expect((completions[0] as { stopReason: string }).stopReason).toBe("end_turn");
 
     // The escalation + "continue where you left off" recovery actually fired.
-    expect(events.some((e) => e.type === "execution_diagnostic" && e.level === "warn" && e.message.includes("Escalating output budget"))).toBe(true);
+    expect(events.some((e) => e.type === "execution_diagnostic" && e.level === "info" && e.message.includes("Escalating output budget"))).toBe(true);
     expect(scripted.userTexts.some((t) => t.includes("Continue exactly where you left off"))).toBe(true);
   });
 
@@ -83,7 +83,7 @@ describe("AgentSession — plain-text truncation recovery", () => {
     expect(completions).toHaveLength(1);
     expect((completions[0] as { stopReason: string }).stopReason).toBe("max_tokens");
 
-    const recoveries = events.filter((e) => e.type === "execution_diagnostic" && e.level === "warn"
+    const recoveries = events.filter((e) => e.type === "execution_diagnostic" && e.level === "info"
       && (e.message.includes("Escalating output budget") || e.message.includes("Already at the detected")));
     expect(recoveries).toHaveLength(3); // MAX_INTERNAL_AUTO_CONTINUE_TURNS
   });
@@ -104,7 +104,7 @@ describe("AgentSession — Unlimited max tokens", () => {
 
     expect(events.filter((e) => e.type === "turn_complete")).toHaveLength(1);
     expect(events.some((e) =>
-      e.type === "execution_diagnostic" && e.level === "warn" && e.message.includes("Already at the detected 128000-token model ceiling"),
+      e.type === "execution_diagnostic" && e.level === "info" && e.message.includes("Already at the detected 128000-token model ceiling"),
     )).toBe(true);
   });
 
@@ -186,7 +186,7 @@ describe("AgentSession — Unlimited max tokens", () => {
     const events = await collectEvents(session.send("write something huge"));
 
     expect(events.some((e) =>
-      e.type === "execution_diagnostic" && e.level === "warn" && e.message.includes("Escalating output budget to 200 tokens"),
+      e.type === "execution_diagnostic" && e.level === "info" && e.message.includes("Escalating output budget to 200 tokens"),
     )).toBe(true);
   });
 });

@@ -1,8 +1,20 @@
 import * as vscode from "vscode";
-import { isWorkspaceDestination, WORKSPACE_DESTINATIONS, type WorkspaceDestination } from "./shared/workspace-navigation.js";
+import { isWorkspaceDestination, workspaceSurfaceId, WORKSPACE_DESTINATIONS, type ChatStatus, type WorkspaceDestination } from "./shared/workspace-navigation.js";
 import { OPEN_DIAGRAM_COMMAND, SAVE_DIAGRAM_COMMAND, openDiagramSource } from "./diagrams/diagram-viewer.js";
 
+/** Registered by extension.ts, which owns the sidebar; called with a page's surface id. */
+export const OPEN_PAGE_IN_EDITOR_COMMAND = "blacksite.openPageInEditor";
+export const SHOW_PAGE_IN_SIDEBAR_COMMAND = "blacksite.showPageInSidebar";
+
 const peers = new Set<() => void>();
+let chatStatus: ChatStatus = "idle";
+
+/** Tell every open page what the chat is doing, so its tab can show it. */
+export function publishChatStatus(status: ChatStatus): void {
+  if (status === chatStatus) return;
+  chatStatus = status;
+  for (const send of peers) send();
+}
 
 /** Owned by the same view/panel lifecycle as its existing message subscription. */
 export function bindWorkspaceUi(webview: vscode.Webview, context: vscode.ExtensionContext): vscode.Disposable {
@@ -11,6 +23,7 @@ export function bindWorkspaceUi(webview: vscode.Webview, context: vscode.Extensi
       type: "workspace_ui_state",
       density: vscode.workspace.getConfiguration("blacksite").get("interface.density", "comfortable"),
       recent: context.workspaceState.get<WorkspaceDestination[]>("workspace.recent", []).filter(isWorkspaceDestination),
+      chat: chatStatus,
     });
   };
   peers.add(publish);
@@ -33,6 +46,12 @@ export function bindWorkspaceUi(webview: vscode.Webview, context: vscode.Extensi
       }
       if (msg.type === "workspace_density" && (msg.density === "compact" || msg.density === "comfortable")) {
         await vscode.workspace.getConfiguration("blacksite").update("interface.density", msg.density, vscode.ConfigurationTarget.Global);
+      }
+      if (msg.type === "workspace_open_editor" && isWorkspaceDestination(msg.source)) {
+        await vscode.commands.executeCommand(OPEN_PAGE_IN_EDITOR_COMMAND, workspaceSurfaceId(msg.source));
+      }
+      if (msg.type === "workspace_dock" && isWorkspaceDestination(msg.source)) {
+        await vscode.commands.executeCommand(SHOW_PAGE_IN_SIDEBAR_COMMAND, workspaceSurfaceId(msg.source));
       }
       if (msg.type === "workspace_navigate" && isWorkspaceDestination(msg.destination)) {
         const current = context.workspaceState.get<WorkspaceDestination[]>("workspace.recent", []).filter(isWorkspaceDestination);

@@ -9,8 +9,9 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
-import { Button } from "@/components/ui/button";
 import { PanelHeader } from "@/components/PanelHeader";
+import { Button } from "@/components/ui/button";
+import { Unfold, UNFOLD_SETTLE_MS } from "@/components/ui/unfold";
 import { ALL_TOOL_NAMES } from "@/lib/format";
 import { currentProviderSettings } from "./helpers";
 import { ModelPanel } from "./ModelPanel";
@@ -52,7 +53,7 @@ function StatusFact({ icon: Icon, value, detail }: { icon: LucideIcon; value: st
   return (
     <span
       title={detail}
-      className="inline-flex min-w-0 items-center gap-1 rounded-full border border-border bg-white/[0.02] px-2 py-0.5 text-xs font-medium text-muted-foreground"
+      className="inline-flex min-w-0 items-center gap-1 rounded-[4px] border border-border bg-white/[0.02] px-2 py-0.5 text-xs font-medium text-muted-foreground"
     >
       <Icon className="size-2.5 shrink-0" />
       <span className="truncate">{value}</span>
@@ -91,7 +92,7 @@ function SettingsSectionCard({
         </span>
         <ChevronRight className={cn("disclosure size-4 shrink-0 text-muted-foreground", open && "rotate-90")} />
       </button>
-      {open && <div id={contentId} className="settings-workflow-card-body reveal-in">{children}</div>}
+      <Unfold open={open} id={contentId} className="settings-workflow-card-body">{children}</Unfold>
     </section>
   );
 }
@@ -115,11 +116,12 @@ export function SettingsView() {
   useEffect(() => {
     if (targetNonce === undefined || !targetSection) return;
     setQuery("");
-    setWorkflow("system");
+    setWorkflow(WORKFLOWS.find((item) => item.sections.includes(targetSection))!.id);
     setOpenSection(targetSection);
   }, [targetNonce, targetSection]);
   useEffect(() => {
     if (!target || query) return;
+    let settleTimer = 0;
     const frame = requestAnimationFrame(() => {
       const panel = document.getElementById(`settings-section-${target.section}`);
       const match = target.anchor ? panel?.querySelector<HTMLElement>(`[data-setting="${target.anchor}"]`) : panel;
@@ -131,12 +133,15 @@ export function SettingsView() {
       }
       element.classList.add("settings-search-target");
       element.scrollIntoView({ block: "center" });
+      // The section that was open above it folds away over the next few frames and moves this
+      // one up; center it again once that has finished.
+      settleTimer = window.setTimeout(() => element.scrollIntoView({ block: "center", behavior: "smooth" }), UNFOLD_SETTLE_MS);
       const control = element.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), button:not(:disabled), select:not(:disabled), [role="slider"]');
       if (control) control.focus({ preventScroll: true });
       else { element.tabIndex = -1; element.focus({ preventScroll: true }); }
       setTargetNotice(match ? "" : `${target.label} is conditional. Enable its feature or choose a supported model in this section to show the control.`);
     });
-    return () => cancelAnimationFrame(frame);
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(settleTimer); };
   }, [target, query]);
   function openResult(result: SettingResult): void {
     setWorkflow(WORKFLOWS.find((item) => item.sections.includes(result.section))!.id);
@@ -222,23 +227,9 @@ export function SettingsView() {
   }
 
   return (
-    <div className="settings-view flex flex-1 flex-col overflow-hidden">
+    <div className="settings-view view-in flex flex-1 flex-col overflow-hidden">
+      <PanelHeader title="Settings" onBack={() => actions.setView("chat")} />
       <div className="shrink-0 border-b border-border px-2.5 pt-2 pb-2">
-        <PanelHeader
-          title="Settings"
-          sub={`${store.settings.provider} · ${ps.model}`}
-          actions={(
-            <>
-              <Button size="xs" variant="outline" title="Preset: more iterations, auto compaction, memory, parallel subagents — tuned for complex multi-step work (uses more tokens)" onClick={() => applyPreset("deep")}>
-                <BrainCircuit className="size-3" /> Deep
-              </Button>
-              <Button size="xs" variant="outline" title="Preset: fewer iterations, no auto compaction, less concurrency — tuned for shorter, cheaper loops" onClick={() => applyPreset("fast")}>
-                <Gauge className="size-3" /> Fast
-              </Button>
-            </>
-          )}
-        />
-
         <div className="settings-search">
           <Input type="search" aria-label="Search settings" placeholder="Search settings…" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => {
             if (event.key === "Escape") setQuery("");
@@ -247,7 +238,7 @@ export function SettingsView() {
           {query && <Button variant="ghost" size="sm" onClick={() => setQuery("")}>Clear</Button>}
         </div>
         <details className="settings-overview">
-          <summary>Current configuration</summary>
+          <summary>{store.settings.provider} · {ps.model}</summary>
           <div className="mt-2 flex flex-wrap items-center gap-1">
           <StatusFact
             icon={BrainCircuit}
@@ -269,8 +260,12 @@ export function SettingsView() {
             value={compressionEnabled ? `Compact @ ${store.settings.compression?.triggerPct ?? 60}%` : "Manual compact"}
             detail={compressionEnabled ? `History compacts automatically near ${store.settings.compression?.triggerPct ?? 60}% context usage.` : "History only compacts when you trigger it."}
           />
-        </div>
-
+          </div>
+          <div className="mt-2 flex items-center gap-1.5">
+            <span className="mr-1">Presets</span>
+            <Button size="xs" variant="outline" title="More iterations, auto compaction, memory, parallel subagents: tuned for complex multi-step work (uses more tokens)" onClick={() => applyPreset("deep")}>Deep</Button>
+            <Button size="xs" variant="outline" title="Fewer iterations, no auto compaction, less concurrency: tuned for shorter, cheaper loops" onClick={() => applyPreset("fast")}>Fast</Button>
+          </div>
         </details>
         <nav className="settings-nav settings-workflow-nav mt-2" role="tablist" aria-label="Settings workflows">
           <div className="settings-nav-items grid-cols-2">
@@ -303,10 +298,6 @@ export function SettingsView() {
             })}
           </div>
         </nav>
-        <div className="mt-1.5 flex items-baseline gap-1.5">
-          <span className="text-sm font-semibold text-foreground">{activeWorkflow.label}</span>
-          <span className="truncate text-xs text-muted-foreground">· {activeWorkflow.description}</span>
-        </div>
       </div>
 
       <div className="flex-1 overflow-y-auto px-2.5 py-2.5">

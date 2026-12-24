@@ -69,7 +69,7 @@ the run's limits:
   minutes, or keep waiting.
 - **Pause if something looks wrong**: the tripwires described below. On by default.
 - **Tell me**: when it needs you or finishes, about every wait as well, or never.
-- **Approvals**: Ask or Auto, the same setting as the composer. Destructive operations always ask.
+- **Approvals**: Ask first or Auto-approve, the same setting as the composer. Destructive operations always ask.
   In Ask mode every edit waits for you, so an unattended run would queue most of its work; the
   preflight says so.
 - **It may, without asking**: a few kinds of routine work the run may do on its own, matched
@@ -96,7 +96,7 @@ A turn the agent starts on its own — the conductor continuing the plan, a resu
 transcript with a line saying why, where your message would have been. "Allow all" answers you give
 during the run cover those turns too, and end when the run does or when you send a new message.
 
-**When something needs you**, the chat view's icon shows a count, the status bar says so, and if
+**When something needs you**, the Blacksite icon shows a count, the status bar says so, and if
 you are not looking at the chat a notification appears with a **Show** button. Your Notification
 hooks receive the same events, so you can send them to your phone. Clicking the status bar item opens
 the chat; it never cancels the run.

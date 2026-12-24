@@ -1,56 +1,6 @@
-/** One in-memory edit applied while building a mount preview. See src/preview-build.ts. */
-export interface QCardPreviewPatch {
-  file: string;
-  find: string;
-  replace: string;
-  all?: boolean;
-}
+import { PREVIEW_TYPES, QUESTION_KINDS, repairQuestionInput } from "../shared/questions.js";
 
-/** Renders a preview from the project's real component source rather than from hand-written DOM
- *  code. See src/preview-build.ts for why this exists. */
-export interface QCardPreviewMount {
-  entry: string;
-  export?: string;
-  props?: unknown;
-  patch?: QCardPreviewPatch[];
-  renderer?: "react" | "dom";
-}
-
-export interface QCardPreview {
-  html?: string;
-  /** Authored JS/TS module code. Optional when `mount` is supplied; the host bundles either form
-   *  into this field before the preview reaches either rendering surface. */
-  code?: string;
-  /** Workspace-relative package/directory used to resolve imports in authored `code`. */
-  resolveFrom?: string;
-  mount?: QCardPreviewMount;
-  /** CSS from a mount build's component-level imports; host-populated, never sent by the agent. */
-  mountCss?: string;
-  height?: number;
-  /** Hint that this preview is complex/large enough to warrant opening full-page by default —
-   *  agent discretion, on top of the UI's own size-based auto-expand heuristic. */
-  expandHint?: boolean;
-}
-
-export interface QCardOption {
-  key: string;
-  label: string;
-  description?: string;
-  preview?: QCardPreview;
-}
-
-export interface QCardQuestion {
-  question: string;
-  options: QCardOption[];
-  context?: string;
-  multiSelect?: boolean;
-  /** Stable identity for the thing being decided ("chat.message-bubble", "map.node-card"), used
-   *  to persist the answer into .blacksite/ui-preferences.json and to supersede an earlier answer
-   *  about the same element rather than stacking a second one beside it. Optional: a preview-
-   *  bearing question is recorded either way, under a key derived from its text — the key only
-   *  makes the identity survive rewording. */
-  preferenceKey?: string;
-}
+export type { QCardOption, QCardPreview, QCardPreviewMount, QCardPreviewPatch, QCardQuestion } from "../shared/questions.js";
 
 /** A tool's model-facing schema (structurally @blacksite-agent/llm's `ToolSchema`) plus where the
  *  harness routes it. */
@@ -1300,7 +1250,10 @@ export const DIAGRAM_TOOLS: ToolDefinition[] = [
     "diagram.check",
     "Check diagram source before you put it in a reply: runs the same Mermaid parser the chat draws with, and for a `chart` block the same validator. " +
     "Returns ok, or the parser's error with the line it blames and a numbered excerpt around it. Also reports the diagram's size and, for a large flowchart, whether to switch to the ELK layout or split it. " +
-    "Use it on any diagram that is not small and simple, and on every fix for a diagram that failed to draw. Pass `source`, or the `name` of a saved diagram.",
+    "Use it on any diagram that is not small and simple, and on every fix for a diagram that failed to draw. Pass `source`, or the `name` of a saved diagram. " +
+    "Mermaid types beyond the common ones: `timeline`, `gitGraph`, `journey`, `kanban`, `treeView-beta` (file trees), `ishikawa-beta` (cause and effect), `treemap-beta` (nested sizes), `architecture-beta` (groups and services), `C4Context`, `block-beta` (grids), `swimlane-beta`, `wardley-beta`, `eventmodeling`, `venn-beta`, `packet-beta`, `requirementDiagram`, `sankey-beta` (flows between stages), `quadrantChart`, `radar-beta`, `pie` (8 slices at most), `xychart-beta` (one bar series and one line series). The `-beta` types have stricter syntax, so always check them. " +
+    "Colour belongs to the renderer (no `theme` or `themeVariables`); emphasise with `classDef`. Front matter `config:` may set `layout: elk` (better for a flat, dense flowchart, worse for one with subgraphs), `flowchart.curve`, `gantt.axisFormat`, `xyChart.showDataLabel`, or `xyChart.chartOrientation`. " +
+    "A `chart` block is one JSON object: `type` (`bar` `line` `area` `scatter` `histogram` `heatmap` `donut` `box`), `title`, `subtitle`, `x`, `y` (a field, or an array of fields with one series each), `series` (a field whose values become the series, alongside a single `y`), `size` (scatter), `value` and `category` (histogram, heatmap, donut, box), `data` (row objects, or the cheaper {\"columns\": [...], \"rows\": [[...]]}), and optionally `stack` (true or \"percent\"), `horizontal`, `bins`, `unit`, `xLabel`, `yLabel`, `names`. At most 8 series and 2,000 rows, so aggregate first.",
     {
       source: str("The diagram source to check (Mermaid, or the JSON of a chart block). Omit it to check a saved diagram by name."),
       name: str("Name of a saved diagram, e.g. request-flow.mmd."),
@@ -1870,7 +1823,7 @@ export const RESEARCH_TOOLS: ToolDefinition[] = [
 
 export const BROWSER_TOOLS: ToolDefinition[] = [
   tool("browser_snapshot", "browser.snapshot", "Discover fields with host-issued element references and frame/document IDs. References expire on navigation or a fresh snapshot.", { frame: str("Frame ID; omit for main frame") }),
-  tool("browser_fill_form", "browser.fill_form", "Review and fill fields together. Never submits. Entry may autosave; partial failures must not be blindly replayed. Protected fields require manual entry.", {
+  tool("browser_fill_form", "browser.fill_form", "Fill several fields together, after the user or their delegated browser reviewer has checked the exact values. Never submits: ask for that separately with browser_submit. Pages may autosave or suggest as values are typed. The result's `executedValues` is what was really entered, including any edit the user made to your proposal, so keep their version. After a partial failure, take a browser_snapshot before continuing and never repeat an entry that may have gone through. Protected fields require manual entry.", {
     frame: str("Frame ID"), fields: arr(obj("Field", { ref: str("Snapshot reference"), selector: str("Unique CSS selector"), value: { anyOf: [{ type: "string" }, { type: "boolean" }], description: "Text/select value or checkbox/radio state" }, mode: enumStr("Entry behavior", ["replace", "append"]) }, ["value"]), "Fields to review together")
   }, ["fields"]),
   tool("browser_tabs", "browser.tabs", "List up to 20 tabs without switching.", {}),
@@ -1900,7 +1853,7 @@ export const BROWSER_TOOLS: ToolDefinition[] = [
   tool(
     "browser_type",
     "browser.type_text",
-    "Type text into an input or textarea in the agent's browser page.",
+    "Type text into one input or textarea in the agent's browser page. Reviewed and reported the same way as browser_fill_form, which is the better choice for more than one field.",
     {
       selector: str("Unique CSS selector of the input or textarea"),
       ref: str("Snapshot reference instead of selector"),
@@ -2012,7 +1965,11 @@ export const SEQUENCE_TOOLS: ToolDefinition[] = [
     "sequence.execute",
     "Compile, authorize, execute, and retain one bounded linear sequence. Every completed step and failure is stored as an Execution Run; the compact result returns stable IDs for targeted sequence_inspect calls instead of copying the full trace into context. " +
       "Use adapter/action/params on each step (for example browser + navigate + {url}). Each adapter accepts only its own action set (see `action`'s enum) — mixing them (e.g. a process action on the browser adapter) is rejected at compile time before anything runs. Keep external or destructive effects out of sequences; a process step still goes through the normal command approval tiers. " +
-      "A `process` step that needs command approval waits for the user's decision inside this same call; approval is granted by the extension, never by an argument you pass.",
+      "A `process` step that needs command approval waits for the user's decision inside this same call; approval is granted by the extension, never by an argument you pass. " +
+      "Use a run when correctness depends on an ordered interaction, a visual state, timing, evidence from several channels at once (UI, console, network, files), or a comparison with an earlier run; a unit test, the compiler, or one screenshot answers a simpler question more cheaply. " +
+      "Look first with sequence_search for a run that already answers it, and use sequence_discover when stable routes or stories are unclear. Then run the smallest sequence that could prove the current hypothesis wrong: named steps, explicit assertions, the cheapest capture that shows the answer (screenshots before a video_start/video_stop window), and hard limits. " +
+      "Link it to the active plan phase and tickets, set parent_run_id for a follow-up, and set baseline_run_id only for a deliberate comparison. Run at checkpoints (after an integrated change or a delegated wave, before marking acceptance criteria complete), not after every edit. " +
+      "The result is an index, not a verdict: open failed assertions and anomalies with sequence_inspect, and keep only durable findings with sequence_annotate.",
     {
       title: str("Human-readable run title"),
       target: obj("Primary sequence target", {
@@ -2248,61 +2205,92 @@ export const LOOP_TOOLS: ToolDefinition[] = [
   ),
 ];
 
+/** The project's own component, rendered with a change applied in memory. */
+const previewMount = () => obj("For `component`: the project's real component, so the preview is the product itself with your change applied. Built from the workspace with its CSS, images and packages; the files on disk are not touched.", {
+  entry: str("Workspace-relative module to render, e.g. \"src/components/Card.tsx\"."),
+  export: str("Named export to render. Defaults to the default export."),
+  props: obj("JSON-serialisable props. Pass representative data: a component given nothing usually shows nothing worth deciding on."),
+  renderer: enumStr("\"react\" (default for .tsx/.jsx) mounts through react-dom. \"dom\" calls the export as fn(container, props).", ["react", "dom"]),
+  patch: arr(
+    obj("", {
+      file: str("Workspace-relative file to edit in memory."),
+      find: str("Exact snippet to replace, copied verbatim from the file."),
+      replace: str("Replacement text."),
+      all: bool("Replace every occurrence. Without it, `find` must match exactly once."),
+    }, ["file", "find", "replace"]),
+    "The change this option proposes. Leave out to show the component as it is today, which makes a good \"keep it\" option.",
+  ),
+}, ["entry"]);
+
+const previewFields = () => ({
+  type: enumStr("What `content` is.", [...PREVIEW_TYPES]),
+  content: str("What to show, written as `type` says:\n"
+    + "- html: markup for a mock-up; a fragment is enough. Style it with <style>, inline styles, the project's own classes (its stylesheet is loaded), or the ready-made bs-card, bs-row, bs-between, bs-stack, bs-grid, bs-list, bs-btn, bs-btn-primary, bs-input, bs-badge, bs-title, bs-muted, bs-small, bs-active, bs-bar, bs-line, bs-avatar, bs-window. Colours that follow the editor theme: var(--bs-bg), --bs-fg, --bs-muted, --bs-accent, --bs-surface, --bs-border, --bs-danger, --bs-warning, --bs-success. A <script> runs; onclick=\"\" attributes do not.\n"
+    + "- diagram: Mermaid source. - chart: the same JSON as a ```chart block. - code: a snippet, or a diff with `language`: \"diff\". - markdown: a table or short text.\n"
+    + "- colors: one colour per line, optionally named (\"Accent: #7c5cff\"). - image: path of an image in the workspace.\n"
+    + "- script: JavaScript, TypeScript or JSX for something that moves or responds. Draw into document.body, or `export default` a React component. Installed packages, CSS and assets import normally.\n"
+    + "- component: leave `content` out and fill in `mount`."),
+  mount: previewMount(),
+  language: str("For code: the syntax to highlight."),
+  resolveFrom: str("For script in a monorepo: the app or package directory whose dependencies the imports use, e.g. \"apps/web\"."),
+  width: num("Lay the preview out at this width and scale it down to fit, for a whole page or screen (e.g. 1200). Left out, it uses the card's width, about 380px."),
+  height: num("Fixed height in pixels (80-900). Left out, the frame fits its content; set it for a canvas or a scene."),
+});
+
 // UI_TOOLS are always injected into the model's tool list and not user-toggleable.
 export const UI_TOOLS: ToolDefinition[] = [
   tool(
     "question_card",
     "ui.question_card",
-    "Present the user with one or more questions before proceeding. The agent pauses until every question is answered or declined. Use this willingly at material forks where an unverified user preference would change the product posture, plan, scope, architecture, interaction model, visual/art direction, fidelity envelope, or delivery shape; do not ask for information you can inspect or for low-stakes choices you can decide safely. Ask at the altitude of the consequential decision, not for isolated implementation trivia. Pass a single-item `questions` array for one question, or multiple related items to gather a coherent decision in one pause. Set `multiSelect` when more than one option can be selected. "
-      + "Make each option a coherent, opinionated direction with materially different product, experience, visual, and technical consequences. Recommend the strongest option when the evidence supports one and name real tradeoffs; never offer several cosmetic variants of the same safe idea. "
-      + "For visual or interaction choices, put a real sandboxed preview on each meaningful candidate — show the composition, states, interaction and motion rather than describing them. Two or more preview-bearing options open in an editor comparison stage with their visual evidence expanded and a focus mode for inspecting one candidate at full width. "
-      + "Ground the previews in this project before drawing: inspect current components/screens, screenshots and reference images, stored UI preferences, design tokens, fonts, icons/assets, product domain, target viewport, accessibility, and rendering constraints. Preserve the project's visual language when it has one; when it does not, derive distinct art directions from the product rather than falling back to a generic dashboard or Blacksite's own aesthetic. "
-      + "A preview should be a prototype of the change you would actually ship, not a sketch standing in for it. Do not lower the proposal's ambition because a simpler preview is easier to author. Four things make high fidelity achievable. "
-      + "(1) The project's own compiled stylesheet is already loaded in every preview — its design tokens, component classes and utility layer all work. Call `ui_design_tokens` first to see exactly which class names and variables exist, then compose the preview from them instead of writing a parallel visual system in hand-rolled CSS. "
-      + "(2) When the option changes something that already exists, use `mount` rather than `code`: name the real component or renderer entry and express the change as a `patch`. The preview then *is* the project rendering under that edit, including bundled UI, 2D/3D libraries and imported visual assets, so it cannot drift from what you would implement. Reach for `code` only for something genuinely new. "
-      + "(3) Choose the rendering medium the idea deserves. DOM/CSS is not the ceiling: use SVG for authored vector composition, Canvas 2D for raster/procedural scenes and dense visualisation, and the project's renderer or WebGL/WebGPU for real 3D. Use procedural geometry/textures or inlined data assets when a network asset is unavailable. A 3D direction must demonstrate deliberate geometry, camera, lighting, materials, depth, motion, and interaction/state wherever those are part of the decision — labelled wireframe boxes are not evidence of a production 3D direction. "
-      + "(4) Render it before you send it. `ui_preview_render` returns a screenshot of the preview exactly as the user will see it — inspect composition, crop, hierarchy, typography, responsive fit, state, 2D finish, and 3D camera/lighting/material readability; fix what is weak and re-render until it is decision-ready. An unrendered preview is a guess. "
-      + "The surface is also pre-themed: it carries the user's live editor theme, the product font stack, a box-sizing reset and styled scrollbars. Where the project's own tokens do not cover something, compose with `--bs-bg`, `--bs-fg`, `--bs-muted`, `--bs-accent`, `--bs-surface`, `--bs-border`, `--bs-danger`, `--bs-warning`, `--bs-success`, `--bs-radius`, `--bs-gap`, `--bs-font`, `--bs-mono` (the full `--vscode-*` palette is bridged in too). Hardcoded hex colours are usually a mistake for project UI because they break in the other theme; deliberate art, illustration, game, data, and 3D palettes may use authored colours when colour is part of the direction. Spend the effort on representative content and the states needed to judge the choice, and set `height` to whatever the design genuinely needs instead of compressing it to fit."
-      + "Set `preferenceKey` on any question about how something should look or behave. A preview-bearing question's answer is recorded to .blacksite/ui-preferences.json automatically, and the key is what lets a later answer supersede this one instead of accumulating beside it.",
+    "Ask the user, and wait for the answer. The question appears as an interactive card they answer with a click. "
+      + "Use it whenever the choice is theirs: a fork in scope, architecture, interaction or visual direction where a wrong guess costs real work. Do not ask what you can look up, or what is cheap to change later. "
+      + "Ask related things together (up to six questions), and give two to four options that differ in substance, with the consequence of each in its description. Mark the one you would pick with `recommended`. The user can always answer in their own words instead, so leave out \"Other\". "
+      + "`kind` is how it is answered: \"choose\" (default; add `multiSelect` for several), \"rank\" to put options in order, \"scale\" for a slider between two ends, \"text\" for an open answer. "
+      + "Show the choice whenever it can be seen. An option's `preview` is drawn on the card beside the others, and the lightest type that shows the difference is the right one: `html` for a layout or component mock-up, `diagram` for structure or flow, `code` for an API shape or a diff, `chart` for numbers, `colors` for a palette, `script` when motion or interaction is the point, `component` to show the project's real UI with a change applied. "
+      + "For example: {\"questions\":[{\"question\":\"Where should filters live?\",\"options\":["
+      + "{\"label\":\"Sidebar\",\"recommended\":true,\"description\":\"Always visible; costs 220px.\",\"preview\":{\"type\":\"html\",\"content\":\"<div class='bs-row'><div class='bs-card bs-stack' style='width:110px'><b>Filters</b><div class='bs-line'></div><div class='bs-line'></div></div><div class='bs-card bs-grow'>Results</div></div>\"}},"
+      + "{\"label\":\"Popover\",\"description\":\"Full-width results; one more click.\",\"preview\":{\"type\":\"html\",\"content\":\"<div class='bs-stack'><button class='bs-btn'>Filters · 2</button><div class='bs-card'>Results</div></div>\"}}]}]}. "
+      + "Every preview is drawn out of sight first. If one fails, nothing is shown and you are told why, so you can fix it and ask again. "
+      + "A visual decision is remembered for this project; set `preferenceKey` so a later one about the same element replaces it.",
     {
       questions: arr(
         obj("", {
-          question: str("The question to ask the user"),
-          context: str("Optional paragraph of context shown above this question's options"),
-          multiSelect: bool("Allow selecting more than one option for this question (default: single-select). Selections stay editable until the user submits the complete question card."),
-          preferenceKey: str("Stable identity for the element being decided, e.g. \"chat.message-bubble\" or \"runs.timeline-density\". Set this on visual/interaction questions: the answer to a preview-bearing question is persisted to .blacksite/ui-preferences.json, and this key is what lets a later decision about the same element replace the earlier one rather than pile up next to it. Omit for non-visual questions."),
+          question: str("The question, in one plain sentence."),
+          kind: enumStr("How it is answered. Default \"choose\".", [...QUESTION_KINDS]),
+          context: str("A sentence or two shown under the question, when the choice needs it."),
+          multiSelect: bool("Let the user choose more than one option."),
           options: arr(
             obj("", {
-              key: str("Unique key returned when this option is selected"),
-              label: str("Button label shown to the user"),
-              description: str("Optional detail shown below the label to help the user decide"),
-              preview: obj("Optional live 2D/3D preview rendered in a sandboxed iframe. Use it when an option's UI, composition, interaction, art direction, visualisation, spatial treatment, or animation is consequential; make it a convincing runnable artefact, not a static placeholder. Supply either `mount` (preferred for anything that already exists) or `code`. Two or more preview-bearing options are shown together in an adaptive editor comparison stage.", {
-                html: str("Optional custom document shell. Rarely needed — omit it and render into the pre-themed default body. A custom shell still receives the theme baseline and the project stylesheet, so use this only for document-level structure you cannot build from code."),
-                code: str("JavaScript/TypeScript module code to execute in the preview. Static package and relative imports are bundled from the workspace, including imported CSS and visual assets; packages must already be installed. The final self-contained bundle has a 4 MB safety budget, so prefer browser-focused/tree-shakeable imports and optimised textures/models over whole-library or raw production-size assets. Render into document.body with the medium appropriate to the proposal: DOM/CSS, SVG, Canvas 2D, WebGL/WebGPU, or a combination. The project's compiled stylesheet is already loaded, so use its real classes (see ui_design_tokens) and tokens for project UI. Animation and local pointer/keyboard interaction are encouraged when they prove the direction. JSX and react/react-dom work even in a project without React (a bundled copy is used). The sandbox has no network and blocks eval/new Function, so use a library's CSP-safe build where it has one. Omit when using `mount`."),
-                resolveFrom: str("Optional workspace-relative app/package directory (or a file inside it) used as the import-resolution context for `code`. Set this in monorepos when dependencies belong to e.g. `apps/web` instead of the workspace root."),
-                mount: obj("Render the project's real component or rendering entry instead of reimplementing it — the faithful option whenever the thing being decided already exists in the codebase. The entry and its installed dependencies, imported CSS, images, fonts, and visual/model assets are bundled from the workspace with `patch` applied in memory; the working tree is never modified. Because the preview is the real project surface under the real edit, it cannot drift from what you would ship, and the patch you write here is the change itself.", {
-                  entry: str("Workspace-relative module to render, e.g. \"src/webview/react/components/chat/QuestionCard.tsx\"."),
-                  export: str("Named export to render. Defaults to the default export."),
-                  props: obj("JSON-serialisable props for the component. Pass representative data — a component rendered with empty props usually shows none of what the decision is about."),
-                  renderer: enumStr("\"react\" (default for .tsx/.jsx) mounts via react-dom. \"dom\" calls the export directly as fn(container, props) for non-React projects.", ["react", "dom"]),
-                  patch: arr(
-                    obj("", {
-                      file: str("Workspace-relative file to edit in memory."),
-                      find: str("Exact snippet to replace — copy it verbatim from the file. The build fails rather than rendering a preview missing its own change, so read the file first."),
-                      replace: str("Replacement text."),
-                      all: bool("Replace every occurrence. Without it, `find` must match exactly once."),
-                    }, ["file", "find", "replace"]),
-                    "The edits this option proposes, applied in memory for the duration of the build. Omit to preview the component exactly as it stands today — useful as the 'keep it as-is' option in a comparison.",
-                  ),
-                }, ["entry"]),
-                height: num("Preview iframe height in pixels (optional, default 260). Size this to the real composition: compact components may fit at 260, while complete screens, animated scenes, data visualisations, and 3D worlds should commonly use 420-900. Do not crop an ambitious direction to preserve a small card. Anything over 320 opens full-page automatically inline; the editor comparison stage respects heights up to 900."),
-                expandHint: bool("Optional — set true when density, motion, interaction, or 2D/3D detail deserves a large stage. A single preview opens full-page automatically; comparison sets still show every candidate together and let the user focus one at full editor width."),
-              }),
-            }, ["key", "label"]),
-            "One to four options for this question",
+              label: str("Short name for the choice."),
+              description: str("What choosing it means: the consequence, not a restatement."),
+              recommended: bool("You would pick this one."),
+              pros: arr(str(""), "Points in favour, a few words each."),
+              cons: arr(str(""), "Points against, a few words each."),
+              files: arr(str(""), "Workspace files this choice would touch. Shown as links."),
+              preview: obj("What this option looks like.", previewFields()),
+              key: str("Identifier returned with the answer. Defaults to the label."),
+            }, ["label"]),
+            "Up to eight. Leave out for a scale or text question.",
           ),
-        }, ["question", "options"]),
-        "One to four questions to ask together as a set",
+          scale: obj("For a scale: the ends of the slider.", {
+            min: num("Lowest value (default 0)."),
+            max: num("Highest value (default 10)."),
+            step: num("Smallest move (default 1)."),
+            default: num("Where the slider starts. Use the current value when there is one."),
+            minLabel: str("What the low end means, e.g. \"Dense\"."),
+            maxLabel: str("What the high end means, e.g. \"Airy\"."),
+            unit: str("Unit shown after the number, e.g. \"px\"."),
+          }),
+          placeholder: str("For a text question: greyed example text."),
+          preview: obj("One preview for the whole question, same shape as an option's. On a scale it follows the slider: the current value is the CSS variable --value (so `border-radius:calc(var(--value)*1px)`), any element with a data-value attribute shows it, and a script can listen for the \"previewvalue\" event.", {
+            type: enumStr("As for an option.", [...PREVIEW_TYPES]),
+            content: str("As for an option."),
+            height: num("As for an option."),
+            width: num("As for an option."),
+          }),
+          preferenceKey: str("Stable name for the element a visual question decides, e.g. \"chat.message-bubble\"."),
+        }, ["question"]),
+        "One to six questions, shown together.",
       ),
     },
     ["questions"],
@@ -2310,44 +2298,25 @@ export const UI_TOOLS: ToolDefinition[] = [
   tool(
     "ui_design_tokens",
     "ui.design_tokens",
-    "Inventory the design system a question-card preview will be rendered against: the CSS custom properties (tokens) the project defines with their resolved values, its component class names grouped by prefix, the utility families available, and the font stacks in use. "
-      + "Previews already load this stylesheet, so these class names and variables work verbatim inside one — but only if you use the names that actually exist. Guessing produces markup that renders unstyled, which is indistinguishable from a low-effort preview and is the main reason to hand-write CSS instead. Call this before authoring any preview whose styling should match the product. "
-      + "`origin` tells you whose design system you are looking at: \"workspace\"/\"configured\" means the project in the editor, \"extension\" means Blacksite's own (correct only when Blacksite is what you are working on), and \"none\" means no stylesheet was found. In either fallback case, inspect the project's source components, screenshots, assets, fonts and domain yourself before authoring; use --bs-* only as a neutral rendering substrate, never as permission to make an unrelated project look like Blacksite. "
-      + "Every class family is listed, but a family may be sampled: each group carries its true `total`, and `truncated` reports whether anything was withheld. When a group shows fewer classes than its total, use `filter` to search the complete inventory rather than assuming the rest are absent.",
+    "List the design system a preview is drawn with: the project's CSS variables and their values, its component class names grouped by prefix, the utility families available, and its font stacks. The project's compiled stylesheet is loaded into every preview, so these names work there as they are; names that are not listed do nothing. Useful before an `html` or `script` preview that should look like the product. "
+      + "`origin` says whose it is: \"workspace\" or \"configured\" is the project's own, \"extension\" is Blacksite's (right only when Blacksite is the project), and \"none\" means no stylesheet was found. In the last two cases look at the project's components, screenshots and fonts instead, and use the --bs-* variables for anything neutral. "
+      + "Every class family is listed, but a long one is sampled: `total` is its real size, and `filter` searches all of it.",
     {
-      filter: str("Case-insensitive substring; returns only tokens and classes containing it. Searches the complete inventory, not just the capped listing — use it to confirm whether a specific class or variable exists."),
-      limit: num("Maximum component classes returned (default 400, max 1500)."),
+      filter: str("Case-insensitive text to look for in names. Searches everything, not only what is listed."),
+      limit: num("Most component classes to return (default 400, max 1500)."),
     },
   ),
   tool(
     "ui_preview_render",
     "ui.preview_render",
-    "Render a question-card 2D/3D preview headlessly and return a screenshot of it, at the exact viewport the user-facing frame will receive. "
-      + "Use this before putting any consequential preview in front of the user. Previews are otherwise authored blind — no look at the result — so the alternative is guessing. Render it, inspect the image rather than merely checking `ok`: correct runtime errors, crop, composition, hierarchy, typography, responsive fit, representative state, animation settle point, 2D finish, and 3D geometry/camera/lighting/material readability. Re-render until it is a strong, decision-ready candidate you would actually ship; a technically successful but visually lazy render is not done. "
-      + "Takes the same `html`/`code`/`mount` payload as a question_card preview, so what you check is exactly what gets sent. `previewErrors` returns uncaught exceptions from inside the sandbox, and a failed `mount` build returns the build error — both are usually enough to fix the problem without further investigation. "
-      + "Requires the local browser runtime; if it is unavailable, author conservatively and say so rather than shipping an unverified complex preview.",
+    "Draw a preview out of sight and get a screenshot of it, exactly as question_card would show it. Takes the same fields as an option's `preview`. "
+      + "question_card already checks that a preview works; use this when how it looks is worth checking first, as with a script, a real component, or a design you mean to stand behind. Look at the image for layout, hierarchy, cropping and legibility, not only at `ok`. "
+      + "`previewErrors` lists what went wrong inside, and `contentHeight` is the height the card will give it. Needs a local browser.",
     {
-      code: str("JavaScript/TypeScript module code to render, identical to a preview's `code`. Installed package imports, relative modules, CSS, and visual assets are bundled from the workspace. JSX and react/react-dom work even in a project without React. A build error names the line and column in this code."),
-      html: str("Optional custom document shell, identical to a preview's `html`."),
-      resolveFrom: str("Optional workspace-relative app/package directory (or file within it) used to resolve imports in `code`; use this for monorepos whose dependencies are not owned by the root."),
-      mount: obj("Render the project's real component, identical to a preview's `mount`. Build failures (missing entry, a `patch` whose `find` does not match) are returned as errors so you can correct them before the user ever sees the question.", {
-        entry: str("Workspace-relative module to render."),
-        export: str("Named export to render. Defaults to the default export."),
-        props: obj("JSON-serialisable props for the component."),
-        renderer: enumStr("\"react\" (default for .tsx/.jsx) or \"dom\".", ["react", "dom"]),
-        patch: arr(
-          obj("", {
-            file: str("Workspace-relative file to edit in memory."),
-            find: str("Exact snippet to replace, copied verbatim from the file."),
-            replace: str("Replacement text."),
-            all: bool("Replace every occurrence."),
-          }, ["file", "find", "replace"]),
-          "Edits applied in memory for this render only.",
-        ),
-      }, ["entry"]),
-      width: num("Viewport width in pixels (default 720, the inline chat frame's width)."),
-      height: num("Viewport height in pixels (default 260). Match the `height` you intend to set on the preview so you see the same crop the user will."),
-      settleMs: num("Milliseconds to wait before capturing (default 350, max 3000). Raise it for a preview with an entry animation you want to capture settled."),
+      ...previewFields(),
+      width: num("Width to draw at. Defaults to 380, the card's width; use the preview's own `width` when it has one."),
+      height: num("Height of the screenshot (default 320)."),
+      settleMs: num("Milliseconds to wait before the screenshot (default 350, max 3000), for something that animates in."),
     },
   ),
 ];
@@ -2782,7 +2751,10 @@ export function coerceToolInput(toolName: string, input: Record<string, unknown>
   if (typeof input !== "object" || Array.isArray(input)) return input;
   const toolDef = TOOL_DEFINITION_MAP[toolName];
   if (!toolDef) return input;
-  return coerceObject(input, toolDef.input_schema as unknown as Record<string, unknown>);
+  // Questions are the one deeply nested argument a model writes by hand, and most of what goes
+  // wrong with them still says plainly what was meant.
+  const repaired = toolName === "question_card" ? repairQuestionInput(input) : input;
+  return coerceObject(repaired, toolDef.input_schema as unknown as Record<string, unknown>);
 }
 
 function coerceObject(value: Record<string, unknown>, schema: Record<string, unknown>): Record<string, unknown> {

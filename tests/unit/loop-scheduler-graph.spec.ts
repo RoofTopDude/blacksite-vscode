@@ -78,8 +78,7 @@ describe("graph-aware ready set", () => {
     const item = ticket("A", { status });
     const spec = { ...defaultQueueSpec(), ids: [item.id] };
     const state = new Map<string, LoopTicketState>([[item.id, { ticketId: item.id, attempts: 1, touchedFiles: [] }]]);
-    expect(computeReadySet(inputs([item], { spec, state })).ready).toHaveLength(1);
-    expect(computeReadySet(inputs([item], { spec, state, explicitQueueStatusGuard: true }))).toEqual({ ready: [], withheld: [], queueSize: 0 });
+    expect(computeReadySet(inputs([item], { spec, state }))).toEqual({ ready: [], withheld: [], queueSize: 0 });
   });
   it("never makes ready a ticket with an unmet hard dependency (property, 300 random graphs)", () => {
     let seed = 11;

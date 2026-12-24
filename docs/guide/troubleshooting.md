@@ -17,6 +17,12 @@ install the VSIX, and the built-in updater tells you which VS Code version a rel
 offering it. Forks built on an older VS Code base (Cursor was on 1.105 in mid-2026) cannot install
 Blacksite 1.30 or later.
 
+### My Plans, Tickets, Skills or Data icon is gone
+
+They moved under the one Blacksite icon, as tabs. **Work** holds Plans, Tickets, Loops and Runs;
+**Library** holds Skills, Context, Data and PAU. To keep one in view beside the chat, use the **Open
+in an editor tab** button at the top right of its page.
+
 ### "No API key configured"
 
 Run **Blacksite: Set API Key** and pick the provider selected in the sidebar Settings. Keys are
@@ -51,10 +57,12 @@ You can always set a model directly with `/model <name>`, which bypasses the pic
 
 ### It stopped mid-task
 
-Check for an unanswered prompt first — a modal approval or a question card blocks the loop until you
-respond. The transcript will show where it stopped.
+Look at the line at the top of the chat. **Needs you** means an approval or a question is waiting
+above the message box, and the run carries on as soon as you answer. **Stopped** means it ended on an
+error: the card at the end of the transcript says what happened and has a button for the fix, such as
+**Update key** or **Continue**. The provider's own words are under **Details**.
 
-If it genuinely ended early, `/retry` resends your last message. If it ends early *repeatedly* on the
+If it ended early without an error, `/retry` resends your last message. If it ends early *repeatedly* on the
 same request, the request is probably too large for one turn; break it into steps, or switch to the
 **Plan** profile and get a plan first.
 
@@ -75,12 +83,15 @@ file read, run **Blacksite: Rebuild Codebase Map Index**.
 
 ### It keeps asking for approvals
 
-Working as designed. If a specific binary is safe in your project, choose "always allow" once — it
-persists to [`blacksite.permissions.autoApprove`](settings-and-commands.html#permissions).
+Three things cut this down, from least to most hands-off:
 
-Before you add anything broad, read
-[Approvals & Safety](approvals-and-safety.html#the-three-lists): auto-approving `git` also
-auto-approves `git push --force`.
+1. Choose **Always run this project's checks** the first time it asks. Tests, builds and linters stop
+   asking in this project.
+2. Choose **Allow similar this turn**, or **Always allow** for a command you use often.
+3. Switch the chat to **Auto-approve**. Edits apply, and a reviewer settles ordinary commands for you.
+
+Commands that can't be undone keep asking in every mode. See
+[Approvals & Safety](approvals-and-safety.html#gate-2-commands).
 
 ### It refuses to run a command
 
@@ -110,7 +121,7 @@ Long conversations carry a large prefix. Two things help:
   room.
 - **`/clear`** — start fresh when the new task genuinely doesn't need the old context.
 
-The **Inspector** (ⓘ in the chat header) shows how full the window is and what the last turn cost.
+The status bar above the message box shows how full the window is. Open it for what the session has cost.
 Note that a long conversation is usually cheaper than its token count suggests, because most of the
 prefix is a cache hit — a *fresh* conversation re-pays for the whole prefix.
 

@@ -46,7 +46,7 @@ export function QueryTab() {
       ) : (
         <div className="flex flex-col gap-1.5">
           {s.savedQueries.map((q: any) => (
-            <div key={q.id} className="lift chat-surface flex items-center justify-between gap-2 px-2 py-1.5">
+            <div key={q.id} className="chat-surface flex items-center justify-between gap-2 px-2 py-1.5">
               <div className="min-w-0">
                 <div className="truncate text-base text-foreground">{q.name}</div>
                 <div className="truncate font-mono text-xs text-muted-foreground">{q.sql}</div>

@@ -40,7 +40,7 @@ export function VectorsTab() {
           : s.vectorResults.map((h: any, i) => {
             const txt = (h.payload && (h.payload.text || h.payload.content || h.payload.title)) || h.id;
             return (
-              <div key={i} className="lift chat-surface p-2">
+              <div key={i} className="chat-surface p-2">
                 <div className="flex items-start justify-between gap-2">
                   <div className="text-sm text-foreground">{String(txt).slice(0, 240)}</div>
                   <span className="shrink-0 font-mono text-xs text-primary">{Number(h.score).toFixed(3)}</span>

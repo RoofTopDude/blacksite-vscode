@@ -11,6 +11,7 @@ import { baseName, groupIndexFor, searchHighlightSegments, searchMatches, type G
 import { breadcrumb, type ScopeMode } from "@/lib/graph/scope";
 import type { GraphNode } from "@/lib/graph/protocol";
 import { ChevronRight, CornerLeftUp, Search } from "lucide-react";
+import { capacityNotice } from "./StatusChips";
 import { MapKbd, MapSegmented } from "./ui";
 
 const PHASE_LABELS: Record<string, string> = {
@@ -148,6 +149,7 @@ export function SearchBar({ view, search, nodes, searchNodes, indexedFileCount, 
   };
 
   const busy = indexing || relationshipIndexing;
+  const limits = capacityNotice(view);
   const phase = view.indexingPhase ? PHASE_LABELS[view.indexingPhase] ?? "Indexing" : "Indexing";
   const progress = indexing && view.indexingProgress !== null ? Math.round(view.indexingProgress * 100) : null;
   const statusText = indexing
@@ -163,7 +165,8 @@ export function SearchBar({ view, search, nodes, searchNodes, indexedFileCount, 
     <section ref={panelRef} className="map-panel map-command-panel pointer-events-auto absolute left-3 top-3" aria-label="Map scope and search" data-map-region="command">
       <div className="map-command-head">
         <Breadcrumb view={view} />
-        <span className={`map-status ${busy ? "map-status-live" : ""}`} role="status" aria-live="polite" title={statusTitle}>
+        {/* At rest the counts under the search say it; a screen reader still hears it land. */}
+        <span className={busy ? "map-status map-status-live" : "sr-only"} role="status" aria-live="polite" title={busy ? statusTitle : undefined}>
           {busy && <span className="map-live-pip" aria-hidden />}
           {statusText}
         </span>
@@ -267,6 +270,7 @@ export function SearchBar({ view, search, nodes, searchNodes, indexedFileCount, 
         <span title={`${indexedFileCount.toLocaleString()} files indexed in this workspace`}><strong>{indexedFileCount.toLocaleString()}</strong> files</span>
         <span title="Resolved import links between indexed files"><strong>{indexedImportCount.toLocaleString()}</strong> links</span>
         <span title="Folders with drawn files"><strong>{folderCount.toLocaleString()}</strong> folders</span>
+        {limits && <span className="text-[color:var(--s-warn)]" title="A limit keeps the rest off the map. Raise the limits in Blacksite's graph settings, or open a folder to see all of it.">{limits}</span>}
         {view.gitignoreApplied && !indexing && (
           <span data-map-region="gitignore" title="Files your .gitignore excludes (generated, vendored, build output) are left out">
             Following .gitignore ·{" "}

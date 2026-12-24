@@ -10,7 +10,6 @@ import {
   applyApprovalResult,
   addQuestionCard,
   answerQuestionCard,
-  declineQuestionCard,
   expireOpenGates,
   expireQuestionCard,
   questionCardResolved,
@@ -27,7 +26,6 @@ import {
   restoreConversation,
   conversationChangeLedger,
   conversationStats,
-  toolGroupsOf,
   turnChrome,
   turnIsLive,
   toolCallLiveElapsedMs,
@@ -630,10 +628,7 @@ describe("question cards", () => {
     const turn = createAssistantTurn(state, "t1");
     addQuestionCard(state, turn, "qc1", oneQuestion);
     expect(turn.questionCards).toHaveLength(1);
-    expect(turn.questionCards[0]!.items[0]!.question).toBe("Continue?");
-    expect(turn.questionCards[0]!.items[0]!.answeredKeys).toBeNull();
-    expect(turn.questionCards[0]!.items[0]!.declined).toBe(false);
-    expect(turn.questionCards[0]!.items[0]!.draftKeys).toEqual([]);
+    expect(turn.questionCards[0]!.items[0]).toEqual({ question: oneQuestion[0], answer: null, draft: null });
   });
 
   it("is idempotent — does not duplicate on second add", () => {
@@ -644,14 +639,13 @@ describe("question cards", () => {
     expect(turn.questionCards).toHaveLength(1);
   });
 
-  it("answerQuestionCard sets answeredKeys", () => {
+  it("answerQuestionCard records the answer and drops the draft", () => {
     const state = freshState();
     const turn = createAssistantTurn(state, "t1");
     addQuestionCard(state, turn, "qc1", oneQuestion);
-    answerQuestionCard(turn, "qc1", 0, ["yes"]);
-    expect(turn.questionCards[0]!.items[0]!.answeredKeys).toEqual(["yes"]);
-    expect(turn.questionCards[0]!.items[0]!.draftKeys).toEqual(["yes"]);
-    expect(turn.questionCards[0]!.items[0]!.declined).toBe(false);
+    setQuestionDraft(turn, "qc1", 0, { keys: ["no"] });
+    answerQuestionCard(turn, "qc1", 0, { keys: ["yes"], text: "but only once" });
+    expect(turn.questionCards[0]!.items[0]).toMatchObject({ answer: { keys: ["yes"], text: "but only once" }, draft: null });
   });
 
   it("records an explicit decline as a resolved response", () => {
@@ -659,10 +653,9 @@ describe("question cards", () => {
     const turn = createAssistantTurn(state, "t1");
     addQuestionCard(state, turn, "qc1", oneQuestion);
 
-    declineQuestionCard(turn, "qc1", 0);
+    answerQuestionCard(turn, "qc1", 0, { keys: [], declined: true });
     const card = turn.questionCards[0]!;
-    expect(card.items[0]!.answeredKeys).toEqual([]);
-    expect(card.items[0]!.declined).toBe(true);
+    expect(card.items[0]!.answer).toEqual({ keys: [], declined: true });
     expect(questionCardResolved(card)).toBe(true);
     expect(pendingItemsOf(state)).toEqual([]);
   });
@@ -672,9 +665,8 @@ describe("question cards", () => {
     const turn = createAssistantTurn(state, "t1");
     addQuestionCard(state, turn, "qc1", oneQuestion);
 
-    setQuestionDraft(turn, "qc1", 0, ["yes"]);
-    expect(turn.questionCards[0]!.items[0]!.draftKeys).toEqual(["yes"]);
-    expect(turn.questionCards[0]!.items[0]!.answeredKeys).toBeNull();
+    setQuestionDraft(turn, "qc1", 0, { keys: ["yes"] });
+    expect(turn.questionCards[0]!.items[0]).toMatchObject({ draft: { keys: ["yes"] }, answer: null });
     expect(pendingItemsOf(state)).toHaveLength(1);
   });
 
@@ -683,9 +675,9 @@ describe("question cards", () => {
     const turn = createAssistantTurn(state, "t1");
     addQuestionCard(state, turn, "qc1", [{ question: "First?", options: opts }, { question: "Second?", options: opts, multiSelect: true }]);
     expect(turn.questionCards[0]!.items).toHaveLength(2);
-    answerQuestionCard(turn, "qc1", 1, ["yes", "no"]);
-    expect(turn.questionCards[0]!.items[0]!.answeredKeys).toBeNull();
-    expect(turn.questionCards[0]!.items[1]!.answeredKeys).toEqual(["yes", "no"]);
+    answerQuestionCard(turn, "qc1", 1, { keys: ["yes", "no"] });
+    expect(turn.questionCards[0]!.items[0]!.answer).toBeNull();
+    expect(turn.questionCards[0]!.items[1]!.answer).toEqual({ keys: ["yes", "no"] });
   });
 
   it("stamps a monotonic pendingSeq on each new card", () => {
@@ -709,8 +701,7 @@ describe("question cards", () => {
 
     const card = turn.questionCards[0]!;
     expect(card.expiredReason).toBe("The run was cancelled.");
-    expect(card.items[0]!.answeredKeys).toBeNull();
-    expect(card.items[0]!.declined).toBe(false);
+    expect(card.items[0]!.answer).toBeNull();
     expect(questionCardResolved(card)).toBe(false);
     expect(questionCardSettled(card)).toBe(true);
     expect(pendingItemsOf(state)).toEqual([]);
@@ -720,11 +711,11 @@ describe("question cards", () => {
     const state = freshState();
     const turn = createAssistantTurn(state, "t1");
     addQuestionCard(state, turn, "qc1", oneQuestion);
-    answerQuestionCard(turn, "qc1", 0, ["yes"]);
+    answerQuestionCard(turn, "qc1", 0, { keys: ["yes"] });
 
     expect(expireQuestionCard(turn, "qc1", "too late")).toBe(false);
     expect(turn.questionCards[0]!.expiredReason).toBeNull();
-    expect(turn.questionCards[0]!.items[0]!.answeredKeys).toEqual(["yes"]);
+    expect(turn.questionCards[0]!.items[0]!.answer).toEqual({ keys: ["yes"] });
   });
 
   it("expireOpenGates closes open cards and approvals across a turn and its lanes", () => {
@@ -1004,88 +995,37 @@ describe("toolDiffFor", () => {
   });
 });
 
-/* ── toolGroupsOf ─────────────────────────────────────────────────────────── */
-
-describe("toolGroupsOf", () => {
-  it("groups calls by tool name", () => {
-    const state = freshState();
-    const turn = createAssistantTurn(state, "t1");
-    ensureToolCall(state, turn, { toolCallId: "a1", toolName: "file_read", input: {} });
-    ensureToolCall(state, turn, { toolCallId: "a2", toolName: "file_read", input: {} });
-    ensureToolCall(state, turn, { toolCallId: "b1", toolName: "shell_run", input: {} });
-    const groups = toolGroupsOf(turn);
-    expect(groups).toHaveLength(2);
-    expect(groups[0]!.key).toBe("file_read");
-    expect(groups[0]!.calls).toHaveLength(2);
-    expect(groups[1]!.key).toBe("shell_run");
-  });
-});
-
 /* ── turnChrome ───────────────────────────────────────────────────────────── */
 
 describe("turnChrome", () => {
-  it("shows Live for streaming turn with no pending", () => {
-    const state = freshState();
-    const turn = createAssistantTurn(state, "t1");
-    const chrome = turnChrome(turn);
-    expect(chrome.statusClass).toBe("streaming");
-    expect(chrome.statusText).toBe("Live");
-  });
+  const ended = (finish: Parameters<typeof finalizeTurn>[1]) => {
+    const turn = createAssistantTurn(freshState(), "t1");
+    finalizeTurn(turn, finish);
+    return turnChrome(turn);
+  };
 
-  it("shows Wait when approval is pending", () => {
+  /* Progress belongs to the status bar, so a turn itself only speaks up when it did not simply
+     finish. */
+  it("has nothing to say about a turn that is working or that finished", () => {
     const state = freshState();
     const turn = createAssistantTurn(state, "t1");
+    expect(turnChrome(turn)).toEqual({ statusClass: "streaming", note: "" });
     applyApprovalPending(state, turn, "tc1", "desc", "");
-    const chrome = turnChrome(turn);
-    expect(chrome.statusClass).toBe("pending");
-    expect(chrome.statusText).toBe("Wait");
+    expect(turnChrome(turn)).toEqual({ statusClass: "pending", note: "" });
+    expect(ended({ status: "complete", stopReason: "end_turn" })).toEqual({ statusClass: "complete", note: "" });
   });
 
-  it("shows Done for completed turn", () => {
-    const state = freshState();
-    const turn = createAssistantTurn(state, "t1");
-    finalizeTurn(turn, { status: "complete" });
-    const chrome = turnChrome(turn);
-    expect(chrome.statusClass).toBe("complete");
-    expect(chrome.statusText).toBe("Done");
+  it("shows an iteration limit and a pause as unfinished work, not as a completion", () => {
+    expect(ended({ status: "complete", stopReason: "max_iterations", iterations: 40 })).toEqual({ statusClass: "limit", note: "Iteration limit reached" });
+    expect(ended({ status: "complete", stopReason: "paused" })).toEqual({ statusClass: "paused", note: "Paused at the end of a step" });
   });
 
-  it("shows an iteration limit as paused work instead of a successful completion", () => {
-    const state = freshState();
-    const turn = createAssistantTurn(state, "t1");
-    finalizeTurn(turn, { status: "complete", stopReason: "max_iterations", iterations: 40 });
-    const chrome = turnChrome(turn);
-    expect(chrome.statusClass).toBe("limit");
-    expect(chrome.statusText).toBe("Limit");
-    expect(chrome.meta).toContain("Iteration limit reached");
+  it("names any other way a turn stopped early", () => {
+    expect(ended({ status: "complete", stopReason: "cancelled" }).note).toMatch(/cancelled|stopped/i);
   });
 
-  it("shows Error for errored turn", () => {
-    const state = freshState();
-    const turn = createAssistantTurn(state, "t1");
-    finalizeTurn(turn, { status: "error" });
-    const chrome = turnChrome(turn);
-    expect(chrome.statusClass).toBe("error");
-  });
-
-  it("ticks the meta duration upward as the caller advances `now` for a live turn", () => {
-    const state = freshState();
-    const turn = createAssistantTurn(state, "t1");
-    turn.startedAt = 1_000;
-    const early = turnChrome(turn, 1_500).meta;
-    const later = turnChrome(turn, 5_000).meta;
-    expect(early).toContain("500ms");
-    expect(later).toContain("4.0s");
-  });
-
-  it("freezes the meta duration once the turn has an endedAt, regardless of `now`", () => {
-    const state = freshState();
-    const turn = createAssistantTurn(state, "t1");
-    turn.startedAt = 1_000;
-    finalizeTurn(turn, { status: "complete" });
-    turn.endedAt = 3_000;
-    expect(turnChrome(turn, 3_000).meta).toContain("2.0s");
-    expect(turnChrome(turn, 999_999).meta).toContain("2.0s");
+  it("marks a failed turn; its message is shown on its own", () => {
+    expect(ended({ status: "error" })).toEqual({ statusClass: "error", note: "" });
   });
 });
 
@@ -1225,9 +1165,9 @@ describe("pendingItemsOf", () => {
     const pending = pendingItemsOf(state);
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({ kind: "question", toolCallId: "qc1" });
-    expect(pending[0]!.questions![0]!.options).toEqual(opts);
+    expect(pending[0]!.questions![0]!.question.options).toEqual(opts);
 
-    answerQuestionCard(turn, "qc1", 0, ["yes"]);
+    answerQuestionCard(turn, "qc1", 0, { keys: ["yes"] });
     expect(pendingItemsOf(state)).toHaveLength(0);
   });
 
@@ -1256,12 +1196,14 @@ describe("pendingItemsOf", () => {
     expect(pendingItemsOf(state)[0]!.unrecognized).toBe(true);
   });
 
-  it("extracts the shell binary for a shell_run approval", () => {
+  it("offers the rule the runtime named, and none when it named none", () => {
     const state = freshState();
     const turn = createAssistantTurn(state, "t1");
     ensureToolCall(state, turn, { toolCallId: "tc1", toolName: "shell_run", input: { command: "npm", args: ["install"] } });
-    applyApprovalPending(state, turn, "tc1", "Installs dependencies", "network");
-    expect(pendingItemsOf(state)[0]!.binary).toBe("npm");
+    applyApprovalPending(state, turn, "tc1", "Installs dependencies", "network", false, "", "", [], { irreversible: false, similar: "package installs and updates", rule: "npm install" });
+    expect(pendingItemsOf(state)[0]!).toMatchObject({ rule: "npm install", choices: { similar: "package installs and updates" } });
+    applyApprovalPending(state, turn, "tc1", "Force-pushes", "destructive", false, "", "", [], { irreversible: true, similar: "", rule: "" });
+    expect(pendingItemsOf(state)[0]!).toMatchObject({ rule: "", choices: { irreversible: true } });
   });
 
   it("scopes a lane-owned pending approval to the lane's own turn id, not the parent's", () => {

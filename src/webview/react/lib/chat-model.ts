@@ -5,18 +5,33 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import {
-  countLabel, formatDuration, liveElapsedMs, readNum, readStr, shortText, stopReasonLabel,
+  liveElapsedMs, readNum, readStr, shortText, stopReasonLabel,
   toolDisplayName, toolChangePresentation, type ToolChange, type ToolFileChange, type ToolState,
 } from "./format";
 import { toolInputPreview, toolResultPresentation, parseToolResult } from "./tool-presentation";
 import { appendTerminalOutput, createTerminalOutput, settleTerminalOutput, terminalFromResult, type TerminalOutput } from "./terminal-output";
-import type { ApprovalDecision, ChatMessage, DiffPreview, QCardOption, QCardQuestion, SessionRuntime, SteerState, ToolDiffInfo } from "./protocol";
+import type { ApprovalDecision, ChatMessage, DiffPreview, QCardQuestion, QuestionAnswer, RunProblem, SessionRuntime, SteerState, ToolDiffInfo } from "./protocol";
 import type { BrowserProposal } from "../../../browser/approval-types";
 
 /** "expired" means the host is no longer waiting on this gate — the run was cancelled, the
  *  conversation was cleared, or the turn ended. It is deliberately distinct from "denied":
  *  the user never decided, so the transcript must not claim they did. */
 export type ApprovalState = null | "pending" | "granted" | "denied" | "expired";
+
+/** Which answers an approval offers, beyond Allow and Deny. */
+export interface ApprovalChoices {
+  /** Cannot be undone, so only this one call can be allowed. */
+  irreversible: boolean;
+  /** What "allow similar" covers, in words. Empty for approvals that have no such family. */
+  similar: string;
+  /** The rule "always allow" saves. "@project" is the project's own checks. */
+  rule: string;
+}
+
+const NO_CHOICES: ApprovalChoices = { irreversible: false, similar: "", rule: "" };
+
+/** The rule that stands for the project's own tests, builds and linters. */
+export const PROJECT_CHECKS_RULE = "@project";
 
 export interface ToolCall {
   id: string;
@@ -40,6 +55,8 @@ export interface ToolCall {
   /** True when the tool is pending because its command binary is unrecognized (not
    *  allow- or deny-listed), rather than (or in addition to) a network/destructive tier. */
   approvalUnrecognized: boolean;
+  /** Which answers the approval offers, beyond Allow and Deny. */
+  approvalChoices: ApprovalChoices;
   /** Auto mode's decision on this call, when auto mode reviewed it: "allowed" ran it without a
    *  prompt, "escalated" is why the user is being asked. Null in ask mode. */
   approvalReview: { verdict: "allowed" | "escalated"; reason: string } | null;
@@ -74,17 +91,11 @@ export interface ToolCall {
 }
 
 export interface QuestionItem {
-  question: string;
-  options: QCardOption[];
-  context: string | null;
-  multiSelect: boolean;
-  /** Selected option keys once answered; null while the question is still open. */
-  answeredKeys: string[] | null;
-  /** True when the user explicitly declined this question rather than choosing an option. */
-  declined: boolean;
-  /** Local selections while the user works through a card. These deliberately do not
-   * resolve the host-side question until the card's single bottom submit action runs. */
-  draftKeys: string[];
+  question: QCardQuestion;
+  /** What the user said; null while the question is still open. */
+  answer: QuestionAnswer | null;
+  /** What the user has put in so far. It is not an answer until the card is submitted. */
+  draft: QuestionAnswer | null;
 }
 
 export interface QuestionCard {
@@ -205,8 +216,13 @@ export interface Turn {
   approvalCount: number;
   failureCount: number;
   errorMessage: string;
+  /** What to tell the user about `errorMessage`, from the host. */
+  problem: RunProblem | null;
   summaryExpanded: boolean;
+  /** Restored from a saved conversation. */
   historical: boolean;
+  /** Already on screen before the user looked at another page, so it makes no entrance now. */
+  returning?: boolean;
   isTile: boolean;
   /** Who began the turn when it was not the user (the plan conductor, a resume, a plan run). */
   origin?: string;
@@ -263,6 +279,8 @@ export interface ChatState {
   assistantTurnCount: number;
   userTurnCount: number;
   lastConversationError: string;
+  /** A failure with no turn of its own to sit under, such as a missing key. Cleared by the next message. */
+  problem: RunProblem | null;
   running: boolean;
   hasMessages: boolean;
   sessionContextLength: number;
@@ -283,6 +301,10 @@ export function nextPendingSeq(): number {
   return ++pendingClock;
 }
 
+/** Carry the clock over to a page that resumes this one, so what arrives next still sorts last. */
+export function pendingSeqClock(): number { return pendingClock; }
+export function resumePendingSeq(clock: number): void { pendingClock = Math.max(pendingClock, clock); }
+
 export function createChatState(): ChatState {
   return {
     turns: [],
@@ -291,6 +313,7 @@ export function createChatState(): ChatState {
     assistantTurnCount: 0,
     userTurnCount: 0,
     lastConversationError: "",
+    problem: null,
     running: false,
     hasMessages: false,
     sessionContextLength: 0,
@@ -307,6 +330,7 @@ export function resetConversation(state: ChatState): void {
   state.assistantTurnCount = 0;
   state.userTurnCount = 0;
   state.lastConversationError = "";
+  state.problem = null;
   state.hasMessages = false;
 }
 
@@ -322,7 +346,7 @@ function newAssistantTurn(id: string, index: number, historical: boolean, role: 
     toolCalls: new Map(), toolCallList: [], questionCards: [], diagnostics: [],
     status: "streaming", iterations: 0, stopReason: "",
     startedAt: historical ? null : Date.now(), endedAt: null,
-    approvalCount: 0, failureCount: 0, errorMessage: "",
+    approvalCount: 0, failureCount: 0, errorMessage: "", problem: null,
     summaryExpanded: false, historical, isTile: role === "subagent", lanes: [],
   };
 }
@@ -344,7 +368,7 @@ export function createUserTurn(
     // Live sends carry a wall-clock stamp so the transcript can show when the
     // user spoke; restored history has no reliable per-message time, so none.
     status: "complete", iterations: 0, stopReason: "", startedAt: historical ? null : Date.now(), endedAt: null,
-    approvalCount: 0, failureCount: 0, errorMessage: "", summaryExpanded: false,
+    approvalCount: 0, failureCount: 0, errorMessage: "", problem: null, summaryExpanded: false,
     historical, isTile: false, lanes: [],
   };
   state.turns.push(turn);
@@ -386,6 +410,7 @@ export function reopenLaneForFollowUp(lane: Turn, message: string): Turn {
   lane.status = "streaming";
   lane.endedAt = null;
   lane.errorMessage = "";
+  lane.problem = null;
   lane.stopReason = "";
   return lane;
 }
@@ -643,6 +668,20 @@ export function resetLiveResponse(turn: Turn): void {
   turn.failureCount = turn.toolCallList.filter((call) => toolStateClass(call) === "fail").length;
 }
 
+/** Record why a turn or lane failed. An older host sends only the text. */
+export function applyTurnError(turn: Turn, message: string, problem?: RunProblem): void {
+  turn.errorMessage = message;
+  turn.problem = problem ?? { kind: "unknown", title: "The run stopped", detail: message, actions: [] };
+}
+
+/**
+ * Whether the turn's failed calls are still worth the user's attention. A failed step the agent saw
+ * and worked past is ordinary work; only a run that ended on an error left something unresolved.
+ */
+export function failuresNeedAttention(turn: Turn): boolean {
+  return turn.failureCount > 0 && turn.status === "error";
+}
+
 export function applyDiagnostic(turn: Turn, level: string, message: string): void {
   turn.diagnostics.push({ level: level || "info", message: message || "" });
 }
@@ -671,6 +710,7 @@ export function ensureToolCall(_state: ChatState, turn: Turn, payload: any): Too
     approvalRationale: "",
     approvalPreviews: [],
     approvalUnrecognized: false,
+    approvalChoices: NO_CHOICES,
     approvalReview: null,
     browserProposalId: "",
     pendingSeq: 0,
@@ -776,7 +816,7 @@ export function applyToolResult(turn: Turn, call: ToolCall, rawResult: any, elap
 
 export function applyApprovalPending(
   state: ChatState, turn: Turn, toolCallId: string, description: string, tier = "", unrecognizedCommand = false, rationale = "",
-  browserProposalId = "", previews: DiffPreview[] = [],
+  browserProposalId = "", previews: DiffPreview[] = [], choices: ApprovalChoices = NO_CHOICES,
 ): void {
   const call = ensureToolCall(state, turn, { toolCallId, toolName: "approval", input: {} });
   if (!call.approvalState) {
@@ -790,6 +830,7 @@ export function applyApprovalPending(
   call.approvalRationale = rationale;
   call.approvalPreviews = previews;
   call.approvalUnrecognized = unrecognizedCommand;
+  call.approvalChoices = choices;
   call.browserProposalId = browserProposalId;
 }
 
@@ -848,15 +889,7 @@ export function addQuestionCard(
   state: ChatState, turn: Turn, toolCallId: string, questions: QCardQuestion[],
 ): void {
   if (turn.questionCards.some((q) => q.toolCallId === toolCallId)) return;
-  const items: QuestionItem[] = questions.map((q) => ({
-    question: q.question,
-    options: q.options,
-    context: q.context ?? null,
-    multiSelect: q.multiSelect === true,
-    answeredKeys: null,
-    declined: false,
-    draftKeys: [],
-  }));
+  const items: QuestionItem[] = questions.map((question) => ({ question, answer: null, draft: null }));
   turn.questionCards.push({ toolCallId, items, pendingSeq: state.pendingSeq = nextPendingSeq(), expiredReason: null });
   const call = turn.toolCalls.get(readStr(toolCallId));
   if (call && !call.approvalState) {
@@ -900,25 +933,12 @@ export function expireOpenGates(turn: Turn, reason: string): void {
   for (const lane of turn.lanes) expireOpenGates(lane, reason);
 }
 
-export function answerQuestionCard(turn: Turn, toolCallId: string, questionIndex: number, selectedKeys: string[]): void {
+export function answerQuestionCard(turn: Turn, toolCallId: string, questionIndex: number, answer: QuestionAnswer): void {
   const card = turn.questionCards.find((q) => q.toolCallId === toolCallId);
   const item = card?.items[questionIndex];
   if (item) {
-    item.answeredKeys = selectedKeys;
-    item.draftKeys = selectedKeys;
-    item.declined = false;
-  }
-}
-
-/** Resolve one question without choosing an option. This unblocks the agent while keeping
- * the transcript honest about why there is no selected label. */
-export function declineQuestionCard(turn: Turn, toolCallId: string, questionIndex: number): void {
-  const card = turn.questionCards.find((q) => q.toolCallId === toolCallId);
-  const item = card?.items[questionIndex];
-  if (item) {
-    item.answeredKeys = [];
-    item.draftKeys = [];
-    item.declined = true;
+    item.answer = answer;
+    item.draft = null;
   }
 }
 
@@ -937,7 +957,7 @@ export function artifactCallsOf(turn: Turn): ToolCall[] {
 }
 
 export function questionCardResolved(card: QuestionCard): boolean {
-  return card.items.length > 0 && card.items.every((item) => item.answeredKeys != null);
+  return card.items.length > 0 && card.items.every((item) => item.answer != null);
 }
 
 /** A card belongs in the transcript once it can no longer change — answered, or expired
@@ -948,10 +968,10 @@ export function questionCardSettled(card: QuestionCard): boolean {
 
 /** Keep an in-progress selection separate from a submitted answer so both the transcript
  * and docked action bar can show honest progress without prematurely resolving the card. */
-export function setQuestionDraft(turn: Turn, toolCallId: string, questionIndex: number, selectedKeys: string[]): void {
+export function setQuestionDraft(turn: Turn, toolCallId: string, questionIndex: number, draft: QuestionAnswer): void {
   const card = turn.questionCards.find((q) => q.toolCallId === toolCallId);
   const item = card?.items[questionIndex];
-  if (item && item.answeredKeys == null) item.draftKeys = selectedKeys;
+  if (item && item.answer == null) item.draft = draft;
 }
 
 export function finalizeTurn(turn: Turn, opts: { status?: TurnStatus; stopReason?: string; iterations?: number } = {}): void {
@@ -1069,7 +1089,7 @@ export interface ConversationChangeLedger {
 /** Every successfully applied file change in the current transcript, grouped by
  *  path. It deliberately includes delegated lanes so the conversation header
  *  stays an honest, durable account of the agent's total workspace impact. */
-export function conversationChangeLedger(state: ChatState): ConversationChangeLedger {
+export function conversationChangeLedger(state: Pick<ChatState, "turns">): ConversationChangeLedger {
   const byPath = new Map<string, LedgerFile>();
   const collect = (turn: Turn): void => {
     for (const call of turn.toolCallList) {
@@ -1215,74 +1235,17 @@ export function restoreConversation(state: ChatState, messages: ChatMessage[]): 
 
 /* ── Derived display state ────────────────────────────────────────────── */
 
-export interface ToolGroup {
-  key: string;
-  displayName: string;
-  state: ToolState;
-  calls: ToolCall[];
-}
-
-function toolGroupState(calls: readonly ToolCall[]): ToolState {
-  let failed = 0, active = 0;
-  for (const c of calls) {
-    const s = toolStateClass(c);
-    if (s === "fail") failed++;
-    else if (s === "running" || s === "pending") active++;
-  }
-  return failed > 0 ? "fail" : active > 0 ? "running" : "ok";
-}
-
-export function toolGroupsOf(turn: Turn): ToolGroup[] {
-  const order: string[] = [];
-  const byKey = new Map<string, ToolCall[]>();
-  for (const call of turn.toolCallList) {
-    // Delegated-lane spawns get their own card (see LaneTile in Turn.tsx) — showing
-    // them again as a generic tool row here would duplicate the same task/status info.
-    if (call.toolName === "subagent_spawn") continue;
-    const key = call.toolName || "tool";
-    if (!byKey.has(key)) { byKey.set(key, []); order.push(key); }
-    byKey.get(key)!.push(call);
-  }
-  return order.map((key) => {
-    const calls = byKey.get(key)!;
-    return { key, displayName: toolDisplayName(key), state: toolGroupState(calls), calls };
-  });
-}
-
-/**
- * The same calls in the order they happened: a run of consecutive calls to one tool is one entry.
- * Grouping by tool name alone put the third read of a file beside the first, three minutes and a
- * dozen edits earlier, which made "what did it do next" impossible to follow in a long turn.
- */
-export function toolRunsOf(turn: Turn): ToolGroup[] {
-  const runs: ToolGroup[] = [];
-  for (const call of turn.toolCallList) {
-    if (call.toolName === "subagent_spawn") continue;
-    const key = call.toolName || "tool";
-    const last = runs[runs.length - 1];
-    if (last && last.key.split("#")[0] === key) {
-      last.calls.push(call);
-      last.state = toolGroupState(last.calls);
-    } else {
-      runs.push({ key: `${key}#${runs.length}`, displayName: toolDisplayName(key), state: toolGroupState([call]), calls: [call] });
-    }
-  }
-  return runs;
-}
-
-/** What an "always allow" answer covers: a shell binary, or an MCP tool (`mcp:<server>/<tool>`
- *  for mcp_call_tool, the typed name for an mcp__ tool). Empty when nothing can be always-allowed. */
-export function approvalBinaryOf(call: ToolCall): string {
+/** What an "always allow" answer saves: the rule the runtime offered for a command, or an MCP tool
+ *  (`mcp:<server>/<tool>` for mcp_call_tool, the typed name for an mcp__ tool). Empty when nothing
+ *  can be allowed for good. */
+export function approvalRuleOf(call: ToolCall): string {
   if (call.toolName.startsWith("mcp__")) return call.toolName;
   if (call.toolName === "mcp_call_tool") {
     const input = (call.input ?? {}) as { serverId?: unknown; toolName?: unknown };
     return typeof input.serverId === "string" && typeof input.toolName === "string" && input.serverId && input.toolName
       ? `mcp:${input.serverId}/${input.toolName}` : "";
   }
-  if (call.toolName !== "shell_run" && call.toolName !== "process_start") return "";
-  const command = (call.input as { command?: unknown } | null)?.command;
-  if (typeof command !== "string" || !command.trim()) return "";
-  return command.trim().split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat|com)$/i, "") ?? "";
+  return call.approvalChoices.rule;
 }
 
 /** A browser/research proposal waiting on a human, paired with its place in the shared
@@ -1310,7 +1273,9 @@ export interface PendingItem {
   title: string;
   tier: string;
   unrecognized: boolean;
-  binary: string;
+  /** What "always allow" would save; empty when that is not on offer. */
+  rule: string;
+  choices: ApprovalChoices;
   /** The agent's stated reason for the gated call, when it gave one. */
   rationale: string;
   /** What an edit would change, per file. Empty for everything that is not an edit. */
@@ -1331,8 +1296,8 @@ function pendingItemsInTurn(turn: Turn, laneId: string | null, laneLabel: string
     if (questionCardSettled(card)) continue;
     items.push({
       kind: "question", turnId: turn.id, toolCallId: card.toolCallId, laneId, laneLabel,
-      title: card.items.length === 1 ? card.items[0]!.question : `${card.items.length} questions`,
-      tier: "", unrecognized: false, binary: "", rationale: "", reviewNote: "",
+      title: card.items.length === 1 ? card.items[0]!.question.question : `${card.items.length} questions`,
+      tier: "", unrecognized: false, rule: "", choices: NO_CHOICES, rationale: "", reviewNote: "",
       questions: card.items, proposal: null, pendingSeq: card.pendingSeq,
     });
   }
@@ -1344,7 +1309,7 @@ function pendingItemsInTurn(turn: Turn, laneId: string | null, laneLabel: string
       kind: call.browserProposalId ? "browser" : "approval", turnId: turn.id, toolCallId: call.id, laneId, laneLabel,
       title: gate ? browserGateTitle(gate.proposal) : call.approvalDescription || call.label || call.displayName,
       tier: call.approvalTier,
-      unrecognized: call.approvalUnrecognized, binary: approvalBinaryOf(call), rationale: call.approvalRationale,
+      unrecognized: call.approvalUnrecognized, rule: approvalRuleOf(call), choices: call.approvalChoices, rationale: call.approvalRationale,
       previews: call.approvalPreviews,
       reviewNote: call.approvalReview?.verdict === "escalated" ? call.approvalReview.reason : "",
       questions: null, proposal: gate?.proposal ?? null, pendingSeq: call.pendingSeq,
@@ -1390,7 +1355,7 @@ export function pendingItemsOf(state: ChatState, browserGates: readonly BrowserG
   for (const gate of gates.values()) {
     items.push({
       kind: "browser", turnId: "", toolCallId: gate.proposal.id, laneId: null, laneLabel: null,
-      title: browserGateTitle(gate.proposal), tier: "network", unrecognized: false, binary: "", rationale: "", reviewNote: "",
+      title: browserGateTitle(gate.proposal), tier: "network", unrecognized: false, rule: "", choices: NO_CHOICES, rationale: "", reviewNote: "",
       questions: null, proposal: gate.proposal, pendingSeq: gate.pendingSeq,
     });
   }
@@ -1439,9 +1404,9 @@ export function placeholderText(turn: Turn): string {
 }
 
 export interface TurnChrome {
-  statusClass: string;
-  statusText: string;
-  meta: string;
+  statusClass: "complete" | "error" | "limit" | "paused" | "pending" | "streaming";
+  /** How the turn ended, in words, when it did not simply finish. */
+  note: string;
 }
 
 /** True while a turn/lane is actively streaming — the signal components use to decide
@@ -1450,44 +1415,16 @@ export function turnIsLive(turn: Turn): boolean {
   return turn.status === "streaming";
 }
 
-/** @param now Caller-supplied clock so a component re-rendering on an interval can make
- *  the in-progress duration tick upward live; defaults to Date.now() for one-off reads. */
-export function turnChrome(turn: Turn, now: number = Date.now()): TurnChrome {
-  const failed = turn.toolCallList.filter((c) => toolStateClass(c) === "fail").length;
-  const running = turn.toolCallList.filter((c) => toolStateClass(c) === "running").length;
-  const pending = turn.toolCallList.filter((c) => toolStateClass(c) === "pending").length;
-
-  let statusClass = "complete";
-  let statusText = "Done";
-  if (turn.status === "error") { statusClass = "error"; statusText = "Error"; }
-  else if (turn.stopReason === "max_iterations") { statusClass = "limit"; statusText = "Limit"; }
-  else if (turn.stopReason === "paused") { statusClass = "paused"; statusText = "Paused"; }
-  else if (turn.status === "streaming") {
-    if (pending > 0) { statusClass = "pending"; statusText = "Wait"; }
-    else { statusClass = "streaming"; statusText = "Live"; }
+/** What state a turn is in, and how it ended when that is worth saying. A failure is not named
+ *  here: its card says what went wrong. */
+export function turnChrome(turn: Turn): TurnChrome {
+  if (turn.status === "error") return { statusClass: "error", note: "" };
+  if (turn.stopReason === "max_iterations") return { statusClass: "limit", note: "Iteration limit reached" };
+  if (turn.stopReason === "paused") return { statusClass: "paused", note: "Paused at the end of a step" };
+  if (turn.status === "streaming") {
+    const pending = turn.toolCallList.some((call) => toolStateClass(call) === "pending");
+    return { statusClass: pending ? "pending" : "streaming", note: "" };
   }
-
-  const metaParts: string[] = [];
-  if (turn.toolCallList.length) metaParts.push(countLabel(turn.toolCallList.length, "tool call"));
-  if (turn.approvalCount) metaParts.push(countLabel(turn.approvalCount, "approval"));
-  if (failed) metaParts.push(`${failed} failed`);
-  if (turn.iterations) metaParts.push(countLabel(turn.iterations, "iteration"));
-  if (!turn.historical && turn.startedAt != null) {
-    const d = liveElapsedMs(turn.startedAt, turn.endedAt, now);
-    const dur = d != null ? formatDuration(d) : "";
-    if (dur) metaParts.push(dur);
-  }
-  if (turn.stopReason) metaParts.push(stopReasonLabel(turn.stopReason));
-
-  let summary = "Turn complete";
-  // The message itself is shown in the turn's error callout; the footer only names the outcome.
-  if (turn.status === "error") summary = "Turn ended with an error";
-  else if (turn.stopReason === "max_iterations") summary = "Iteration limit reached";
-  else if (turn.stopReason === "paused") summary = "Paused at the end of a step";
-  else if (pending > 0) summary = "Approval required";
-  else if (running > 0 || turn.status === "streaming") summary = "Working through tool activity";
-  else if (!turn.raw && turn.toolCallList.length > 0) summary = "Tool activity captured";
-  else if (!turn.raw) summary = "No assistant text returned";
-
-  return { statusClass, statusText, meta: metaParts.length ? `${summary} · ${metaParts.join(" · ")}` : summary };
+  const reason = stopReasonLabel(turn.stopReason);
+  return { statusClass: "complete", note: reason && reason !== "complete" ? reason.charAt(0).toUpperCase() + reason.slice(1) : "" };
 }

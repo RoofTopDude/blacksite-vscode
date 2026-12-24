@@ -63,6 +63,21 @@ Example-only domains such as `example.com` and `.internal` are ignored.
 - Model-authored remote images are rendered as blocked placeholders. This prevents chat content
   from creating tracking-beacon requests under the user's IP.
 
+## Commands
+
+Every command the agent wants to run is read first (`packages/local-runtime/src/command-effects.ts`),
+including each part of a shell line and what a wrapper such as `npx` or `timeout` would start:
+
+- Reading, and plain file changes inside the project, run.
+- The project's own tests, builds and linters run project code, so they wait until the user allows
+  them for that project. That permission is stored on the machine, never in the repository.
+- Everything else is asked about, or reviewed in Auto-approve by a separate model call that has no
+  tools. The reviewer can allow that one call or pass the question to the user. It can't deny.
+- Commands that lose work or act outside the machine in a way that can't be taken back always go to
+  the user. No earlier answer, saved rule or reviewer covers them.
+
+A command that can't be fully read is never treated as safer than "everything else".
+
 ## Unattended plan runs
 
 A plan run can work for hours without the user. Its boundaries are enforced by the host, not by

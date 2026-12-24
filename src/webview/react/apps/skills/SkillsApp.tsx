@@ -3,10 +3,12 @@ import { AlertTriangle, BookOpen, FileText, Plus, Sparkles, Trash2, X } from "lu
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { PanelHeader } from "@/components/PanelHeader";
+import { PageActions } from "@/components/PanelHeader";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { post, onMessage } from "@/lib/bridge";
+import { useDraft } from "@/lib/use-draft";
+import { Unfold } from "@/components/ui/unfold";
 
 type Origin = "workspace" | "user" | "plugin" | "bundled";
 type Severity = "error" | "warning";
@@ -83,11 +85,11 @@ export function SkillsApp() {
   const [descriptionMax, setDescriptionMax] = useState(600);
   const [recommendedBodyLines, setRecommendedBodyLines] = useState(500);
 
-  const [composing, setComposing] = useState(false);
-  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [composing, setComposing] = useDraft("skills.composing", false);
+  const [draft, setDraft] = useDraft<Draft>("skills.draft", EMPTY_DRAFT);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [shadowWarning, setShadowWarning] = useState<string | undefined>();
-  const [agentPrompt, setAgentPrompt] = useState("");
+  const [agentPrompt, setAgentPrompt] = useDraft("skills.agentPrompt", "");
   const lintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -164,25 +166,18 @@ export function SkillsApp() {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="border-b border-border px-3 py-2.5">
-        <PanelHeader
-          title="Skills"
-          eyebrow="On-demand procedures"
-          sub={
-            skills.length === 0
-              ? "No skills installed yet."
-              : `${activeCount} of ${skills.length} available to the agent · authored in ${workspaceDir}`
-          }
-          actions={
-            <Button size="sm" variant={composing ? "ghost" : "default"} onClick={() => setComposing((open) => !open)}>
-              {composing ? <X className="size-3.5" /> : <Plus className="size-3.5" />}
-              {composing ? "Close" : "New skill"}
-            </Button>
-          }
-        />
-      </div>
+      <PageActions>
+        <button type="button" className="workspace-action" title={composing ? "Close without saving" : "New skill"} aria-label={composing ? "Close" : "New skill"} onClick={() => setComposing((open) => !open)}>
+          {composing ? <X /> : <Plus />}
+        </button>
+      </PageActions>
 
       <div className="flex-1 overflow-y-auto px-3 py-3">
+        {skills.length > 0 && (
+          <p className="mb-3 text-xs text-muted-foreground">
+            {activeCount} of {skills.length} available to the agent. New ones are saved in {workspaceDir}.
+          </p>
+        )}
         {composing && (
           <div className="mb-4 rounded-md border border-border bg-card p-3">
             <div className="mb-3 rounded border border-border/70 bg-background/40 p-2.5">
@@ -302,11 +297,12 @@ export function SkillsApp() {
         )}
 
         {skills.length === 0 && !composing && (
-          <div className="rounded-md border border-dashed border-border px-3 py-6 text-center">
+          <div className="px-3 py-10 text-center">
             <BookOpen className="mx-auto mb-2 size-5 text-muted-foreground" />
             <p className="text-xs text-muted-foreground">
               Skills are procedures the agent loads when a task matches them. Create one for work that recurs.
             </p>
+            <Button size="sm" className="mt-3" onClick={() => setComposing(true)}>New skill</Button>
           </div>
         )}
 
@@ -368,7 +364,7 @@ function SkillRow({ skill }: { skill: Skill }) {
         </p>
       ))}
 
-      {expanded && (
+      <Unfold open={expanded}>
         <div className="mt-2 space-y-1.5 border-t border-border/60 pt-2">
           {skill.scope.length > 0 && <Detail label="Scope" value={skill.scope.join(", ")} />}
           {skill.requires.length > 0 && <Detail label="Requires" value={skill.requires.join(", ")} />}
@@ -386,7 +382,7 @@ function SkillRow({ skill }: { skill: Skill }) {
             )}
           </div>
         </div>
-      )}
+      </Unfold>
     </div>
   );
 }

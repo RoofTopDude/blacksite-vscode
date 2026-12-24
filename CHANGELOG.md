@@ -3,6 +3,124 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 2.0.0
+
+Stable release. It includes every change from 1.33.0-pre.1 through 1.33.0-pre.9, listed below, and
+the new work described in this section.
+
+This release is about stability, about interrupting you less, and about a quieter interface that
+keeps you close to the code. Commands are judged by what they do, errors say what to do next,
+questions can be answered by looking, and everything lives under one icon in the activity bar.
+
+**Before you update:** chats move to a new storage format the first time you open a project.
+Versions before 2.0.0 can't see them after that. If you go back to 1.x they stay on disk, and they are
+listed again, together with any chats you had meanwhile, when you return to 2.0.0.
+
+If you are updating from 1.32.0, the larger changes are:
+
+- **A new interface** (this release): one Blacksite icon with a row of tabs, a status bar that says
+  what the agent is doing and what it has changed, and a quieter transcript.
+- **Questions you can answer by looking** (this release): mock-ups, diagrams, diffs and running
+  previews on the options, compared side by side. The causes of cards that came up blank are fixed.
+- **Approvals that follow what a command does** (this release): fewer questions for reading and for
+  your project's own checks, and always a question for what can't be undone.
+- **Plan runs** (pre.1, pre.3): start a plan, leave it for hours, and come back to a report. You can
+  pause and resume it, it waits out a provider outage, it keeps a restore point for each step, and
+  it can work in an isolated copy of the project.
+- **Token and cost figures that match your bill more closely** (pre.7), most of all on Amazon
+  Bedrock.
+- **Experimental settings for longer and larger work** (pre.4, pre.5, pre.7, pre.8): context saving
+  and coordination between agents. They are off unless you turn them on.
+
+### Added
+
+- **Always run this project's checks.** The first time the agent runs a test, build or linter that
+  the project defines, the card offers to allow all of them, in this project and on this machine.
+- **Blacksite: Manage Saved Approvals** lists what you have allowed and removes any of it.
+- **Error card.** A run that ends on an error shows one card that says what happened in plain words,
+  with a button for the fix: **Update key**, **Sign in**, **Change model**, **Continue**. The
+  provider's own words are under **Details**. It used to be raw JSON, shown up to three times.
+- **A status bar above the message box.** It says what the agent is doing and to which file, with the
+  newest line of output, or that it needs you. Under that is what it has changed so far and whether
+  anything has checked it. Open it for every file changed or read, by folder, with the diffs one
+  click away. It replaces the Inspector.
+- **More kinds of question.** Besides choosing, the agent can ask you to rank options, set a slider
+  whose preview moves with it, or answer in your own words. A choice always has **Something else…**
+- **More ways to show a choice.** An option can carry a mock-up, a diagram, a diff, a chart, a
+  palette, an image, a table, a running script, or your project's own component with the change
+  applied. Two or more can be compared side by side in an editor tab, and answered there.
+- **Welcome and launcher.** An empty chat offers tasks to start and views to explore. The view
+  list behind the **◈** mark says what each view is for. Tooltips also appear on keyboard focus.
+
+### Changed
+
+- **A quieter transcript.** The steps between two pieces of a reply are one line in plain words, such
+  as *Read session.ts, ran npm test*, and open to every step and its reasoning. A finished reply
+  folds its steps away and lists the files it changed.
+- **Flatter pages everywhere.** Glows, gradients, pills, coloured edges and boxes inside boxes are
+  gone from the chat, Plans, Tickets, Loops, Runs, Skills, Settings and the Map's controls. A failed
+  step in Runs says why on its own row.
+- **Approvals follow what a command does.** Blacksite reads the whole command, including what is
+  inside a shell line or a wrapper such as `npx`.
+  - Reading, and plain file changes inside the project, run.
+  - The project's own tests, builds, linters and local commits ask once.
+  - Installs, network access and unknown programs ask, or go to the reviewer in Auto-approve.
+  - Force pushes, `rm -rf`, `git reset --hard`, publishing and other commands that can't be undone
+    always ask, whatever you allowed before.
+- **Saved rules are narrower.** **Always allow** now saves a program and its first arguments, such
+  as `git push`. Rules you already have keep working, but none of them covers a command that can't
+  be undone any more.
+- For commands, **Allow similar this turn** replaces **Allow all**. It covers other commands of the
+  same kind, and the button's tooltip says which.
+- **One Blacksite icon** replaces ten, with one row of tabs: Chat, Map, **Work** (plans, tickets,
+  loops, runs) and **Library** (skills, context, data, PAU). Each page gets the full height, and its
+  buttons sit beside the tabs instead of in a header of its own.
+- **Leaving the chat no longer costs anything.** A reply in progress, a half-written message and your
+  place in the conversation are all there when you come back, and a dot on the Chat tab says when the
+  agent needs you. Opening Settings used to clear the message you were writing.
+- Any page except Chat can move to an editor tab, to keep it beside the chat, and back.
+- **A much shorter system prompt**, about 4,400 tokens where it was 13,700. How to use a tool is now
+  in that tool's description, which is sent only when the tool is loaded.
+- Changing the model or another setting during a run takes effect on your next message. The chat
+  says so while it waits.
+- Two experimental settings are gone, because what they did is now always on: repeat detection that
+  ignores timings (`normalizeToolRounds`), and loop queues that skip finished tickets
+  (`explicitQueueStatusGuard`).
+
+### Fixed
+
+- **Question cards that never appeared.** The check that ran before a card was shown was more
+  permissive than the panel, so a preview could pass it and still come up blank, for example one that
+  used `localStorage`. Both now run in the same sandbox. A nearly-right call is repaired instead of
+  refused, a preview needs only markup, and the agent is told exactly what to fix. If it fails a
+  second time you still get the question, without the picture.
+- **Changing a setting during a run could break the run.** The next message failed with "Another task
+  is already running", an open approval card closed unanswered, and the reviewer lost sight of what
+  you had asked for.
+- **Compaction could repeat for a whole turn**, with a notice each time, because finishing a pass did
+  not lower the reading that had started it.
+- **`test_run` could report success for tests that failed.** It now reads the exit code, so a file
+  that can't load, a package that doesn't compile or a missing test runner counts as a failure.
+- **Tests, git and search no longer freeze VS Code.** They run outside the process that every
+  extension shares, and a search pattern that never finishes is stopped.
+- **The Map stopped repeating its suggestion** to install a language extension. It came back each time
+  a file was added, and the Map's language status waited until someone answered it.
+- **A reply is saved before it is drawn**, so a window that crashes while drawing it no longer loses
+  it. A reply that was being drawn when the window went down comes back as plain text, with a button
+  to draw it.
+- **Chat history moved out of VS Code's workspace state** into files. One project held 24 MB there,
+  and all of it was sent again on every save. It moves by itself the first time you open a project;
+  older versions of Blacksite won't see those chats after that.
+
+### Maintenance
+
+- Updated `dompurify` and other dependencies with published advisories.
+- The two largest source files are split: tool handling, the system prompt, plan runs, attachments
+  and settings each have their own module. See `ARCHITECTURE.md`.
+- `npm run lint` now covers every package, including `packages/local-runtime`, which decides what a
+  command may do.
+- `node tests/integration/smoke/run.mjs` opens every Blacksite view in a real VS Code.
+
 ## 1.33.0-pre.9
 
 Prerelease. The stable update channel remains on 1.32.0.

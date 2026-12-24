@@ -13,25 +13,29 @@ import {
 } from "@blacksite-agent/llm";
 import type {
   ApprovalDecision, ClaudeEffort, ExtendedSettings, HistorySession, IncomingMessage, KeyStatus, LogStats,
-  MemoryStats, ModelInfo, OpenRouterConfig, OutgoingMessage, ProviderName, QCardOption, ReasoningEffort,
+  MemoryStats, ModelInfo, OpenRouterConfig, OutgoingMessage, ProviderName, QCardPreview, QuestionAnswer, ReasoningEffort,
   ReferenceAttachmentInfo, ServiceTier, SubagentProfile, SubagentSettings, TranscriptDocumentData,
   RequestMode, SamplingKey, ProjectSetupState, AttentionItem, PlanRunCharterInput, PlanRunView, PreflightReport,
 } from "./protocol";
+import { toAnswer } from "../../../shared/questions";
 
 /** Typed post — narrows to the chat webview's outbound protocol. */
 function post(message: OutgoingMessage): void {
   rawPost(message);
 }
 import {
-  addQuestionCard, answerQuestionCard, appendText, appendThinking, applyApprovalPending, declineQuestionCard,
+  addQuestionCard, answerQuestionCard, appendText, appendThinking, applyApprovalPending, applyTurnError,
   applyApprovalResult, applyApprovalReview, truncateTurnsFrom, applyDiagnostic, applyProviderActivity, applyToolResult, applyToolOutput, chooseApprovalDecision, createChatState, createUserTurn,
   checkpointLiveResponse, currentRoundHasText, deliverSteers, ensureLaneTurn, ensureParentLiveTurn, ensureToolCall,
   expireApproval, expireOpenGates, expireQuestionCard, finalizeThinking, finalizeTurn, lastUserRequest,
-  removeSteers, resetConversation, resetLiveResponse, resolveStreamTurn, restoreConversation, setQuestionDraft, setSteerState, type ChatState,
+  pendingSeqClock, removeSteers, resetConversation, resetLiveResponse, resolveStreamTurn, restoreConversation, resumePendingSeq, setQuestionDraft, setSteerState, type ChatState,
 } from "./chat-model";
+import { decodePageState, encodePageState } from "./page-state";
 import { resolveSlashCommand } from "./slash-commands";
+import { noteArmed, setQuarantine } from "./render-guard";
 import { emptyCost, emptyUsage, type CostTotals, type UsageTotals } from "./tokens";
 import { findModelByQuery } from "../components/settings/helpers";
+import type { SectionId as SettingsSection } from "../components/settings/search";
 
 export type ViewName = "chat" | "history" | "settings";
 
@@ -40,17 +44,34 @@ export interface Lightbox {
   label: string;
 }
 
-/** A question-card option preview expanded to a full-page overlay — either the user clicked
- *  its expand affordance, or SandboxPreview auto-opened it (see openPreviewModal callers). */
+/** A question's preview opened over the whole panel. */
 export interface PreviewModalState {
   label: string;
-  preview: NonNullable<QCardOption["preview"]>;
+  preview: QCardPreview;
+}
+
+/** Where the reader was in the transcript, held by a turn so that nothing added below moves it. */
+export interface ReadingPlace {
+  turnId: string;
+  /** How far the turn's top edge was below the top of the view, in pixels. */
+  offset: number;
+  /** How many turns were mounted. */
+  shown: number;
 }
 
 export interface Store {
   chatgpt: ChatGptState;
+  /** The host has sent what this page starts from. Until then an empty chat may just be loading. */
+  restored: boolean;
+  /** Changes when the page takes over another page's state, so views start again from it. */
+  pageKey: number;
+  /** What is typed in the composer and the files picked for it, kept while another view is up. */
+  composer: { text: string; mentions: string[] };
+  /** Null while following the latest message. */
+  readingPlace: ReadingPlace | null;
   view: ViewName;
-  inspectorOpen: boolean;
+  /** The files and session details above the status line are open. */
+  detailsOpen: boolean;
   chat: ChatState;
   settings: ExtendedSettings;
   keyStatus: KeyStatus;
@@ -90,6 +111,8 @@ export interface Store {
   requestMode: RequestMode;
   /** blacksite.permissions.approvalMode as the host last reported it. */
   approvalMode: "ask" | "auto";
+  /** Settings changed mid-run and are waiting for it to end. */
+  settingsDeferred: boolean;
   /** Assistant turns the host can rewind to (before). */
   rewindableTurnIds: string[];
   /** Text to put in the composer, applied once per nonce (after a conversation rewind). */
@@ -114,7 +137,7 @@ export interface Store {
    *  streamed token bumps only the turn it belongs to; anything else could affect any turn. */
   renderRev: number;
   /** A request to show one Settings section (from the host), applied once per nonce. */
-  settingsTarget: { section: "setup"; nonce: number; focus?: { toolchain?: string; project?: string } } | null;
+  settingsTarget: { section: SettingsSection; nonce: number; focus?: { toolchain?: string; project?: string } } | null;
   /** The plan run in progress (or the last one to finish, until it is dismissed). */
   planRun: PlanRunView | null;
   /** When `planRun` arrived, so its clock can keep ticking between updates. */
@@ -142,8 +165,12 @@ const defaultSettings: ExtendedSettings = {
 };
 
 export const store: Store = {
+  restored: false,
+  pageKey: 0,
+  composer: { text: "", mentions: [] },
+  readingPlace: null,
   view: "chat",
-  inspectorOpen: false,
+  detailsOpen: false,
   chat: createChatState(),
   settings: defaultSettings,
   keyStatus: {},
@@ -170,6 +197,7 @@ export const store: Store = {
   queuedRequestMode: null,
   requestMode: "auto",
   approvalMode: "ask",
+  settingsDeferred: false,
   rewindableTurnIds: [],
   composerFill: null,
   slashHelpOpen: false,
@@ -269,17 +297,78 @@ const TARGETED_STREAM_EVENTS: ReadonlySet<string> = new Set([
   "stream_iteration", "stream_tool_call", "stream_tool_result", "stream_usage",
 ]);
 
+/* ── Handing the page over (src/chat/page-handoff.ts) ─────────────────── */
+
+/** Left out of what the next page gets: it is sent again on load, asked for again when needed, or
+ *  only makes sense on the page that was showing it. */
+const NOT_HANDED_OVER = [
+  "restored", "pageKey", "previewProjectCss", "history", "mentionItems", "mentionQuery", "lightbox",
+  "previewModal", "revealToolCallId", "composerFill", "renderRev",
+] as const satisfies ReadonlyArray<keyof Store>;
+
+/** Run just before the state is read, by a view that only knows some of it from the page itself. */
+const beforeHandover = new Set<() => void>();
+export function onHandover(capture: () => void): () => void {
+  beforeHandover.add(capture);
+  return () => { beforeHandover.delete(capture); };
+}
+
+function handOver(): string {
+  for (const capture of beforeHandover) capture();
+  const saved: Partial<Store> = { ...store };
+  for (const key of NOT_HANDED_OVER) delete saved[key];
+  return encodePageState({ store: saved, pendingSeq: pendingSeqClock() });
+}
+
+function takeOver(state: string): void {
+  const saved = decodePageState(state) as { store?: Partial<Store>; pendingSeq?: number } | undefined;
+  if (!saved?.store?.chat) return;
+  Object.assign(store, saved.store);
+  for (const turn of store.chat.turns) turn.returning = true;
+  resumePendingSeq(saved.pendingSeq ?? 0);
+  store.pageKey += 1;
+  if (store.view === "history") post({ type: "get_history" });
+}
+
+/** Fill the composer once. The number only has to differ from the last one a composer acted on. */
+let fillSeq = 0;
+function fillComposer(text: string): void {
+  fillSeq += 1;
+  store.composerFill = { text, nonce: fillSeq };
+}
+
 /* ── Incoming host messages ───────────────────────────────────────────── */
 
 function handleIncoming(msg: IncomingMessage): void {
   const chat = store.chat;
   switch (msg.type) {
+    case "page_park":
+      post({ type: "page_state", state: handOver() });
+      return; // nothing changed, and nothing needs drawing again
+
+    case "page_resume":
+      if (msg.state) takeOver(msg.state);
+      break;
+
+    case "page_restored":
+      store.restored = true;
+      break;
+
     case "history_restored":
       store.sessionUsage = emptyUsage();
       store.sessionCost = emptyCost();
       store.transcriptDocuments = {};
+      store.readingPlace = null;
       if (msg.messages?.length) restoreConversation(chat, msg.messages);
       else { resetConversation(chat); chat.running = false; }
+      break;
+
+    case "render_quarantine":
+      setQuarantine(msg.keys);
+      break;
+
+    case "render_guard_armed":
+      noteArmed(msg.keys);
       break;
 
     case "inject_context":
@@ -463,6 +552,7 @@ function handleIncoming(msg: IncomingMessage): void {
           String(msg.rationale || ""),
           String(msg.browserProposalId || ""),
           Array.isArray(msg.previews) ? msg.previews : [],
+          { irreversible: msg.irreversible === true, similar: String(msg.similar || ""), rule: String(msg.rule || "") },
         );
       }
       break;
@@ -498,13 +588,18 @@ function handleIncoming(msg: IncomingMessage): void {
       if (msg.conversation && msg.turnId) {
         const typed = truncateTurnsFrom(chat, msg.turnId);
         const text = typeof msg.text === "string" ? msg.text : typed ?? "";
-        store.composerFill = { text, nonce: (store.composerFill?.nonce ?? 0) + 1 };
+        fillComposer(text);
       }
       break;
     }
 
     case "approval_mode": {
       store.approvalMode = msg.mode === "auto" ? "auto" : "ask";
+      break;
+    }
+
+    case "settings_deferred": {
+      store.settingsDeferred = msg.waiting === true;
       break;
     }
 
@@ -527,11 +622,7 @@ function handleIncoming(msg: IncomingMessage): void {
         for (const turn of chat.byId.values()) {
           const card = turn.questionCards.find((candidate) => candidate.toolCallId === toolCallId);
           if (!card) continue;
-          answers.forEach((selectedKeys, questionIndex) => {
-            if (!Array.isArray(selectedKeys) || !card.items[questionIndex]) return;
-            if (selectedKeys.length === 0) declineQuestionCard(turn, toolCallId, questionIndex);
-            else answerQuestionCard(turn, toolCallId, questionIndex, selectedKeys.map(String));
-          });
+          answers.forEach((answer, questionIndex) => answerQuestionCard(turn, toolCallId, questionIndex, toAnswer(answer)));
           break;
         }
       }
@@ -587,7 +678,7 @@ function handleIncoming(msg: IncomingMessage): void {
       else if (msg.state === "returned") {
         // The run was stopped before reading these: give the words back to the composer.
         const text = removeSteers(chat, ids).map((turn) => turn.text ?? "").filter(Boolean).join("\n\n");
-        if (text) store.composerFill = { text, nonce: (store.composerFill?.nonce ?? 0) + 1 };
+        if (text) fillComposer(text);
       } else setSteerState(chat, ids, msg.state);
       break;
     }
@@ -613,7 +704,7 @@ function handleIncoming(msg: IncomingMessage): void {
           finalizeThinking(turn);
           // Rendered as its own callout under the turn (see ErrorCallout in Turn.tsx), not
           // appended to the reply as markdown, so it can't be mistaken for the agent's words.
-          turn.errorMessage = String(msg.message || "Unknown error");
+          applyTurnError(turn, String(msg.message || "Unknown error"), msg.problem);
           expireOpenGates(turn, "The run failed before this was answered.");
           finalizeTurn(turn, { status: "error" });
         }
@@ -622,10 +713,12 @@ function handleIncoming(msg: IncomingMessage): void {
         const live = store.chat.byId.get(chat.currentLiveTurnId || "") || null;
         if (live) {
           finalizeThinking(live);
-          live.errorMessage = chat.lastConversationError;
+          applyTurnError(live, chat.lastConversationError, msg.problem);
           expireOpenGates(live, "The run failed before this was answered.");
           finalizeTurn(live, { status: "error" });
           chat.currentLiveTurnId = null;
+        } else {
+          chat.problem = msg.problem ?? { kind: "unknown", title: "The run stopped", detail: chat.lastConversationError, actions: [] };
         }
         chat.running = false;
       }
@@ -639,6 +732,7 @@ function handleIncoming(msg: IncomingMessage): void {
       resetConversation(chat);
       chat.running = false;
       store.view = "chat";
+      store.readingPlace = null;
       store.queuedMessage = null;
       store.queuedRequestMode = null;
       store.requestMode = "auto";
@@ -769,7 +863,7 @@ export const actions = {
   showRunOnMap(): void { post({ type: "plan_run_show_map" }); },
   reviewChanges(scope: "run" | "conversation"): void { post({ type: "plan_run_review_changes", scope }); },
   /** Answer a decision the run queued while the user was away. */
-  answerRunDecision(id: string, outcome: "approve" | "decline" | "answer", answers?: string[][]): void {
+  answerRunDecision(id: string, outcome: "approve" | "decline" | "answer", answers?: QuestionAnswer[]): void {
     post({ type: "plan_run_decision", id, outcome, ...(answers ? { answers } : {}) });
   },
   /** List the isolated copies of this repository, to open or remove one. */
@@ -788,11 +882,16 @@ export const actions = {
       if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
     }, 40);
   },
-  /** Open Settings › Project setup. */
-  openProjectSetup(): void {
+  /** Open Settings at one section. */
+  openSettingsSection(section: SettingsSection): void {
     store.view = "settings";
-    store.settingsTarget = { section: "setup", nonce: (store.settingsTarget?.nonce ?? 0) + 1 };
+    store.settingsTarget = { section, nonce: (store.settingsTarget?.nonce ?? 0) + 1 };
     bump();
+  },
+  openProjectSetup(): void { actions.openSettingsSection("setup"); },
+  /** Carry on after a failed run. The conversation, with the work done so far, is already saved. */
+  continueRun(): void {
+    if (!store.chat.running) actions.sendMessage("Continue where you left off.", []);
   },
   resumePlanRun(): void { post({ type: "plan_run_resume" }); },
   stopPlanRun(): void { post({ type: "plan_run_stop" }); },
@@ -813,8 +912,8 @@ export const actions = {
     if (view === "history") post({ type: "get_history" });
     bump();
   },
-  toggleInspector(): void {
-    store.inspectorOpen = !store.inspectorOpen;
+  toggleDetails(): void {
+    store.detailsOpen = !store.detailsOpen;
     bump();
   },
   setPendingCtx(ctx: { text?: string; label?: string } | null): void {
@@ -837,6 +936,7 @@ export const actions = {
     store.pendingCtx = null;
     store.pendingAttachments = [];
     store.chat.lastConversationError = "";
+    store.chat.problem = null;
     store.chat.running = true;
     const labelParts = [
       requestMode !== "auto" ? `${requestMode[0]!.toUpperCase()}${requestMode.slice(1)} mode` : null,
@@ -965,6 +1065,12 @@ export const actions = {
     store.slashHelpOpen = open ?? !store.slashHelpOpen;
     bump();
   },
+  /** Put text in the composer for the user to finish and send (a command picked from /help). */
+  fillComposer(text: string): void {
+    fillComposer(text);
+    store.slashHelpOpen = false;
+    bump();
+  },
   /** Switch the active model from a free-text query (e.g. `/model sonnet`). */
   switchModelByQuery(query: string): void {
     const q = query.trim();
@@ -990,56 +1096,37 @@ export const actions = {
   },
   loadSession(sessionId: string): void { post({ type: "load_session", sessionId }); store.view = "chat"; bump(); },
   deleteSession(sessionId: string): void { post({ type: "delete_session", sessionId }); },
-  answerQuestion(turnId: string, toolCallId: string, questionIndex: number, selectedKeys: string[]): void {
-    const turn = store.chat.byId.get(turnId);
-    if (turn?.questionCards.find((card) => card.toolCallId === toolCallId)?.expiredReason) return;
-    if (turn) { answerQuestionCard(turn, toolCallId, questionIndex, selectedKeys); bump(); }
-    post({ type: "question_card_answer", toolCallId, questionIndex, selectedKeys });
-  },
-  setQuestionDraft(turnId: string, toolCallId: string, questionIndex: number, selectedKeys: string[]): void {
+  setQuestionDraft(turnId: string, toolCallId: string, questionIndex: number, draft: QuestionAnswer): void {
     const turn = store.chat.byId.get(turnId);
     if (!turn) return;
     if (turn.questionCards.find((card) => card.toolCallId === toolCallId)?.expiredReason) return;
-    setQuestionDraft(turn, toolCallId, questionIndex, selectedKeys);
+    setQuestionDraft(turn, toolCallId, questionIndex, draft);
     bump();
   },
-  submitQuestionCard(turnId: string, toolCallId: string): void {
+  /** Send a card's answers, one per question. */
+  submitQuestionCard(turnId: string, toolCallId: string, answers: QuestionAnswer[]): void {
     const turn = store.chat.byId.get(turnId);
     const card = turn?.questionCards.find((questionCard) => questionCard.toolCallId === toolCallId);
     // An expired card's gate is gone host-side: submitting would mark the answer done locally
     // while the agent never receives it. Refuse rather than lie about where the answer went.
-    if (!turn || !card || card.expiredReason) return;
-
-    const submissions = card.items
-      .map((item, questionIndex) => ({ item, questionIndex }))
-      .filter(({ item }) => item.answeredKeys == null);
-    if (!submissions.length || submissions.some(({ item }) => item.draftKeys.length === 0)) return;
-
-    // Optimistically resolve the whole card before posting so its two render locations stay
-    // synchronized and neither can dispatch a duplicate response during host round-trips.
-    for (const { item, questionIndex } of submissions) {
-      answerQuestionCard(turn, toolCallId, questionIndex, item.draftKeys);
-    }
+    if (!turn || !card || card.expiredReason || answers.length !== card.items.length) return;
+    const open = card.items.flatMap((item, index) => (item.answer == null ? [index] : []));
+    if (!open.length) return;
+    // Marked answered before anything is posted, so a second click finds nothing left to send.
+    for (const index of open) answerQuestionCard(turn, toolCallId, index, answers[index]!);
     bump();
-    for (const { item, questionIndex } of submissions) {
-      post({ type: "question_card_answer", toolCallId, questionIndex, selectedKeys: item.draftKeys });
-    }
+    for (const index of open) post({ type: "question_card_answer", toolCallId, questionIndex: index, answer: answers[index]! });
   },
+  /** Leave every open question on the card to the agent. */
   declineQuestionCard(turnId: string, toolCallId: string): void {
-    const turn = store.chat.byId.get(turnId);
-    const card = turn?.questionCards.find((questionCard) => questionCard.toolCallId === toolCallId);
-    if (!turn || !card || card.expiredReason) return;
-    const submissions = card.items
-      .map((item, questionIndex) => ({ item, questionIndex }))
-      .filter(({ item }) => item.answeredKeys == null);
-    if (!submissions.length) return;
-    for (const { questionIndex } of submissions) declineQuestionCard(turn, toolCallId, questionIndex);
-    bump();
-    for (const { questionIndex } of submissions) {
-      post({ type: "question_card_answer", toolCallId, questionIndex, selectedKeys: [] });
-    }
+    const card = store.chat.byId.get(turnId)?.questionCards.find((questionCard) => questionCard.toolCallId === toolCallId);
+    if (card) actions.submitQuestionCard(turnId, toolCallId, card.items.map(() => ({ keys: [], declined: true })));
   },
-  openQuestionComparison(toolCallId: string): void { post({ type: "open_question_comparison", toolCallId }); },
+  reportPreviewProblem(toolCallId: string, questionIndex: number, optionKey: string | undefined, message: string): void {
+    post({ type: "question_preview_problem", toolCallId, questionIndex, ...(optionKey ? { optionKey } : {}), message });
+  },
+  /** Show the question in the editor, carrying over what has been put in so far. */
+  openQuestionComparison(toolCallId: string, drafts: Array<QuestionAnswer | null>): void { post({ type: "open_question_comparison", toolCallId, drafts }); },
   answerApproval(turnId: string, toolCallId: string, decision: ApprovalDecision, command?: string, scope?: "workspace" | "global"): void {
     const turn = store.chat.byId.get(turnId);
     // Same reasoning as submitQuestionCard: an expired gate can't receive the decision.
@@ -1049,23 +1136,8 @@ export const actions = {
   },
   openLightbox(dataUrl: string, label: string): void { store.lightbox = { dataUrl, label }; bump(); },
   revealToolCall(id: string | null): void { store.revealToolCallId = id; bump(); },
-  /**
-   * Best-effort "show me more" from a docked PendingBar item: switches to the chat view
-   * and scrolls the owning tool/question card into view if it's currently rendered. If the
-   * target is behind a collapsed ToolLog summary (not mounted yet), falls back to the lane
-   * or turn container — the docked bar's own Allow/Deny/answer buttons are always the real
-   * way to act, so this is a convenience, not the fix's load-bearing path.
-   */
-  revealInThread(turnId: string, toolCallId: string, laneId?: string | null): void {
-    actions.setView("chat");
-    requestAnimationFrame(() => {
-      const el = document.getElementById(`tool-${toolCallId}`)
-        ?? document.getElementById(laneId ? `lane-${laneId}` : `turn-${turnId}`);
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-  },
   closeLightbox(): void { store.lightbox = null; bump(); },
-  openPreviewModal(label: string, preview: NonNullable<QCardOption["preview"]>): void { store.previewModal = { label, preview }; bump(); },
+  openPreviewModal(label: string, preview: QCardPreview): void { store.previewModal = { label, preview }; bump(); },
   closePreviewModal(): void { store.previewModal = null; bump(); },
   openFile(filePath: string, line?: number): void { post({ type: "open_file", path: filePath, line }); },
   /** Reopen what one tool call did to one file as a side-by-side diff in the editor. */
@@ -1327,6 +1399,12 @@ export function initStore(): void {
   onMessage(handleIncoming);
   post({ type: "ready" });
   post({ type: "get_settings" });
+  // The host answers "ready" within a frame or two. If it is slow, an empty chat is better shown.
+  setTimeout(() => {
+    if (store.restored) return;
+    store.restored = true;
+    bump();
+  }, 500);
 }
 
 export function contextMeter(): { show: boolean; pct: number; tone: "" | "warn" | "danger" } {

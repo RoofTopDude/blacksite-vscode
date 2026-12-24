@@ -114,6 +114,21 @@ const diagramCheckWorkerBuildOptions = {
   logLevel: "info",
 };
 
+/* The thread file searches run in (packages/local-runtime/src/search-host.ts), so a repository-wide
+   search or a pattern that backtracks cannot freeze the editor. */
+const searchWorkerBuildOptions = {
+  absWorkingDir: __dirname,
+  entryPoints: [resolve(__dirname, "packages/local-runtime/src/search-worker.ts")],
+  bundle: true,
+  outfile: resolve(__dirname, "out/search-worker.js"),
+  tsconfig: resolve(__dirname, "tsconfig.json"),
+  format: "cjs",
+  platform: "node",
+  target: "node24",
+  sourcemap: true,
+  logLevel: "info",
+};
+
 const markdownPreviewBuildOptions = {
   absWorkingDir: __dirname,
   entryPoints: [resolve(__dirname, "src/webview/react/markdown-preview/mermaid-preview.ts")],
@@ -181,6 +196,8 @@ if (watchMode) {
   await workerCtx.watch();
   const diagramWorkerCtx = await esbuild.context(diagramCheckWorkerBuildOptions);
   await diagramWorkerCtx.watch();
+  const searchWorkerCtx = await esbuild.context(searchWorkerBuildOptions);
+  await searchWorkerCtx.watch();
   copyWebviewAssets();
   copyMarkdownPreviewAssets();
   copyBundledSkills();
@@ -192,6 +209,7 @@ if (watchMode) {
   await esbuild.build(markdownPreviewBuildOptions);
   await esbuild.build(graphWorkerBuildOptions);
   await esbuild.build(diagramCheckWorkerBuildOptions);
+  await esbuild.build(searchWorkerBuildOptions);
   copyWebviewAssets();
   copyMarkdownPreviewAssets();
   copyBundledSkills();

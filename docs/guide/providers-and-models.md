@@ -238,8 +238,8 @@ The visible consequences for you:
 - **Compaction costs one model call.** It buys back context room; see
   [Working with Chat](working-with-chat.html#compaction).
 
-The **Inspector** (the ⓘ button in the chat header) shows live token accounting for the current
-conversation — what is in context, what was cached, and what the last turn consumed.
+The status bar above the message box shows how full the context is. Open it for the rest: tokens used,
+how much came from cache, and what the session has cost.
 
 ---
 

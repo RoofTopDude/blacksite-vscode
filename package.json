@@ -3,7 +3,7 @@
   "publisher": "blacksite",
   "displayName": "Blacksite",
   "description": "AI coding assistant with deep workspace integration",
-  "version": "1.33.0-pre.9",
+  "version": "2.0.0",
   "icon": "media/extension-icon.png",
   "repository": {
     "type": "git",
@@ -47,53 +47,8 @@
       "activitybar": [
         {
           "id": "blacksite",
-          "title": "Blacksite Chat",
+          "title": "Blacksite",
           "icon": "media/activity-icon.png"
-        },
-        {
-          "id": "blacksiteMap",
-          "title": "Codebase Map",
-          "icon": "media/map-view.png"
-        },
-        {
-          "id": "blacksitePlans",
-          "title": "Blacksite Plans",
-          "icon": "media/plans-view.png"
-        },
-        {
-          "id": "blacksiteTickets",
-          "title": "Blacksite Tickets",
-          "icon": "media/tickets-view.svg"
-        },
-        {
-          "id": "blacksiteLoops",
-          "title": "Ticket Loops",
-          "icon": "media/loops-view.svg"
-        },
-        {
-          "id": "blacksiteRuns",
-          "title": "Execution Runs",
-          "icon": "media/execute-run-view.svg"
-        },
-        {
-          "id": "blacksiteContext",
-          "title": "Blacksite Base Context",
-          "icon": "media/base-context-view.png"
-        },
-        {
-          "id": "blacksiteSkills",
-          "title": "Blacksite Skills",
-          "icon": "media/skills-view.svg"
-        },
-        {
-          "id": "blacksiteData",
-          "title": "Blacksite Data",
-          "icon": "media/data-view.png"
-        },
-        {
-          "id": "blacksitePau",
-          "title": "Blacksite PAU (Beta)",
-          "icon": "media/pau-view.svg"
         }
       ]
     },
@@ -101,71 +56,9 @@
       "blacksite": [
         {
           "type": "webview",
-          "id": "blacksite.chat",
-          "name": "Chat"
-        }
-      ],
-      "blacksiteMap": [
-        {
-          "type": "webview",
-          "id": "blacksite.map",
-          "name": "Map"
-        }
-      ],
-      "blacksitePlans": [
-        {
-          "type": "webview",
-          "id": "blacksite.plans",
-          "name": "Plans"
-        }
-      ],
-      "blacksiteTickets": [
-        {
-          "type": "webview",
-          "id": "blacksite.tickets",
-          "name": "Tickets"
-        }
-      ],
-      "blacksiteLoops": [
-        {
-          "type": "webview",
-          "id": "blacksite.loops",
-          "name": "Ticket Loops"
-        }
-      ],
-      "blacksiteRuns": [
-        {
-          "type": "webview",
-          "id": "blacksite.runs",
-          "name": "Execution Runs"
-        }
-      ],
-      "blacksiteContext": [
-        {
-          "type": "webview",
-          "id": "blacksite.baseContext",
-          "name": "Base Context"
-        }
-      ],
-      "blacksiteSkills": [
-        {
-          "type": "webview",
-          "id": "blacksite.skills",
-          "name": "Skills"
-        }
-      ],
-      "blacksiteData": [
-        {
-          "type": "webview",
-          "id": "blacksite.data",
-          "name": "Data"
-        }
-      ],
-      "blacksitePau": [
-        {
-          "type": "webview",
-          "id": "blacksite.pau",
-          "name": "PAU (Beta)"
+          "id": "blacksite.main",
+          "name": "Blacksite",
+          "icon": "media/activity-icon.png"
         }
       ]
     },
@@ -243,6 +136,11 @@
       {
         "command": "blacksite.fixDiagnostic",
         "title": "Fix with Blacksite",
+        "category": "Blacksite"
+      },
+      {
+        "command": "blacksite.manageApprovals",
+        "title": "Manage Saved Approvals",
         "category": "Blacksite"
       },
       {
@@ -347,7 +245,7 @@
       },
       {
         "command": "blacksite.moveChatToRightPanel",
-        "title": "Move Chat to the Right Side Bar",
+        "title": "Move Blacksite to the Right Side Bar",
         "category": "Blacksite"
       },
       {
@@ -522,35 +420,8 @@
       "view/title": [
         {
           "command": "blacksite.loops.create",
-          "when": "view == blacksite.loops",
+          "when": "view == blacksite.main && blacksite.main.surface == loops",
           "group": "navigation"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "blacksite.loops.start",
-          "when": "view == blacksite.loops && viewItem =~ /^blacksiteLoop:(draft|paused|blocked|drained|stopped|failed)$/",
-          "group": "inline"
-        },
-        {
-          "command": "blacksite.loops.pause",
-          "when": "view == blacksite.loops && viewItem == blacksiteLoop:running",
-          "group": "inline"
-        },
-        {
-          "command": "blacksite.loops.stop",
-          "when": "view == blacksite.loops && viewItem == blacksiteLoop:running",
-          "group": "inline"
-        },
-        {
-          "command": "blacksite.loops.releasePark",
-          "when": "view == blacksite.loops && viewItem == blacksiteLoopParked",
-          "group": "inline"
-        },
-        {
-          "command": "blacksite.loops.delete",
-          "when": "view == blacksite.loops && viewItem =~ /^blacksiteLoop:/",
-          "group": "9_cutcopypaste"
         }
       ]
     },
@@ -689,7 +560,7 @@
           "items": {
             "type": "string"
           },
-          "markdownDescription": "Terminal binaries whose network/destructive operations run without an approval prompt. Populated by choosing \"Always allow\" on an approval, or edit manually (for example `git`, `npm`). Entries in a workspace settings file take effect only after you choose \"Always allow → This project\" for that binary on this machine, so a repository cannot pre-approve commands.",
+          "markdownDescription": "Commands that run without asking: a program (`docker`) or a program and its first arguments (`git push`). Filled in when you choose \"Always allow\" on an approval, and removed with **Blacksite: Manage Saved Approvals**. Commands that can't be undone, such as `git push --force` or `rm -rf`, always ask, whatever is listed here. Entries in a workspace settings file take effect only after you choose \"Always allow → This project\" for them on this machine, so a repository cannot pre-approve commands.",
           "scope": "resource"
         },
         "blacksite.permissions.approvalMode": {
@@ -699,12 +570,12 @@
             "auto"
           ],
           "enumDescriptions": [
-            "Every gated operation waits for your approval.",
-            "Routine operations are settled for you: workspace edits apply (they are reversible with Rewind) and commands go to an independent reviewer that allows only what is clearly part of your request. Destructive operations, external-service changes, recorded sequences and protected paths (.git, .vscode, .blacksite, CI, credentials) always ask."
+            "Reading runs straight away, and so do the project's own tests, builds and linters once you allow them. Everything else waits for you.",
+            "Workspace edits apply (Rewind can undo them), the project's own tests, builds and linters run, and other commands go to an independent reviewer that allows only what is clearly part of your request. Commands that can't be undone, external-service changes, recorded sequences and protected paths (.git, .vscode, .blacksite, CI, credentials) always ask."
           ],
           "default": "ask",
           "scope": "application",
-          "markdownDescription": "How chat approvals are handled. **Ask** prompts for every gated operation. **Auto** approves routine ones for you and escalates the rest to you — it never denies on your behalf, and an automatic approval never becomes an \"Allow all\" grant. Read from user settings only, so a repository cannot switch it on. Toggle it from the chat input as well."
+          "markdownDescription": "How chat approvals are handled. **Ask** leaves every decision to you. **Auto** has a reviewer settle the ordinary ones and hands you the rest; it never denies on your behalf, and what it allows is allowed once. Read from user settings only, so a repository cannot switch it on. Toggle it from the chat input as well."
         },
         "blacksite.permissions.allowEvalFlags": {
           "type": "boolean",
@@ -1206,20 +1077,10 @@
           "default": "legacy",
           "markdownDescription": "**Experimental.** How ticket loops choose what to run next. `shadow` and `graph` need `blacksite.orchestration.workGraph`; without it they behave as `legacy`. Set to `legacy` to return to the previous behaviour."
         },
-        "blacksite.orchestration.normalizeToolRounds": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "**Experimental.** Ignore volatile timing metadata when detecting repeated tool rounds. Applies to new chat and delegated sessions. Set to `false` to restore the original detector."
-        },
         "blacksite.orchestration.artifactExchange": {
           "type": "boolean",
           "default": false,
           "markdownDescription": "**Experimental.** Record lane handoffs (change receipts) and verification verdicts as typed records under `.blacksite/orchestration/artifact-exchange`, and give each delegated lane a short, bounded list of prior work on the same ticket or plan, by reference, with stale items marked. Never another lane's transcript. Set to `false` to stop; existing records stay on disk."
-        },
-        "blacksite.orchestration.explicitQueueStatusGuard": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "**Experimental.** Stop explicit-ID ticket loops from dispatching tickets in review, done or cancelled. Applies on each scheduling pass in legacy and graph modes. Set to `false` to restore the original status-blind membership."
         },
         "blacksite.orchestration.progressSignals": {
           "type": "string",
@@ -1531,7 +1392,7 @@
     "build:llm": "npm run build -w @blacksite-agent/llm && npm run build -w @blacksite-agent/llm-cli",
     "check:api": "npm run check:api -w @blacksite-agent/llm",
     "typecheck:webview": "tsc -p src/webview/react/tsconfig.json",
-    "lint:host": "eslint src tests scripts packages/llm packages/llm-cli --ignore-pattern src/webview/react/**",
+    "lint:host": "eslint src tests scripts packages --ignore-pattern src/webview/react/**",
     "lint:webview": "eslint src/webview/react",
     "lint": "npm run lint:host && npm run lint:webview",
     "lint:fix": "npm run lint:host -- --fix && npm run lint:webview -- --fix",
@@ -1559,7 +1420,7 @@
     "class-variance-authority": "^0.7.1",
     "d3-force": "^3.0.0",
     "d3-hierarchy": "^3.1.2",
-    "dompurify": "^3.4.11",
+    "dompurify": "^3.5.2",
     "esbuild": "^0.25.0",
     "esbuild-wasm": "^0.25.12",
     "fflate": "^0.8.2",
@@ -1591,6 +1452,10 @@
   "overrides": {
     "jimp": {
       "zod": "^4.6.6"
+    },
+    "linkedom": {
+      "htmlparser2": "^12.0.0",
+      "domutils": "^4.1.2"
     }
   },
   "devDependencies": {

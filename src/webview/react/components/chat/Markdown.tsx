@@ -13,6 +13,7 @@ type ChatMarkdownProps = Omit<MarkdownProps, "onOpenFile" | "onOpenImage">;
 export function Markdown(props: ChatMarkdownProps) {
   return (
     <BaseMarkdown
+      guarded
       {...props}
       onOpenFile={(path, line) => actions.openFile(path, line)}
       onOpenImage={(src, label) => actions.openLightbox(src, label)}

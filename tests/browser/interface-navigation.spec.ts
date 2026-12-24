@@ -45,6 +45,18 @@ describe("interface navigation and density", () => {
     return page;
   }
 
+  /** Text size lives in the launcher's footer: open it, pick, close. */
+  async function setDensity(page: Page, density: "comfortable" | "compact"): Promise<void> {
+    await page.getByRole("button", { name: "Switch workspace view" }).click();
+    await page.getByRole("radiogroup", { name: "Interface density" }).getByRole("radio", { name: density === "compact" ? "Compact" : "Comfortable" }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("dialog", { name: "Workspace views" }).waitFor({ state: "detached" });
+  }
+
+  async function currentDensity(page: Page): Promise<string> {
+    return page.evaluate(() => document.documentElement.dataset.density ?? "");
+  }
+
   it("offers ChatGPT sign-in and displays subscription allowance and reset times", async () => {
     const page = await open();
     await page.evaluate(() => window.postMessage({ type: "settings_data", settings: {
@@ -101,14 +113,34 @@ describe("interface navigation and density", () => {
 
   it("persists density and exposes labeled destinations with recent navigation", async () => {
     const page = await open();
-    await page.getByLabel("Interface density").selectOption("compact");
+    await setDensity(page, "compact");
+    expect(await page.evaluate(() => (window as unknown as { messages: unknown[] }).messages)).toContainEqual({ type: "workspace_density", density: "compact" });
     await page.reload();
-    expect(await page.getByLabel("Interface density").inputValue()).toBe("compact");
+    await page.getByRole("button", { name: "Switch workspace view" }).waitFor();
+    expect(await currentDensity(page)).toBe("compact");
     await page.evaluate(() => window.postMessage({ type: "workspace_ui_state", density: "comfortable", recent: ["chat", "plans"] }, "*"));
-    await page.getByRole("button", { name: "Back to Plans", exact: true }).waitFor();
     await page.getByRole("button", { name: "Switch workspace view" }).click();
-    await page.getByRole("button", { name: "Tickets", exact: true }).click();
+    await page.getByRole("button", { name: "Recent: Plans", exact: true }).waitFor();
+    // The empty chat offers Tickets too; this is the launcher's entry.
+    await page.getByRole("dialog", { name: "Workspace views" }).getByRole("button", { name: "Tickets", exact: true }).click();
     expect(await page.evaluate(() => (window as unknown as { messages: unknown[] }).messages)).toContainEqual({ type: "workspace_navigate", source: "chat", destination: "tickets" });
+    await page.close();
+  });
+
+  it("comes back to the conversation from Settings with the half-written message still there", async () => {
+    const page = await open();
+    const message = page.getByRole("combobox", { name: "Message", exact: true });
+    await message.fill("half a thought");
+    for (const back of [
+      () => page.getByRole("button", { name: "Back to chat", exact: true }).click(),
+      () => page.locator(".workspace-pages").getByRole("button", { name: "Chat", exact: true }).click(),
+      () => page.getByRole("button", { name: "Settings", exact: true }).click(), // the button that opened it
+    ]) {
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.getByRole("searchbox", { name: "Search settings" }).waitFor();
+      await back();
+      expect(await message.inputValue()).toBe("half a thought");
+    }
     await page.close();
   });
 
@@ -141,7 +173,7 @@ describe("interface navigation and density", () => {
       for (const app of ["webview", "tickets", "planning", "data", "runs", "loops"]) {
         const page = await open(app, width);
         for (const density of ["comfortable", "compact"]) {
-          await page.getByLabel("Interface density").selectOption(density);
+          await setDensity(page, density as "comfortable" | "compact");
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${app} at ${width}px / ${density}`).toBe(true);
           expect(await page.locator(".workspace-bar").evaluate((node) => node.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
         }

@@ -341,7 +341,7 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
     // makes it the worst one to retain.
     this._disposeViewSubscriptions();
     this._view = webviewView;
-    this._configureWebview(webviewView.webview);
+    this._configureWebview(webviewView.webview, "sidebar");
     this._viewSubscriptions.push(
       bindWorkspaceUi(webviewView.webview, this._context),
       webviewView.webview.onDidReceiveMessage((msg: Record<string, unknown>) => void this._onMessage(msg)),
@@ -384,7 +384,7 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
       },
     );
     this._editorPanels.add(panel);
-    this._configureWebview(panel.webview);
+    this._configureWebview(panel.webview, "editor");
 
     const workspaceUi = bindWorkspaceUi(panel.webview, this._context);
     const receive = panel.webview.onDidReceiveMessage(
@@ -404,6 +404,11 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
     });
     this._postState();
     void this._postRunPlaybackState();
+  }
+
+  /** The Map is going back to the sidebar. */
+  closeFullPage(): void {
+    for (const panel of [...this._editorPanels]) panel.dispose();
   }
 
   refresh(): void {
@@ -877,26 +882,27 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
     try {
       const support = await inspectLanguageSupport(this._roots(), indexedFiles);
       this._lspSupport = support;
-      await this._maybePromptForLsp(support);
       this._post({ type: "lsp_support", lspSupport: support });
+      void this._maybePromptForLsp(support).catch((error) => console.warn("Blacksite Map: language suggestion failed", error));
     } finally {
       this._lspInspecting = false;
     }
   }
 
+  /** Suggested once per language and project. Closing the notice is an answer too: support is
+   *  inspected again whenever the file list changes, which an agent does all the time. The Map's
+   *  own status keeps saying what is missing. */
   private async _maybePromptForLsp(support: readonly LanguageSupportStatus[]): Promise<void> {
     const candidate = support.find((item) => (item.status === "missing" || item.status === "limited") && item.recommendation);
     if (!candidate?.recommendation) return;
     const key = `blacksite.map.lspPrompt.${candidate.lang}`;
     if (this._context.workspaceState.get<boolean>(key)) return;
+    await this._context.workspaceState.update(key, true);
     const action = await vscode.window.showInformationMessage(
       `Blacksite Map can find more ${candidate.lang} relationships if the ${candidate.recommendation} language extension is installed.`,
       "Open Extensions",
-      "Don't ask again",
     );
-    if (action === "Don't ask again") {
-      await this._context.workspaceState.update(key, true);
-    } else if (action === "Open Extensions") {
+    if (action === "Open Extensions") {
       await vscode.commands.executeCommand("workbench.extensions.search", candidate.recommendation);
     }
   }
@@ -1161,11 +1167,13 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
     return Boolean(this._view) || this._editorPanels.size > 0;
   }
 
-  private _configureWebview(webview: vscode.Webview): void {
+  private _configureWebview(webview: vscode.Webview, place: "sidebar" | "editor"): void {
     webview.options = {
       enableScripts: true,
       localResourceRoots: [vscode.Uri.joinPath(this._context.extensionUri, "out")],
     };
-    webview.html = renderWebviewHtml(webview, this._context.extensionUri, "graph.js");
+    const html = renderWebviewHtml(webview, this._context.extensionUri, "graph.js");
+    // The sidebar marks its own pages (surface-host.ts); this panel is the Map's own.
+    webview.html = place === "editor" ? html.replace("<html", '<html data-place="editor"') : html;
   }
 }

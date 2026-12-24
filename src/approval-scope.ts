@@ -7,11 +7,14 @@
  * its category (file edits, commands, service mutations, sequences) and its tier, and it lasts
  * until the current turn ends. Approving all *edits* this turn says nothing about `git push`.
  *
- * Unrecognized commands are narrower still. Their tier is a guess made about an executable
- * nobody has vetted, so an "Allow All" on one covers repeat runs of that same executable only.
+ * A command is keyed by its family when the runtime names one ("git pushes", "installs with npm"),
+ * so one answer covers the similar calls that follow and nothing else. Without a family an
+ * unrecognized command is pinned to that executable, because its tier is only a guess.
+ *
+ * An irreversible command (`once`) is never covered by an earlier answer and never becomes one.
  */
 
-import { inlineCodeSnippet, normalizeCommandName } from "@blacksite/local-runtime";
+import { inlineCodeSnippet, normalizeCommandName, type CommandFamily, type CommandLevel } from "@blacksite/local-runtime";
 
 /** `scope`: a write outside a delegated lane's work contract (src/orchestration). */
 export type ApprovalCategory = "edit" | "command" | "service" | "sequence" | "mcp" | "scope";
@@ -42,9 +45,20 @@ export interface ApprovalScope {
    *  read-only MCP tool also approved every network command and every tool on every server.
    *  A grant now covers repeat calls of the same tool on the same server only. */
   mcpTarget?: string;
+  /** Set for a command the runtime sorted into a family: the family the grant is pinned to. */
+  family?: string;
+  /** The answer applies to this call only, whatever button was pressed. */
+  once?: boolean;
+}
+
+/** What the runtime said about the command, beyond its tier. */
+export interface CommandScopeDetail {
+  level?: CommandLevel;
+  family?: CommandFamily;
 }
 
 export function approvalGrantKey(scope: ApprovalScope): string {
+  if (scope.family) return `${scope.category}:${scope.family}`;
   const base = `${scope.category}:${scope.tier || "unknown"}`;
   if (scope.mcpTarget) return `${base}:${scope.mcpTarget}`;
   if (scope.inlineCodeBinary) return `${base}:inline:${scope.inlineCodeBinary}`;
@@ -58,6 +72,7 @@ export function commandApprovalScope(
   tier: string,
   payload: Record<string, unknown>,
   unrecognizedCommand: boolean | undefined,
+  detail: CommandScopeDetail = {},
 ): ApprovalScope {
   const category = approvalCategory(toolName, runtimeType);
   if (category === "mcp") {
@@ -66,6 +81,8 @@ export function commandApprovalScope(
     const operation = runtimeType === "mcp.call_tool" ? String(payload["toolName"] ?? "") : runtimeType;
     return { category, tier, mcpTarget: `${serverKey}/${operation}` };
   }
+  if (detail.level === "irreversible") return { category, tier, once: true };
+  if (detail.family) return { category, tier, family: detail.family.id };
   const command = String(payload["command"] ?? "");
   const args = Array.isArray(payload["args"]) ? payload["args"].map((arg) => String(arg)) : [];
   if (inlineCodeSnippet(command, args) !== undefined) return { category, tier, inlineCodeBinary: normalizeCommandName(command) };
@@ -91,11 +108,11 @@ export class TurnApprovalGrants {
   private readonly _keys = new Set<string>();
 
   has(scope: ApprovalScope): boolean {
-    return this._keys.has(approvalGrantKey(scope));
+    return !scope.once && this._keys.has(approvalGrantKey(scope));
   }
 
   grant(scope: ApprovalScope): void {
-    this._keys.add(approvalGrantKey(scope));
+    if (!scope.once) this._keys.add(approvalGrantKey(scope));
   }
 
   clear(): void {

@@ -23,16 +23,17 @@ export {
 } from "./mcp-protocol.js";
 export type { McpToolDescriptor, McpToolPolicy, WwwAuthenticateChallenge } from "./mcp-protocol.js";
 export {
-  classifyOperation, classifyCommandPermission, buildDescription, isAllowedCommand, requiresTierConfirmation,
-  normalizeCommandName, validateArgs, DEFAULT_ALLOWED_COMMANDS, resolveConfirmation, resolveShellConfirmation,
-  requiresCodeExecutionConfirmation, resolveCommandForSpawn, externalPathArgs, isReadOnlyCommand,
-  inlineCodeSnippet,
+  classifyOperation, classifyCommandPermission, buildDescription, isAllowedCommand,
+  normalizeCommandName, validateArgs, DEFAULT_ALLOWED_COMMANDS, resolveShellConfirmation,
+  resolveCommandForSpawn, externalPathArgs, inspectCommand, isReadOnlyCommand, inlineCodeSnippet,
 } from "./security.js";
-export type { CommandPolicy, CommandClassification, ShellConfirmationOutcome, CommandAccess, ExternalPathArg } from "./security.js";
+export type { CommandPolicy, CommandClassification, CommandConfirmation, ShellConfirmationOutcome, CommandAccess, ExternalPathArg } from "./security.js";
+export { assessCommand, normalizeCommandRule, PROJECT_ROUTINE_RULE } from "./command-effects.js";
+export type { CommandAssessment, CommandFamily, CommandLevel, CommandPart } from "./command-effects.js";
 export { computeToolchainRoots, isInsideToolchainRoot } from "./toolchain-roots.js";
 export type { ToolchainRoots, ToolchainRootOptions } from "./toolchain-roots.js";
 export {
-  isPhysicallyWithinWorkspace, isWithinWorkspace, normalizeWorkspaceRoot, resolveReadPath, resolveWorkspaceCwd, resolveWorkspacePath,
+  isPhysicallyWithinWorkspace, isProtectedPath, isWithinWorkspace, normalizeWorkspaceRoot, resolveReadPath, resolveWorkspaceCwd, resolveWorkspacePath,
 } from "./path-policy.js";
 export { detectMissingCommand, installHintFor, describeMissingCommand } from "./missing-command.js";
 export type { InstallHint, InstallOption } from "./missing-command.js";

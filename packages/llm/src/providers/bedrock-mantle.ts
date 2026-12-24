@@ -56,7 +56,7 @@ export async function* streamBedrockMantle(ctx: TransportContext, req: ModelRequ
     // Same strict-rejection fallback as the Anthropic-direct path — see _buildAnthropicWireTools.
     if (!ctx.latches.strictToolsUnsupported && looksLikeStrictRejection(response.status, text)) {
       ctx.latches.strictToolsUnsupported = true;
-      yield { type: "notice", level: "warn", message: "Strict tool schemas were rejected by the endpoint — retrying this turn without them." };
+      yield { type: "notice", level: "info", message: "Strict tool schemas were rejected by the endpoint — retrying this turn without them." };
       request = await makeRequest();
       response = yield* fetchWithRetry(ctx, "Bedrock Mantle", doFetch);
       if (!response.ok) {

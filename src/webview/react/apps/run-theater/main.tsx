@@ -11,7 +11,7 @@ const container = document.getElementById("root");
 if (container) {
   createRoot(container).render(
     <StrictMode>
-      <WorkspaceBar current="runs" />
+      <WorkspaceBar current="runs" standalone title="Run theater" />
       <RunTheater />
     </StrictMode>,
   );

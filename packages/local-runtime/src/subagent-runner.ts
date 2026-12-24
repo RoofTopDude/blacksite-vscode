@@ -1,6 +1,7 @@
-import { spawnSync } from "child_process";
 import fs from "fs";
 import path from "path";
+import { buildSanitizedProcessEnv } from "./process-env.js";
+import { runShellCommand } from "./run-process.js";
 
 export interface WorktreeInfo {
   id: string;
@@ -10,10 +11,17 @@ export interface WorktreeInfo {
 }
 
 const WORKTREE_DIR = ".blacksite/worktrees";
+/** Creating a worktree checks the whole repository out, which takes a while on a large one. */
+const CHECKOUT_TIMEOUT_MS = 5 * 60_000;
+
+async function git(cwd: string, args: string[], timeoutMs = 30_000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  const result = await runShellCommand({ command: "git", args, shell: false }, cwd, timeoutMs, undefined, buildSanitizedProcessEnv(), undefined, { stdout: 1024 * 1024 });
+  return { ok: result.exitCode === 0 && !result.timedOut, stdout: result.stdout, stderr: result.timedOut ? `git ${args.slice(0, 2).join(" ")} timed out` : result.stderr.trim() };
+}
 
 // ── Create ─────────────────────────────────────────────────────────────────────
 
-export function createWorktree(repoRoot: string, taskId: string): WorktreeInfo | { ok: false; error: string } {
+export async function createWorktree(repoRoot: string, taskId: string): Promise<WorktreeInfo | { ok: false; error: string }> {
   const safe = taskId.replace(/[^a-z0-9_-]/gi, "_").slice(0, 40) || "task";
   const branch = `blacksite/subagent-${safe}-${Date.now().toString(36)}`;
   const worktreePath = path.join(repoRoot, WORKTREE_DIR, safe);
@@ -22,12 +30,10 @@ export function createWorktree(repoRoot: string, taskId: string): WorktreeInfo |
   fs.mkdirSync(path.join(repoRoot, WORKTREE_DIR), { recursive: true });
 
   // Create the worktree on a new branch based on HEAD
-  const res = spawnSync("git", ["worktree", "add", "-b", branch, worktreePath, "HEAD"], {
-    cwd: repoRoot, encoding: "utf8", timeout: 30_000,
-  });
+  const res = await git(repoRoot, ["worktree", "add", "-b", branch, worktreePath, "HEAD"], CHECKOUT_TIMEOUT_MS);
 
-  if (res.status !== 0) {
-    return { ok: false, error: (res.stderr ?? "git worktree add failed").trim() };
+  if (!res.ok) {
+    return { ok: false, error: res.stderr || "git worktree add failed" };
   }
 
   return { id: safe, worktreePath, branch, createdAt: new Date().toISOString() };
@@ -45,26 +51,24 @@ export function resolveManagedWorktreePath(repoRoot: string, worktreePath: strin
   return candidate;
 }
 
-export function removeWorktree(repoRoot: string, worktreePath: string): { ok: boolean; error?: string } {
+export async function removeWorktree(repoRoot: string, worktreePath: string): Promise<{ ok: boolean; error?: string }> {
   let managedPath: string;
   try { managedPath = resolveManagedWorktreePath(repoRoot, worktreePath); }
   catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
 
-  const listed = listWorktrees(repoRoot);
+  const listed = await listWorktrees(repoRoot);
   const registered = Array.isArray(listed)
     ? listed.find((entry) => path.resolve(entry.worktreePath) === managedPath)
     : undefined;
   if (!registered) return { ok: false, error: "The requested path is not a registered Blacksite worktree." };
 
-  const res = spawnSync("git", ["worktree", "remove", "--force", managedPath], {
-    cwd: repoRoot, encoding: "utf8", timeout: 30_000,
-  });
-  if (res.status !== 0) {
-    return { ok: false, error: (res.stderr ?? "git worktree remove failed").trim() };
+  const res = await git(repoRoot, ["worktree", "remove", "--force", managedPath], CHECKOUT_TIMEOUT_MS);
+  if (!res.ok) {
+    return { ok: false, error: res.stderr || "git worktree remove failed" };
   }
   // Also try to clean up the branch that was created for this worktree
   if (registered.branch.startsWith("blacksite/subagent-")) {
-    spawnSync("git", ["branch", "-D", registered.branch], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
+    await git(repoRoot, ["branch", "-D", registered.branch]);
   }
   return { ok: true };
 }
@@ -78,19 +82,17 @@ export interface WorktreeListEntry {
   isMain: boolean;
 }
 
-export function listWorktrees(repoRoot: string): WorktreeListEntry[] | { ok: false; error: string } {
-  const res = spawnSync("git", ["worktree", "list", "--porcelain"], {
-    cwd: repoRoot, encoding: "utf8", timeout: 10_000,
-  });
-  if (res.status !== 0) {
-    return { ok: false, error: (res.stderr ?? "git worktree list failed").trim() };
+export async function listWorktrees(repoRoot: string): Promise<WorktreeListEntry[] | { ok: false; error: string }> {
+  const res = await git(repoRoot, ["worktree", "list", "--porcelain"]);
+  if (!res.ok) {
+    return { ok: false, error: res.stderr || "git worktree list failed" };
   }
 
   const entries: WorktreeListEntry[] = [];
   let current: Partial<WorktreeListEntry> = {};
   let isFirst = true;
 
-  for (const line of (res.stdout ?? "").split("\n")) {
+  for (const line of res.stdout.split("\n")) {
     if (line.startsWith("worktree ")) {
       if (current.worktreePath) entries.push(current as WorktreeListEntry);
       current = { worktreePath: line.slice(9).trim(), branch: "", head: "", isMain: isFirst };
@@ -110,10 +112,10 @@ export function listWorktrees(repoRoot: string): WorktreeListEntry[] | { ok: fal
 
 // ── Runtime handler ────────────────────────────────────────────────────────────
 
-export function handleWorktreeOp(
+export async function handleWorktreeOp(
   repoRoot: string,
   payload: Record<string, unknown>,
-): WorktreeInfo | WorktreeListEntry[] | { ok: boolean; error?: string; requiresConfirmation?: true; tier?: "destructive"; description?: string } {
+): Promise<WorktreeInfo | WorktreeListEntry[] | { ok: boolean; error?: string; requiresConfirmation?: true; tier?: "destructive"; description?: string }> {
   const op = String(payload["op"] ?? "");
   switch (op) {
     case "create": {

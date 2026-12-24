@@ -11,7 +11,7 @@ const container = document.getElementById("root");
 if (container) {
   createRoot(container).render(
     <StrictMode>
-      <WorkspaceBar current="map" />
+      <WorkspaceBar current="map" standalone title="Map notes" />
       <NotesApp />
     </StrictMode>,
   );

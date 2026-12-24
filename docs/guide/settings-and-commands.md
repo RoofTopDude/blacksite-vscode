@@ -26,13 +26,19 @@ Hooks page, or run **Blacksite: Check Lifecycle Hooks**.
 
 ## Finding your way around
 
-The view switcher at the top of every Blacksite panel lists all workspace views and recent
-places. Its Back button returns to the previous view. Ticket selections and plan phase
+The tabs at the top of the sidebar lead to the main pages. The **◈** mark beside them opens a list
+of every view, grouped into Start, Work and Library, with a line on what each is for, plus your
+recent places. Arrow keys move through it. A new chat also offers the main views
+under **Explore**, and **All views** opens the full list. Ticket selections and plan phase
 expansion survive switching views. Linked tickets, plans, and execution evidence open the
 referenced item directly.
 
-Use **Text → Comfortable** for larger text and controls, or **Compact** for the original density.
-This is the user-level `blacksite.interface.density` setting and applies to all Blacksite panels.
+At the bottom of the **◈** list, **Text → Comfortable** gives larger text and controls, and
+**Compact** the original density. This is the user-level `blacksite.interface.density` setting
+and applies to all Blacksite panels.
+
+Hover over, or tab to, any control to see what it does. In a conversation, an **Execution** card
+shows an icon for each tool the turn used. **Inspect** opens the calls themselves.
 
 In Settings, **Search settings** searches control names and descriptions across all sections.
 Results show their workflow and section; choosing one opens, highlights, and focuses its control.
@@ -70,7 +76,7 @@ them per workspace.
 | --- | --- | --- |
 | `blacksite.permissions.allowedCommands` | `[]` | Extra terminal binaries the agent may run, added to the built-in allowlist. Compared by command name, case-insensitive |
 | `blacksite.permissions.deniedCommands` | `[]` | Binaries the agent may **never** run. Overrides both the allowlist and auto-approve |
-| `blacksite.permissions.autoApprove` | `[]` | Binaries whose network/destructive operations run without a prompt. Populated by choosing "Always allow" on an approval. Workspace entries apply only once confirmed on this machine |
+| `blacksite.permissions.autoApprove` | `[]` | Commands that run without asking: a program (`docker`) or a program and its first arguments (`git push`). Filled in by "Always allow" on an approval; remove entries with **Manage Saved Approvals**. Commands that can't be undone always ask. Workspace entries apply only once confirmed on this machine |
 | `blacksite.permissions.allowEvalFlags` | `false` | ⚠️ Runs inline code (`node -e`, `python -c`, `ruby -e`, …) without asking. By default it always shows an approval prompt with the code, even for programs you always allow. Also permits arguments that make a program launch another one (`find -exec`, `node -r`, …), which are otherwise refused. User settings only |
 | `blacksite.permissions.readToolchains` | `true` | Lets the agent read installed toolchains outside the workspace (`PATH` directories and their installs' library folders) without asking. Anything else outside the workspace always asks |
 | `blacksite.permissions.readableRoots` | `[]` | Extra folders outside the workspace the agent may read without asking. User settings only |
@@ -253,7 +259,6 @@ Every setting here defaults to the previous behaviour. Setting one back to its d
 | `blacksite.orchestration.signals` | `off` | Typed signals about what the host observed: work completed, a check failing, scope growing, two pieces of work colliding, progress stalling, work becoming ready. `observe` journals them under `.blacksite/orchestration/signals/` with what would have been done about each. `act` also lets a running loop re-check its queue the moment a blocker closes, and tells you when a loop that stopped on blocked tickets can continue. Signals never start or resume a loop, create work, close a ticket or change a limit; anything that needs judgment is flagged for you instead |
 | `blacksite.orchestration.claims` | `off` | Short-lived claims on the files a delegated lane is writing, checked at the moment of each write. `observe` records collisions: two lanes writing one file, or a lane overwriting a file another lane changed after it read it. `enforce` refuses those writes and names the other lane. Read-only work is never blocked, your own chat agent is warned rather than refused, and claims end with the lane. With claims on, a lane's shell commands are also checked afterwards for files they changed outside the lane's contract or inside another lane's claims |
 | `blacksite.orchestration.scheduler` | `legacy` | How ticket loops choose what runs next. `shadow` chooses as before and records what the graph-aware scheduler would have chosen. `graph` runs tickets that unblock the most other work and sit on the critical path first, holds back tickets with a dependency cycle or a missing dependency, never starves a ticket, and records why each ticket ran. Needs `blacksite.orchestration.workGraph`; without it, behaves as `legacy` |
-| `blacksite.orchestration.normalizeToolRounds` | `false` | Ignore duration, elapsed-time and observation timestamp metadata in tool results when detecting duplicate rounds (#20). Applies to new chat and delegated sessions. Arguments and text contents remain significant. Set to `false` to restore the original detector; no durable data changes. |
 | `blacksite.orchestration.artifactExchange` | `false` | Typed artifact exchange (#17): lane handoffs and verification verdicts are recorded by the host, and each delegated lane gets a bounded list of prior work on its ticket or plan, by reference, with stale items marked. Set to `false` to stop reads and writes; existing immutable records remain on disk. See [design](../artifact-exchange-design.md). |
 | `blacksite.orchestration.progressSignals` | `off` | Watches chat and delegated sessions for false progress (#20): tests failing the same way despite edits, failure counts that never drop, the same change applied and undone, the same file re-read with nothing new. `observe` reports each in the transcript with its evidence and when it would be a false positive, and in a plan run flags it for the conductor. `nudge` also asks the agent to change approach. Signals are recorded on lane receipts. Set to `off` to stop |
 | `blacksite.orchestration.progressThresholds` | `{}` | When `progressSignals` reports: `repeatedFailure` (default 3 runs), `stagnation` (5 runs), `repeatedEdit` (3 times), `repeatedRead` (4 reads). Out-of-range values use the default |
@@ -261,7 +266,6 @@ Every setting here defaults to the previous behaviour. Setting one back to its d
 | `blacksite.orchestration.verificationReviewer` | `false` | Adds an independent model review, with no tools, to the verification lane. It reads the criteria, the host's evidence and the lane's own claim, and can send work back or hold it, but never pass a failed check. Each review is a billed model call. Set to `false` to verify from host evidence only |
 | `blacksite.orchestration.integrationGate` | `false` | With graph scheduling, holds a ticket whose work contract consumes something another open ticket has said it will produce, until that ticket is verified or closed and what it produced matches what this one pinned (#21). The Loops view says what the ticket waits on. Needs `blacksite.orchestration.workGraph` and the `graph` scheduler. Set to `false` to stop |
 | `blacksite.orchestration.strategicConductor` | `false` | Lets the plan conductor propose a plan change, a delegation, a read-only verification or a block when a step stalls or fails twice (#16). Proposals are shown to you and never applied by the model: a plan change needs your approval, and a block stops the run. Each run has a cap on conductor calls. Set to `false` to return to continue, halt and ask only. |
-| `blacksite.orchestration.explicitQueueStatusGuard` | `false` | Exclude tickets in review, done or cancelled from explicit-ID loop queues. Named open tickets still bypass selection filters. Read on each scheduling pass in legacy and graph modes; ticket closure remains human-only. Set to `false` to restore the original status-blind membership. |
 
 ---
 
@@ -301,7 +305,7 @@ All available from the command palette under the **Blacksite** category.
 | **Set API Key** | Store a provider key in `SecretStorage` |
 | **Check Lifecycle Hooks** | Report whether each configured hook can be found and started, and any mistake in the setting, without running anything |
 | **Show Execution Logs** | Open the execution log for this workspace |
-| **Move Chat to the Right Side Bar** | Move the Chat view to VS Code's secondary side bar |
+| **Move Blacksite to the Right Side Bar** | Move Blacksite to VS Code's secondary side bar |
 
 ### Code
 
@@ -369,6 +373,7 @@ in the command palette.
 
 | Command | What it does |
 | --- | --- |
+| **Manage Saved Approvals** | See and remove the commands and project checks you allowed in advance |
 | **Manage MCP Servers** | Add, edit, enable, or disable MCP servers, choose their tools, and share them across projects |
 | **Import MCP Servers…** | Add servers already set up in VS Code, Claude Code, Claude Desktop, Cursor or Windsurf |
 | **Use MCP Prompt…** | Expand a prompt an MCP server offers and attach it to your next message |

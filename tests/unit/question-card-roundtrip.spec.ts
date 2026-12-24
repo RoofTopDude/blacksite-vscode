@@ -104,11 +104,10 @@ describe("question_card — answers reach the model", () => {
     await collectEvents(session.send("pick a backend"));
 
     const parsed = JSON.parse(resultText(scripted.toolResults, "qc-1")) as {
-      ok: boolean; answers: Array<{ selectedKeys: string[]; selectedLabels: string[] }>;
+      ok: boolean; answers: Array<{ question: string; declined?: boolean; selectedKeys?: string[] }>;
     };
     expect(parsed.ok).toBe(true);
-    expect(parsed.answers[0]!.selectedKeys).toEqual([]);
-    expect(parsed.answers[0]!.selectedLabels).toEqual([]);
+    expect(parsed.answers[0]).toMatchObject({ question: "Which storage backend?", declined: true, meaning: expect.stringContaining("left the decision to you") });
   });
 
   it("surfaces a cancelled question as an error rather than a fabricated answer", async () => {
@@ -159,8 +158,8 @@ describe("question_card — answers reach the model", () => {
     const storedCall = session.history
       .flatMap((message) => Array.isArray(message.content) ? message.content : [])
       .find((block): block is ToolUseBlock => block.type === "tool_use" && block.id === "qc-visual");
-    const storedQuestions = storedCall!.input.questions as Array<{ options: Array<{ preview: { code: string } }> }>;
-    expect(storedQuestions[0]!.options[0]!.preview.code).toBe(authoredCode);
+    const storedQuestions = storedCall!.input.questions as Array<{ options: Array<{ preview: { type: string; content: string } }> }>;
+    expect(storedQuestions[0]!.options[0]!.preview).toMatchObject({ type: "script", content: authoredCode });
     expect(JSON.stringify(storedCall!.input).length).toBeLessThan(10_000);
   });
 

@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { useSyncExternalStore } from "react";
-import { post, onMessage } from "@/lib/bridge";
+import { post, onMessage, readUiState, writeUiState } from "@/lib/bridge";
 
 export type DataTab = "explorer" | "query" | "assistant" | "vectors" | "rag";
 
@@ -87,6 +87,12 @@ export const state: DataState = {
   activeBackend: "exact_local",
   error: "",
 };
+
+/** The query and the tab come back when the Library pane returns to Data; a query is work. */
+state.sql = readUiState("data.query", { sql: "" }).sql;
+state.tab = readUiState("data.tab", { tab: state.tab }).tab;
+function keepSql(sql: string): void { state.sql = sql; writeUiState("data.query", { sql }); }
+function keepTab(tab: DataState["tab"]): void { state.tab = tab; writeUiState("data.tab", { tab }); }
 
 let version = 0;
 const listeners = new Set<() => void>();
@@ -174,9 +180,9 @@ function handleIncoming(msg: any): void {
       state.sidecarMsg = (msg.ok ? "" : "⚠ ") + (msg.message || "");
       break;
     case "load_query":
-      state.sql = msg.sql || "";
+      keepSql(msg.sql || "");
       if (msg.name) state.queryName = msg.name;
-      state.tab = "query";
+      keepTab("query");
       break;
     case "data_error":
       state.error = msg.message || "";
@@ -194,7 +200,7 @@ function formatQueryStatus(result: any): string {
 }
 
 export const actions = {
-  setTab(tab: DataTab): void { state.tab = tab; bump(); if (tab === "vectors") post({ type: "sidecar_status" }); },
+  setTab(tab: DataTab): void { keepTab(tab); bump(); if (tab === "vectors") post({ type: "sidecar_status" }); },
   selectObject(name: string): void {
     state.selectedObject = name;
     state.description = null;
@@ -221,7 +227,7 @@ export const actions = {
   },
   openDrawer(row: any): void { state.drawerRow = row; bump(); },
   closeDrawer(): void { state.drawerRow = null; bump(); },
-  setSql(sql: string): void { state.sql = sql; bump(); },
+  setSql(sql: string): void { keepSql(sql); bump(); },
   setQueryName(name: string): void { state.queryName = name; bump(); },
   runQuery(confirmed: boolean): void {
     const sql = state.sql.trim();
@@ -246,7 +252,7 @@ export const actions = {
     bump();
     post({ type: "assistant_ask", question: q });
   },
-  useSql(sql: string): void { state.sql = sql; state.tab = "query"; bump(); },
+  useSql(sql: string): void { keepSql(sql); keepTab("query"); bump(); },
   setVectorCollection(c: string): void { state.vectorCollection = c; bump(); },
   vectorSearch(text: string): void {
     const t = text.trim();

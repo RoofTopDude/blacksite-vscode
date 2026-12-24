@@ -132,7 +132,9 @@ describe("test execution boundary", () => {
         ok: true,
         requiresConfirmation: true,
         tier: "write",
-        description: expect.stringMatching(/test code.*sanitized environment/i),
+        level: "routine",
+        rule: "@project",
+        description: expect.stringMatching(/run the project's tests/i),
       },
     });
   });
@@ -198,8 +200,8 @@ describe("managed worktree removal", () => {
     expect(() => resolveManagedWorktreePath(root, path.join(root, "..", "other"))).toThrow(/outside/);
   });
 
-  it("requires destructive approval before invoking git", () => {
-    expect(handleWorktreeOp(root, { op: "remove", path: managed })).toMatchObject({
+  it("requires destructive approval before invoking git", async () => {
+    expect(await handleWorktreeOp(root, { op: "remove", path: managed })).toMatchObject({
       ok: true,
       requiresConfirmation: true,
       tier: "destructive",

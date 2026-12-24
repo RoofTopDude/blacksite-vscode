@@ -11,7 +11,7 @@ import type { DiffPreview } from "@/lib/protocol";
 export function ApprovalDiffs({ previews }: { previews: DiffPreview[] }) {
   if (!previews.length) return null;
   return (
-    <div className="mb-2 flex flex-col gap-1" aria-label="Proposed changes">
+    <div className="flex flex-col gap-1" aria-label="Proposed changes">
       {previews.map((preview, index) => <FileDiff key={preview.path} preview={preview} initiallyOpen={index === 0} />)}
     </div>
   );

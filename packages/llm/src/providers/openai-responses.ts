@@ -109,7 +109,7 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
       delete (body as Record<string, unknown>)["service_tier"];
       response = yield* fetchWithRetry(ctx, "OpenAI Responses", doFetch);
     } else if (looksLikePromptCacheRejection(response.status, text) && stripOpenAICacheParams(body)) {
-      yield { type: "notice", level: "warn", message: "This endpoint rejected the prompt-cache parameters — retrying this turn without them." };
+      yield { type: "notice", level: "info", message: "This endpoint rejected the prompt-cache parameters — retrying this turn without them." };
       response = yield* fetchWithRetry(ctx, "OpenAI Responses", doFetch);
     } else {
       throw new Error(`OpenAI Responses ${response.status}: ${text.slice(0, 400)}`);

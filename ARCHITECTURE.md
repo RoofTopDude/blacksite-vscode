@@ -64,10 +64,32 @@ Extracted from it, and the right place to look first:
 | Module | What it owns |
 | --- | --- |
 | `packages/llm/` | Everything that talks to a model provider: see below |
+| `src/agent/contracts.ts` | The session's public types: its events, options and the providers the host hands it |
+| `src/agent/system-prompt.ts` | The cached half of the system prompt. It holds judgement and the facts of the environment; how to use a tool belongs in that tool's description |
+| `src/agent/tool-host.ts`, `tool-handlers.ts` | What a tool call may reach (`ToolHost`), and one handler per tool that the session runs itself |
+| `src/agent/lanes.ts` | Subagent lanes, as the agent's tools see them |
+| `src/context/pressure.ts` | How full the context is between provider reports, and whether another compaction would help |
 | `src/agent/transcript-hygiene.ts` | The attached-context envelope, and the passes that shrink a transcript before it is persisted (image stubs, browser-payload redaction) |
 | `src/agent/tool-output-store.ts` | Caps tool results for the model and serves `tool_output_page` / `tool_output_search` from the context archive |
 | `src/context/` | The context ledger (what each request carries), the tool-result archive, the stable/live layout of attached context, and context reports. Pure apart from the archive's disk tier. See [`docs/context-economy-implementation-plan.md`](docs/context-economy-implementation-plan.md) |
 | `src/tools/definitions.ts` | Every tool's schema and description — the agent's entire advertised surface |
+
+**The chat host.** `src/chat-provider.ts` connects a chat view to a session: it builds the session,
+relays its events, and answers the webview. The parts with a life of their own are separate:
+
+| Module | What it owns |
+| --- | --- |
+| `src/chat/session-slot.ts` | The live session. A settings change during a run marks it stale; the run finishes on the settings it started with. Never set the session to null anywhere else |
+| `src/chat/setting-updates.ts`, `settings-schema.ts` | Which webview messages change which setting, how each value is checked, and the settings' types and defaults |
+| `src/chat/plan-run-controller.ts` | Plan runs: preflight, pausing, step snapshots, isolated copies, the report |
+| `src/chat/attachment-intake.ts` | Files, images, folders and mentions added to a message |
+| `src/run-problem.ts` | Turns a provider's error into the title, sentence and buttons on the error card |
+| `src/shared/questions.ts` | What a `question_card` call means: repairs a loose call, checks it, reads the answer, and words it for the agent. The tool, the card and the editor tab all use it |
+| `src/question-previews.ts`, `src/preview-render.ts` | Build each preview into a document and draw it out of sight in the same kind of sandbox the card uses. If the two sandboxes ever differ, a preview can pass the check and still fail in front of the user |
+| `src/question-panel.ts` | The same questions side by side in an editor tab. Both places share one draft |
+| `src/surface-host.ts` | The one sidebar view. It shows one page at a time, and can open a page in an editor tab. Two views in one container would bring back VS Code's stacked section headings |
+| `src/chat/page-handoff.ts` | What the chat page knew when another page took its place, and every message it has missed since. The next chat page starts from the first and replays the second |
+| `src/webview/react/lib/activity.ts`, `footprint.ts` | The chat's plain-words account of the agent: tool calls as phrases, and which files it has read and changed. The transcript and the status bar both read these |
 
 **The model transport: `packages/llm`.** Every provider request is built and parsed in this
 package, published privately as `@blacksite-agent/llm` (see its
@@ -101,14 +123,28 @@ Tool *schemas* live in `src/tools/definitions.ts`. Tool *execution* is split del
   the workspace, reads may reach installed toolchains or, with approval, elsewhere — see
   `toolchain-roots.ts`), the command
   classifier that sorts operations into read/write/network/destructive tiers, and the argument
-  blocklist that refuses inline-eval vectors. Every process is `spawn`/`execFile` with an argv
+  blocklist that refuses inline-eval vectors. Nothing here may block the extension host, which every
+  other extension shares: processes go through `run-process.ts`, and searches that ripgrep can't
+  serve run in a worker (`search-host.ts`). Every process is `spawn`/`execFile` with an argv
   array, never a command line the model wrote. The one exception is Windows, where a command that
   is not an `.exe` (an `npm.cmd` shim, a batch file) can only start through `cmd.exe`: `planSpawn`
   builds that line itself and quotes each argument.
 - `src/` services — anything needing VS Code APIs or extension state: LSP, diagnostics, the
   Codebase Map, browser automation, the data workbench.
 
-`src/approval-gate.ts` is the user-consent chokepoint for anything write/network/destructive.
+**Approvals.** `command-effects.ts` in the runtime reads a command, including what is inside a shell
+line or a wrapper, and gives it a level. `src/command-policy.ts` and `src/approval-scope.ts` decide
+what an answer covers, and `src/approval-gate.ts` is the one place consent is asked for.
+
+| Level | Example | Outcome |
+| --- | --- | --- |
+| `read`, `local` | `git status`, `mkdir` | Runs |
+| `routine` | the project's own tests, builds, linters | Runs once the project's checks are allowed |
+| `review` | installs, network, unknown programs | Asks, or goes to the reviewer in Auto-approve |
+| `irreversible` | force push, `rm -rf`, publish | Always asks, whatever was allowed before |
+
+A command that can't be fully read is `review` at least. New rules belong in `command-effects.ts`,
+with a case in `tests/unit/command-effects.spec.ts`.
 
 ## Durable state
 
@@ -180,9 +216,9 @@ Honest notes, so nobody assumes the current shape is the intended one:
 
 - **`src/` root is flat** — ~41k lines across ~110 files with no subfoldering, while the
   subsystems above are organized. New code should prefer a directory.
-- **`agent-session.ts` (~6k) and `chat-provider.ts` (~7k) are still large.** The provider
-  streaming moved to `packages/llm`; the tool dispatch chain and the session factory in
-  `ChatProvider` are what an agent-core package would need next.
+- **`agent-session.ts` (~5k) and `chat-provider.ts` (~5k) are still large.** Compaction and context
+  upkeep stay in the session because they share its live state; the session factory in
+  `ChatProvider` is what an agent-core package would need next.
 - **`mcp-panel.ts` is hand-rolled vanilla-JS webview markup**, inconsistent with every other
   surface being React. It escapes its interpolations (`esc()`), but it is the odd one out.
 - **`docs/responsiveness-and-file-size-review.md`** catalogs congestion and performance findings
@@ -196,9 +232,10 @@ npm run build          # vite (webviews) then esbuild (host) → out/
 npm run compile        # tsc --noEmit, extension host
 npm run typecheck:webview
 npm run lint
-npm run test:unit      # ~5k tests, node environment
+npm run test:unit      # ~5.7k tests, node environment
 npm run test:coverage  # same suite with V8 coverage thresholds
-npm run test:browser   # Playwright browser-policy integration
+npm run test:browser   # Playwright, against the built webviews
+node tests/integration/smoke/run.mjs   # opens every surface in a real VS Code
 npm run security       # static scan + dependency advisories
 ```
 

@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "bd219598abb27f81",
+    "bodySha256": "97e834602cc266d1",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -50,7 +50,7 @@
           "question_card",
           "tool_search"
         ],
-        "sha256": "73345adfef5b7ab0"
+        "sha256": "59c51d69a95994f3"
       },
       "stream": true,
       "thinking": {

@@ -22,7 +22,7 @@ import type {
   SubagentProviderMessage,
   SubagentSpawnInput,
   SubagentTraceEntry,
-} from "../agent-session.js";
+} from "../agent/contracts.js";
 
 export type ResolvedSubagentBudget = SubagentBudgetSummary & {
   maxIterations: number;

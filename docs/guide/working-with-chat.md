@@ -29,16 +29,25 @@ The model never touches your machine. It emits a structured request; Blacksite d
 how to honour it. Every safety property in the product lives in step 3, not in the model's
 judgement.
 
-You can watch the whole thing. Each tool call appears in the transcript as it happens, with its
-target and its result. Expand any of them to see the exact input the model sent and the exact output
-it got back.
+You can watch the whole thing. What the agent does between two pieces of its reply is one line, in
+plain words: *Read session.ts and refresh.ts, ran npm test*. Open the line for every step in order,
+with the reasoning behind it, and open a step for the exact input the model sent and the exact output
+it got back. When the reply is finished, its steps fold into a count above it, and the files it
+changed are listed below it, each one a click from its diff.
 
-**Reasoning** appears above the answer as a single collapsed row — how long the agent thought, and
-in how many steps. While it is still working, the row shows the line it is on. Expanding it breaks
-the thinking into the steps it actually happened in, each followed by the tool calls that step
-produced, so you can read the turn as the sequence of decisions it was rather than one block of
-text. Code the agent works through mid-thought is syntax-highlighted, whether or not the block
-carries a language tag.
+### The status bar
+
+The line above the message box always says where things stand.
+
+- **What the agent is doing now**, and to what: *Running npm test*, *Editing refresh.ts in src/auth*,
+  or *Needs you* when it is waiting on an approval or a question. Under it is the newest line of
+  output, or the thought behind the step. Click it to go to that step.
+- **What it has touched**: how many files have changed, by how much, and whether anything has checked
+  them since.
+- **How full the context is.**
+
+Open it for the full list: every file changed and every file read, grouped by folder, with the diff
+or the file one click away, plus what the session has cost.
 
 **Cancel at any time** with the stop button, or **Blacksite: Stop Response**. Cancellation is
 honoured between tool calls, so an in-flight command finishes rather than being killed mid-write.
@@ -136,11 +145,21 @@ When the agent hits a genuine fork — a product decision, an architecture choic
 cannot resolve from the code — it does not guess and it does not bury the question in prose. It
 renders a **question card**: the question, the options, what each one implies, and a recommendation.
 
-For visual choices, options can carry a **sandbox preview** so you compare rendered results rather
-than descriptions.
+A card can ask you to choose one option or several, put things in order, pick a point on a scale, or
+answer in a sentence. When it asks you to choose, **Something else** takes an answer in your own
+words. **Skip** leaves the decision to the agent. The number keys pick an option.
 
-Answering a question card feeds the choice straight back into the loop. This is most common in the
-Plan profile, where resolving forks early is the entire point.
+When a choice can be seen, the agent can draw it on the card: a working mock-up, a diagram, a diff, a
+chart, a palette, an animation, or your project's own component with the change applied. The button
+beside **Skip** opens the options side by side in an editor tab, where there is room for a whole
+page. You can answer in either place.
+
+Previews run in a sandbox with no network access. Each one is tried out of sight first, and one that
+fails goes back to the agent to fix rather than to you. If a preview still can't be drawn, the card
+says so and the question can be answered without it.
+
+Answering feeds the choice straight back into the loop. This is most common in the Plan profile,
+where resolving forks early is the entire point.
 
 Once answered, the card collapses to a single line — the question, and what you chose — so a
 conversation with several decisions in it stays readable. Expand it to see the full question, your
@@ -155,11 +174,10 @@ Two gates stand between the agent and your machine:
 **File edits.** Every edit is shown as a diff before it touches disk. Approve, reject, or open the
 full preview.
 
-**Sensitive commands.** Anything classified as file-write, network, or destructive raises a modal
-prompt with the tool name and the exact operation. You can **Allow** once, **Allow all this turn**
-for operations of the same kind and tier until the turn ends, or **Deny**. Choosing "always allow"
-for a command persists its binary to `blacksite.permissions.autoApprove` so it stops asking in this
-project.
+**Commands.** Reading runs straight away. The project's own tests, builds and linters ask once, and
+**Always run this project's checks** settles them for good. Anything else shows a card with the
+exact command: **Allow** it, **Allow similar this turn**, save an **Always allow** rule, or **Deny**.
+Commands that can't be undone always ask.
 
 [Approvals & Safety](approvals-and-safety.html) covers the classification rules and the allow/deny
 lists in full.
@@ -183,7 +201,7 @@ You can force it early with `/compact` or **Blacksite: Compact Conversation Hist
 before starting a big new task in an old thread: you keep the accumulated understanding, and get
 room to work.
 
-The **Inspector** (ⓘ in the header) shows how full the window currently is.
+The status bar above the message box shows how full the window is. Open it to compact.
 
 ---
 
@@ -337,7 +355,7 @@ editor built on VS Code that leaves it out, Blacksite draws them in the preview 
 
 ## History and durability
 
-Conversations persist. The **history** button in the header (or `/history`) lists past sessions;
+Conversations persist. The **history** button beside the tabs (or `/history`) lists past sessions;
 open one and continue it.
 
 Sessions checkpoint as they go, so a crashed or reloaded window resumes rather than restarting. The

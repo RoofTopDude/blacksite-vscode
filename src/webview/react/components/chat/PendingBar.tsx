@@ -1,145 +1,95 @@
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, LayoutPanelTop } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { actions, useStore } from "@/lib/store";
 import { pendingItemsOf, type PendingItem } from "@/lib/chat-model";
 import { useBrowserGates } from "@/lib/research-store";
-import { ApprovalButtons } from "./ToolLog";
+import { ApprovalButtons } from "./ApprovalButtons";
 import { ApprovalDiffs } from "./ApprovalDiffs";
 import { BrowserProposalBody, BrowserProposalPlaceholder } from "./BrowserApprovals";
-import { hasQuestionPreviewGallery, QuestionSetBody } from "./QuestionCard";
-import { StatusPill, type SignalTone } from "./signal";
+import { QuestionSetBody } from "./QuestionCard";
 
-const TIER_TONE: Record<string, SignalTone> = { destructive: "err", write: "warn", network: "info" };
+/** The one thing worth knowing about the operation before reading it. An ordinary command or edit
+ *  needs no label; a binary nobody recognizes, or something destructive, does. */
+function caution(item: PendingItem): { text: string; tone: string } | null {
+  if (item.unrecognized) return { text: "Unrecognized command", tone: "text-[color:var(--s-warn)]" };
+  if (item.tier === "destructive") return { text: "Destructive", tone: "text-[color:var(--s-err)]" };
+  return null;
+}
 
-/** What kind of operation is being gated — the one signal worth reading before the command
- *  itself. An unrecognized binary's tier is a low-confidence guess, so that takes its place. */
-function ApprovalTier({ item }: { item: PendingItem }) {
-  const label = item.unrecognized ? "unrecognized command" : item.tier.replace(/_/g, "-");
-  if (!label) return null;
-  const tone: SignalTone = item.unrecognized ? "warn" : TIER_TONE[item.tier] ?? "idle";
-  return <StatusPill tone={tone} className="shrink-0 text-2xs">{label}</StatusPill>;
+function Approval({ item }: { item: PendingItem }) {
+  const warning = caution(item);
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div>
+        {/* pre-line: an edit's description is a headline and a line per file, and a sequence's is
+            a line per gated step. */}
+        <div className="flex items-baseline gap-3">
+          <div className="min-w-0 flex-1 whitespace-pre-line text-base font-medium leading-snug text-foreground [overflow-wrap:anywhere]">{item.title}</div>
+          {item.turnId && <button type="button" className="text-action shrink-0" onClick={() => actions.revealToolCall(item.toolCallId)} title="Show this step in the conversation">Details</button>}
+        </div>
+        {(warning || item.rationale) && (
+          <p className="mt-1 text-sm leading-snug text-muted-foreground">
+            {warning && <span className={warning.tone}>{warning.text}{item.rationale ? ". " : ""}</span>}
+            {item.rationale}
+          </p>
+        )}
+        {item.reviewNote && <p className="mt-1 text-sm leading-snug text-muted-foreground">Auto mode asks: {item.reviewNote}</p>}
+      </div>
+      {item.previews && item.previews.length > 0 && <ApprovalDiffs previews={item.previews} />}
+      <ApprovalButtons turnId={item.turnId} toolCallId={item.toolCallId} rule={item.rule} choices={item.choices} />
+    </div>
+  );
+}
+
+function Web({ item }: { item: PendingItem }) {
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div>
+        <div className="text-xs text-muted-foreground">Web access</div>
+        <div className="text-base font-medium leading-snug text-foreground [overflow-wrap:anywhere]">{item.title}</div>
+      </div>
+      {item.proposal ? <BrowserProposalBody key={item.proposal.id} proposal={item.proposal} /> : <BrowserProposalPlaceholder />}
+    </div>
+  );
 }
 
 /**
- * Docked "action needed" bar — always visible above the input box regardless of where
- * the transcript is scrolled, so answering a question or approving a tool never requires
- * hunting through the thread. Mirrors the existing pendingCtx/queuedMessage banner pattern
- * in InputDock. When more than one item is pending (including inside subagent lanes,
- * which are otherwise the most buried case), the oldest is shown expanded with a small
- * "N of M" cycle instead of stacking every item at once.
+ * What the agent needs from you, above the composer wherever the transcript is scrolled: its
+ * questions, approvals and web requests, the oldest first and one at a time.
  */
 export function PendingBar() {
   const store = useStore();
-  // Web approvals arrive on their own ephemeral channel but queue here with everything else,
-  // so "something needs you" is one place and one cycle rather than two competing surfaces.
+  // Web approvals arrive on their own channel but queue here with everything else.
   const items = pendingItemsOf(store.chat, useBrowserGates());
   const [index, setIndex] = useState(0);
-
-  /* Re-anchor to the oldest item whenever the pending set changes size —
-     without this, answering the focused item leaves the cycle pointing at an
-     arbitrary survivor, which reads as the bar "jumping" to a random item. */
+  // Back to the oldest whenever the set changes: answering one would otherwise leave this
+  // pointing at whichever of the others happened to take its place.
   useEffect(() => { setIndex(0); }, [items.length]);
 
   if (items.length === 0) return null;
-  const focused = index % items.length;
-  const item = items[focused]!;
-
+  const at = index % items.length;
+  const item = items[at]!;
+  const from = item.laneLabel;
   return (
-    <div className="fade-in flex max-h-[min(64vh,620px)] flex-col rounded-lg border border-primary/30 bg-primary/[0.08] p-2.5 shadow-sm">
-      <div className="mb-1.5 flex shrink-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="pulse-dot" />
-          <span className="shrink-0 text-2xs font-bold uppercase tracking-[0.07em] text-primary">
-            {item.kind === "question"
-              ? (item.questions && item.questions.length > 1 ? `Questions (${item.questions.length})` : "Question")
-              : item.kind === "browser" ? "Web access" : "Approval needed"}
-          </span>
-          {item.kind === "approval" && <ApprovalTier item={item} />}
-          {item.laneLabel && (
-            <span className="truncate rounded-full bg-white/10 px-1.5 py-0.5 text-2xs text-muted-foreground">
-              in {item.laneLabel}
+    <section className="request step-in" key={item.toolCallId} aria-label="Waiting for you">
+      {(items.length > 1 || from) && (
+        <div className="request-head">
+          {from && <span className="min-w-0 truncate">From {from}</span>}
+          {items.length > 1 && (
+            <span className="ml-auto flex shrink-0 items-center gap-1">
+              <button type="button" onClick={() => setIndex((at - 1 + items.length) % items.length)} className="icon-button size-6" title="Previous request" aria-label="Previous request"><ChevronLeft className="size-3.5" /></button>
+              <span className="tabular-nums">{at + 1} of {items.length}</span>
+              <button type="button" onClick={() => setIndex((at + 1) % items.length)} className="icon-button size-6" title="Next request" aria-label="Next request"><ChevronRight className="size-3.5" /></button>
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {items.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={() => setIndex((focused - 1 + items.length) % items.length)}
-                className="chat-interactive rounded p-0.5 text-muted-foreground hover:text-foreground"
-                title="Previous pending item"
-              >
-                <ChevronLeft className="size-3" />
-              </button>
-              <span className="px-0.5 text-xs tabular-nums text-muted-foreground">{focused + 1} of {items.length}</span>
-              <button
-                type="button"
-                onClick={() => setIndex((focused + 1) % items.length)}
-                className="chat-interactive rounded p-0.5 text-muted-foreground hover:text-foreground"
-                title="Next pending item"
-              >
-                <ChevronRight className="size-3" />
-              </button>
-            </>
-          )}
-          {item.turnId && (
-            <button
-              type="button"
-              onClick={() => actions.revealInThread(item.turnId, item.toolCallId, item.laneId)}
-              className="chat-interactive ml-1 rounded p-0.5 text-muted-foreground hover:text-foreground"
-              title="Show in thread"
-            >
-              <ExternalLink className="size-3" />
-            </button>
-          )}
-        </div>
+      )}
+      {/* Its own scroll region, so a long set of questions never pushes the composer off screen. */}
+      <div className="request-body">
+        {item.kind === "question" && item.questions
+          ? <QuestionSetBody turnId={item.turnId} toolCallId={item.toolCallId} items={item.questions} />
+          : item.kind === "browser" ? <Web item={item} /> : <Approval item={item} />}
       </div>
-
-      {/* Everything below the header scrolls in its own region — capped by the max-h above —
-          so a long question set (many items, or dense per-item context) never grows past the
-          docked bar and pushes its own submit action out of view under the fixed input box. */}
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-        {item.kind === "question" && item.questions ? (
-          hasQuestionPreviewGallery(item.questions) ? (
-            <div className="rounded-md border border-primary/20 bg-black/15 p-2.5">
-              <div className="text-sm font-medium text-foreground">Compare interactive options in the editor</div>
-              <p className="mt-1 text-xs leading-snug text-muted-foreground">
-                This question includes multiple live previews, so its selections are shown side by side in the center panel.
-              </p>
-              <button
-                type="button"
-                onClick={() => actions.openQuestionComparison(item.toolCallId)}
-                className="chat-interactive mt-2 inline-flex items-center gap-1.5 rounded-md border border-primary/35 bg-primary/10 px-2 py-1.5 text-xs font-medium text-primary hover:bg-primary/15"
-              >
-                <LayoutPanelTop className="size-3.5" /> Open comparison
-              </button>
-            </div>
-          ) : <QuestionSetBody turnId={item.turnId} toolCallId={item.toolCallId} items={item.questions} />
-        ) : (
-          <>
-            {/* pre-line: an edit approval's description is a headline plus a per-file summary,
-                and a sequence's is one line per gated step — collapsed, they ran together. */}
-            <div className="mb-2 whitespace-pre-line text-base font-medium leading-snug text-foreground [overflow-wrap:anywhere]">{item.title}</div>
-            {item.kind === "approval" && item.rationale && (
-              <div className="mb-2 flex items-start gap-1.5">
-                <StatusPill tone="info" className="text-2xs">Why</StatusPill>
-                <span className="text-xs leading-snug text-foreground">{item.rationale}</span>
-              </div>
-            )}
-            {item.kind === "approval" && item.previews && item.previews.length > 0 && <ApprovalDiffs previews={item.previews} />}
-            {item.kind === "approval" && item.reviewNote && (
-              <div className="mb-2 flex items-start gap-1.5">
-                <StatusPill tone="warn" className="text-2xs">Auto mode asks</StatusPill>
-                <span className="text-xs leading-snug text-foreground">{item.reviewNote}</span>
-              </div>
-            )}
-            {item.kind === "browser"
-              ? (item.proposal ? <BrowserProposalBody key={item.proposal.id} proposal={item.proposal} /> : <BrowserProposalPlaceholder />)
-              : <ApprovalButtons turnId={item.turnId} toolCallId={item.toolCallId} binary={item.binary} />}
-          </>
-        )}
-      </div>
-    </div>
+    </section>
   );
 }

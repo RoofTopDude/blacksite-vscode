@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Settings2, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { PanelHeader } from "@/components/PanelHeader";
+import { PageActions } from "@/components/PanelHeader";
 import { cn } from "@/lib/utils";
 import { actions, initDataStore, useDataStore, type DataTab } from "./store";
 import { Explorer } from "./Explorer";
@@ -72,43 +71,28 @@ export function DataApp() {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <header className="living-panel-header shrink-0 border-b border-border px-3 pt-2.5">
-        <PanelHeader
-          eyebrow="Workspace"
-          title="Data"
-          sub="Explore, query, and retrieve structured project knowledge."
-          status={{
-            label: available ? `${s.status.engine} · v${s.status.schemaVersion}` : "Unavailable",
-            tone: available ? "ok" : "warn",
-          }}
-          actions={(
-            <Button size="xs" variant="ghost" onClick={() => actions.openSettings("blacksite.data")}>
-              <Settings2 className="size-3" /> Settings
-            </Button>
-          )}
-        />
-        <div className="mt-2 flex flex-wrap gap-0.5">
+      <PageActions status={{
+        label: available ? `${s.status.engine} · v${s.status.schemaVersion}` : "Unavailable",
+        tone: available && s.configuredBackend === s.activeBackend ? "ok" : "warn",
+        title: s.configuredBackend === s.activeBackend ? `Using ${s.activeBackend}` : `Using ${s.activeBackend}; settings ask for ${s.configuredBackend}`,
+      }}>
+        <button
+          type="button"
+          className="workspace-action"
+          aria-label="Data settings"
+          title={`Data settings: ${s.settings.previewPageSize} rows a page, ${s.settings.maxQueryRows} a query, assistant ${s.settings.enableAssistant ? "on" : "off"}`}
+          onClick={() => actions.openSettings("blacksite.data")}
+        >
+          <Settings2 />
+        </button>
+      </PageActions>
+      <div className="shrink-0 overflow-x-auto border-b border-border px-2 py-1.5" style={{ scrollbarWidth: "none" }}>
+        <div className="workspace-segmented" role="tablist" aria-label="Data tools">
           {TABS.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => actions.setTab(t.id)}
-              className={cn("tab-strip-item rounded-t-md px-2.5 py-1.5 text-base", s.tab === t.id && "is-active")}
-            >
-              {t.label}
-            </button>
+            <button key={t.id} type="button" role="tab" aria-selected={s.tab === t.id} onClick={() => actions.setTab(t.id)} className={cn(s.tab === t.id && "is-on")}>{t.label}</button>
           ))}
         </div>
-        <details className="data-configuration py-2">
-          <summary>Data configuration</summary>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-            <span>Preview {s.settings.previewPageSize}/page</span>
-            <span>Query cap {s.settings.maxQueryRows} rows</span>
-            <span>Assistant {s.settings.enableAssistant ? "on" : "off"}</span>
-            <span>Active backend {s.activeBackend}</span>
-            {s.configuredBackend !== s.activeBackend && <span>Configured {s.configuredBackend}</span>}
-          </div>
-        </details>
-      </header>
+      </div>
 
       {!available && s.status?.reason && (
         <div className="fade-in m-3 rounded-lg border border-[color:var(--s-err)]/30 bg-[color:var(--s-err)]/10 p-2.5 text-sm text-foreground">

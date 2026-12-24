@@ -6,11 +6,11 @@
  * grouping, the keyboard, and every field of a ticket being reachable without leaving.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { LayoutGrid, Plus, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { PanelHeader } from "@/components/PanelHeader";
+import { PageActions } from "@/components/PanelHeader";
 import { post } from "@/lib/bridge";
+import { useDraft } from "@/lib/use-draft";
 import { FilterBar } from "./FilterBar";
 import { TicketDetail } from "./TicketDetail";
 import { TicketDialog, QuickFile } from "./TicketDialog";
@@ -22,9 +22,9 @@ import { PRIORITY_ORDER, STATUS_ORDER } from "./types";
 export function TicketsApp() {
   const surface = useTicketSurface("tickets.filters");
   const { state, filters, setFilters, visible, counts, rank, byId, selected, select, cursor } = surface;
-  const [dialog, setDialog] = useState<null | { mode: "create" | "edit"; seed?: Partial<TicketDraft> }>(null);
+  const [dialog, setDialog] = useDraft<null | { mode: "create" | "edit"; seed?: Partial<TicketDraft> }>("tickets.dialog", null);
 
-  const openCreate = useCallback((seed?: Partial<TicketDraft>) => setDialog({ mode: "create", seed }), []);
+  const openCreate = useCallback((seed?: Partial<TicketDraft>) => setDialog({ mode: "create", seed }), [setDialog]);
   const ticket = selected ? byId.get(selected) : undefined;
 
   useTicketKeys(surface, {
@@ -62,27 +62,10 @@ export function TicketsApp() {
         />
       ) : (
         <>
-          <header className="tickets-header living-panel-header shrink-0 border-b border-border px-3 pb-2 pt-2.5">
-            <PanelHeader
-              eyebrow="Work queue"
-              title="Tickets"
-              status={{
-                label: counts.open ? `${counts.open} open` : "Clear",
-                tone: urgent > 0 ? "warn" : counts.open ? "ok" : "idle",
-                pulse: counts.triage > 0,
-              }}
-              actions={
-                <>
-                  <Button size="icon-xs" variant="ghost" title="Open the board" onClick={() => post({ type: "open_board" })}>
-                    <LayoutGrid className="size-3" />
-                  </Button>
-                  <Button size="icon-xs" variant="ghost" title="New ticket (c)" onClick={() => openCreate()}>
-                    <Plus className="size-3.5" />
-                  </Button>
-                </>
-              }
-            />
-          </header>
+          <PageActions status={urgent > 0 ? { label: `${urgent} urgent`, tone: "warn" } : undefined}>
+            <button type="button" className="workspace-action" title="Open the board" aria-label="Open the board" onClick={() => post({ type: "open_board" })}><LayoutGrid /></button>
+            <button type="button" className="workspace-action" title="New ticket (c)" aria-label="New ticket" onClick={() => openCreate()}><Plus /></button>
+          </PageActions>
 
           <FilterBar
             filters={filters}
@@ -139,8 +122,9 @@ export function TicketsApp() {
         </>
       )}
 
-      {dialog && (
+      {dialog && (dialog.mode === "create" || ticket) && (
         <TicketDialog
+          draftKey="tickets.draft"
           mode={dialog.mode}
           ticket={dialog.mode === "edit" ? ticket : undefined}
           plans={state.plans}

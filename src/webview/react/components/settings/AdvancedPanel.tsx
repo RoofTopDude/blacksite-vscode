@@ -34,7 +34,7 @@ export function AdvancedPanel() {
             return (
               <div key={p.id} className="flex items-center gap-2 rounded-md border border-border bg-white/[0.02] px-2 py-1">
                 <span className="flex-1 truncate text-sm text-foreground">{p.label}</span>
-                <span className={cn("rounded-full px-1.5 py-px text-2xs font-semibold", set ? "text-[color:var(--s-ok)]" : "text-muted-foreground")}>{set ? "Set" : "—"}</span>
+                <span className={cn("rounded-[4px] px-1.5 py-px text-2xs font-semibold", set ? "text-[color:var(--s-ok)]" : "text-muted-foreground")}>{set ? "Set" : "—"}</span>
                 <Button size="xs" variant="ghost" onClick={() => actions.setApiKey(p.id)}>{set ? "Change" : "Set"}</Button>
                 {set && <Button size="xs" variant="ghost" onClick={() => actions.clearApiKey(p.id)}>Clear</Button>}
               </div>

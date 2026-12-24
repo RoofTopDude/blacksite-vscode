@@ -1,4 +1,4 @@
-import type { SubagentProfile } from "./chat-provider.js";
+import type { SubagentProfile } from "./chat/settings-schema.js";
 
 export const BUILTIN_SUBAGENT_PROFILES: readonly SubagentProfile[] = [
   {

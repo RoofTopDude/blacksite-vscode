@@ -13,7 +13,7 @@ import {
   PREVIEW_BASE_RULES_WITH_PROJECT,
   buildPreviewBaselineCss,
   buildPreviewDocument,
-  buildPreviewErrorReporter,
+  buildPreviewBoot,
 } from "../../src/shared/preview-baseline.js";
 
 const themed = (name: string) => (name === "--vscode-editor-background" ? " #101014 " : "");
@@ -153,20 +153,20 @@ describe("buildPreviewDocument", () => {
   });
 });
 
-describe("buildPreviewErrorReporter", () => {
+describe("buildPreviewBoot", () => {
   /** The headless renderer has no parent frame to postMessage to, so errors must also be readable
    *  off the page itself or the agent's rehearsal silently reports success on a broken preview. */
   it("records errors on the window as well as posting them to the parent", () => {
-    const reporter = buildPreviewErrorReporter();
-    expect(reporter).toContain("window.__previewErrors");
-    expect(reporter).toContain("parent.postMessage");
+    const boot = buildPreviewBoot();
+    expect(boot).toContain("window.__previewErrors");
+    expect(boot).toContain("parent.postMessage");
   });
 
   it("survives having no parent to post to", () => {
-    expect(buildPreviewErrorReporter()).toMatch(/try\s*\{[\s\S]*parent\.postMessage[\s\S]*\}\s*catch/);
+    expect(buildPreviewBoot()).toMatch(/try\s*\{\s*parent\.postMessage[^}]*\}\s*catch/);
   });
 
   it("covers unhandled rejections, not just synchronous throws", () => {
-    expect(buildPreviewErrorReporter()).toContain("unhandledrejection");
+    expect(buildPreviewBoot()).toContain("unhandledrejection");
   });
 });

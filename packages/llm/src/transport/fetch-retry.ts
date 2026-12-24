@@ -37,7 +37,7 @@ export async function* fetchWithRetry(
       await response.body?.cancel().catch(() => { /* releasing the socket is best-effort */ });
       yield {
         type: "notice",
-        level: "warn",
+        level: "info",
         message: `${label} ${response.status} — retrying in ${formatDelay(delayMs)} (attempt ${attempt + 2}/${policy.maxAttempts})…`,
       };
       await interruptibleSleep(delayMs, ctx.signal);
@@ -47,7 +47,7 @@ export async function* fetchWithRetry(
       const delayMs = computeBackoffMs(attempt, policy, null);
       yield {
         type: "notice",
-        level: "warn",
+        level: "info",
         message: `${label} connection error (${err instanceof Error ? err.message : String(err)}) — retrying in ${formatDelay(delayMs)} (attempt ${attempt + 2}/${policy.maxAttempts})…`,
       };
       await interruptibleSleep(delayMs, ctx.signal);

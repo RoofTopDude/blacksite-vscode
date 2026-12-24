@@ -11,8 +11,9 @@ export function Explorer() {
   const preview = s.preview;
 
   return (
-    <div className="grid flex-1 grid-cols-[180px_1fr] overflow-hidden">
-      <div className="overflow-y-auto border-r border-border p-2">
+    // Side by side needs room for both. In a sidebar the catalogue sits above the rows instead.
+    <div className="grid min-h-0 flex-1 grid-rows-[fit-content(40%)_minmax(0,1fr)] overflow-hidden min-[480px]:grid-cols-[180px_1fr] min-[480px]:grid-rows-1">
+      <div className="overflow-y-auto border-b border-border p-2 min-[480px]:border-b-0 min-[480px]:border-r">
         {!cat ? (
           <div className="p-2 text-sm text-muted-foreground">No catalog.</div>
         ) : cat.groups.map((group: any) => (
@@ -47,7 +48,7 @@ export function Explorer() {
                 <div className="text-sm text-muted-foreground">{desc.rowCount} rows · {desc.columns.length} columns · {desc.indexes.length} index(es)</div>
                 <div className="my-2 flex flex-wrap gap-1">
                   {desc.columns.map((c: any) => (
-                    <span key={c.name} title={`${c.type}${c.notNull ? " NOT NULL" : ""}`} className={`rounded-full border px-2 py-px font-mono text-xs ${c.primaryKey ? "border-primary/50 text-primary" : "border-border bg-white/5 text-muted-foreground"}`}>{c.name}</span>
+                    <span key={c.name} title={`${c.type}${c.notNull ? " NOT NULL" : ""}`} className={`rounded-[4px] border px-2 py-px font-mono text-xs ${c.primaryKey ? "border-primary/50 text-primary" : "border-border bg-white/5 text-muted-foreground"}`}>{c.name}</span>
                   ))}
                 </div>
                 <div className="flex gap-1.5">

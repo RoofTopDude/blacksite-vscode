@@ -737,7 +737,7 @@ export async function extractReadableTextFromBytes(input: {
   }
 
   if (isPdf(input.fileName, input.mimeType)) {
-    return extractPdfTextFromBytes(input.bytes) || null;
+    return (await extractPdfTextFromBytes(input.bytes)) || null;
   }
 
   if (isRtf(input.fileName, input.mimeType)) {

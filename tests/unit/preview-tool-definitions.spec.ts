@@ -1,189 +1,131 @@
 /**
- * The preview-authoring surface the agent actually reads.
+ * What the agent is told about asking a question and showing a choice.
  *
- * The agent cannot use a capability it is not told about, and the whole reason previews came back
- * as sketches is that the tool description advertised a blank canvas. These assertions pin the
- * three affordances that make a preview a prototype — the project's real classes, the real
- * component, and a look at the result — to the schema rather than to a docs page nobody loads.
+ * The agent cannot use what it is not told about, and a preview it finds laborious to write is one
+ * it will not write. These pin the parts that make a selection easy to produce (light preview
+ * types, a worked example, forgiving input) and the parts that keep it honest.
  */
 import { describe, expect, it } from "vitest";
-import { UI_TOOLS, resolveToolDispatch, validateToolInput } from "../../src/tools/definitions.js";
+import { UI_TOOLS, coerceToolInput, resolveToolDispatch, validateToolInput } from "../../src/tools/definitions.js";
+import { PREVIEW_TYPES, QUESTION_KINDS, readQuestions, validateQuestions } from "../../src/shared/questions.js";
 
 const byName = (name: string) => UI_TOOLS.find((tool) => tool.name === name);
 const questionCard = byName("question_card")!;
 const designTokens = byName("ui_design_tokens")!;
 const previewRender = byName("ui_preview_render")!;
 
-const previewSchema = (questionCard.input_schema.properties as Record<string, any>)
-  .questions.items.properties.options.items.properties.preview;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const questionSchema = (questionCard.input_schema.properties as Record<string, any>).questions.items;
+const optionSchema = questionSchema.properties.options.items;
+const previewSchema = optionSchema.properties.preview;
 
-describe("question_card preview schema", () => {
-  it("accepts a mount alongside code", () => {
-    expect(Object.keys(previewSchema.properties)).toEqual(
-      expect.arrayContaining(["html", "code", "resolveFrom", "mount", "height", "expandHint"]),
-    );
+/** The path a real call takes from the model to the card. */
+function received(input: Record<string, unknown>) {
+  const coerced = coerceToolInput("question_card", input);
+  const issues = validateToolInput("question_card", coerced);
+  const questions = readQuestions(coerced);
+  return { issues, questions, invalid: validateQuestions(questions) };
+}
+
+describe("question_card schema", () => {
+  it("needs only a question, and only a label for each option", () => {
+    expect(questionSchema.required).toEqual(["question"]);
+    expect(optionSchema.required).toEqual(["label"]);
   });
 
-  /** Previously `code` was required, which made "render the real component" unexpressible. */
-  it("no longer forces code, so a mount-only preview is valid", () => {
-    expect(previewSchema.required ?? []).not.toContain("code");
+  it("offers every way of answering and every kind of preview the card can draw", () => {
+    expect(questionSchema.properties.kind.enum).toEqual([...QUESTION_KINDS]);
+    expect(previewSchema.properties.type.enum).toEqual([...PREVIEW_TYPES]);
+    for (const kind of QUESTION_KINDS) expect(questionCard.description).toContain(`"${kind}"`);
   });
 
-  it("requires an entry on a mount — there is nothing to render without one", () => {
+  it("explains how to write each kind of preview where the content goes", () => {
+    for (const type of PREVIEW_TYPES) expect(previewSchema.properties.content.description, type).toContain(`- ${type}:`);
+  });
+
+  it("does not force content, so a preview of the real component is valid", () => {
+    expect(previewSchema.required ?? []).not.toContain("content");
     expect(previewSchema.properties.mount.required).toEqual(["entry"]);
+    expect(previewSchema.properties.mount.properties.patch.items.required).toEqual(["file", "find", "replace"]);
+    expect(previewSchema.properties.mount.properties.patch.items.properties.find.description).toMatch(/verbatim/i);
+    expect(previewSchema.properties.mount.description).toMatch(/files on disk are not touched/i);
   });
 
-  it("requires file/find/replace on every patch, so an edit cannot be half-specified", () => {
-    expect(previewSchema.properties.mount.properties.patch.items.required)
-      .toEqual(["file", "find", "replace"]);
-  });
-
-  it("tells the agent the patch is applied in memory, not to the working tree", () => {
-    expect(previewSchema.properties.mount.description).toMatch(/in memory/i);
-    expect(previewSchema.properties.mount.description).toMatch(/never modified|working tree/i);
-  });
-
-  /** A `find` copied approximately fails the build; saying so up front is cheaper than a retry. */
-  it("warns that find must be verbatim", () => {
-    expect(previewSchema.properties.mount.properties.patch.items.properties.find.description)
-      .toMatch(/verbatim/i);
-  });
-
-  it("points the agent at ui_design_tokens before it starts authoring", () => {
-    expect(questionCard.description).toContain("ui_design_tokens");
-  });
-
-  it("points the agent at ui_preview_render before it sends", () => {
-    expect(questionCard.description).toContain("ui_preview_render");
-  });
-
-  it("says the project stylesheet is already loaded, which is the reason not to hand-roll CSS", () => {
-    expect(questionCard.description).toMatch(/compiled stylesheet is already loaded/i);
-  });
-
-  it("still warns against hardcoded hex, which breaks in the other theme", () => {
-    expect(questionCard.description).toMatch(/hardcoded hex/i);
-  });
-
-  it("asks advanced preference questions instead of cosmetic variants", () => {
-    expect(questionCard.description).toMatch(/altitude of the consequential decision/i);
-    expect(questionCard.description).toMatch(/materially different product, experience, visual, and technical consequences/i);
-    expect(questionCard.description).toMatch(/never offer several cosmetic variants/i);
-  });
-
-  it("treats 2D and 3D as first-class render targets with a production quality floor", () => {
-    expect(questionCard.description).toContain("Canvas 2D");
-    expect(questionCard.description).toContain("WebGL/WebGPU");
-    expect(questionCard.description).toMatch(/geometry, camera, lighting, materials, depth, motion/i);
-    expect(questionCard.description).toMatch(/do not lower the proposal's ambition/i);
-  });
-
-  it("requires project grounding instead of applying Blacksite or a generic dashboard aesthetic", () => {
-    expect(questionCard.description).toMatch(/Ground the previews in this project/i);
-    expect(questionCard.description).toMatch(/generic dashboard/i);
-    expect(designTokens.description).toMatch(/never as permission to make an unrelated project look like Blacksite/i);
-  });
-
-  it("gives complex scenes enough comparison-stage height", () => {
-    expect(previewSchema.properties.height.description).toMatch(/420-900/);
-    expect(previewSchema.properties.height.description).toMatch(/respects heights up to 900/i);
-  });
-
-  it("lets authored previews resolve installed imports from the right monorepo package", () => {
-    expect(previewSchema.properties.code.description).toMatch(/package and relative imports are bundled/i);
+  it("lets a preview use installed packages from the right package of a monorepo", () => {
+    expect(previewSchema.properties.content.description).toMatch(/installed packages/i);
     expect(previewSchema.properties.resolveFrom.description).toMatch(/monorepo/i);
   });
 });
 
+describe("question_card description", () => {
+  /* Copying a worked example is the easiest way to a first correct call, so it has to be one. */
+  it("carries an example that is itself a card the user could answer", () => {
+    const source = /For example: (\{[\s\S]*\})\. Every preview/.exec(questionCard.description)?.[1];
+    const example = received(JSON.parse(source!) as Record<string, unknown>);
+    expect(example.issues).toEqual([]);
+    expect(example.invalid).toBeNull();
+    expect(example.questions[0]!.options.map((option) => option.preview?.type)).toEqual(["html", "html"]);
+    expect(example.questions[0]!.options.filter((option) => option.recommended)).toHaveLength(1);
+  });
+
+  it("asks for options that differ in substance, and names the lightest preview that shows it", () => {
+    expect(questionCard.description).toMatch(/differ in substance/i);
+    expect(questionCard.description).toMatch(/lightest type that shows the difference/i);
+  });
+
+  it("says a broken preview comes back to the agent instead of reaching the user", () => {
+    expect(questionCard.description).toMatch(/nothing is shown and you are told why/i);
+  });
+});
+
 describe("ui_design_tokens", () => {
-  it("dispatches to its own runtime type", () => {
-    expect(designTokens.runtimeType).toBe("ui.design_tokens");
-  });
-
-  it("takes no required arguments — the common call is the bare one", () => {
+  it("dispatches to its own runtime type and needs no arguments", () => {
+    expect(resolveToolDispatch("ui_design_tokens")?.runtimeType).toBe("ui.design_tokens");
     expect(designTokens.input_schema.required ?? []).toEqual([]);
-  });
-
-  it("offers a filter, so a specific class can be confirmed rather than assumed absent", () => {
     expect(designTokens.input_schema.properties).toHaveProperty("filter");
   });
 
-  /** Which design system the agent is drawing with changes whether the preview is faithful or
-   *  actively misleading, so the origin has to be explained, not just returned. */
-  it("explains what origin means, including the misleading case", () => {
-    expect(designTokens.description).toMatch(/workspace/);
-    expect(designTokens.description).toMatch(/extension/);
-    expect(designTokens.description).toMatch(/none/);
-  });
-
-  it("warns that guessing class names renders unstyled", () => {
-    expect(designTokens.description).toMatch(/unstyled/i);
+  /** Whose design system it is decides whether a preview is faithful or misleading. */
+  it("explains what each origin means, and that a name it does not list does nothing", () => {
+    for (const origin of ["workspace", "configured", "extension", "none"]) expect(designTokens.description).toContain(`"${origin}"`);
+    expect(designTokens.description).toMatch(/not listed do nothing/i);
+    expect(designTokens.description).toMatch(/loaded into every preview/i);
   });
 });
 
 describe("ui_preview_render", () => {
-  it("dispatches to its own runtime type", () => {
-    expect(previewRender.runtimeType).toBe("ui.preview_render");
+  it("takes the same fields as an option's preview, so the rehearsal matches the real thing", () => {
+    expect(resolveToolDispatch("ui_preview_render")?.runtimeType).toBe("ui.preview_render");
+    expect(Object.keys(previewRender.input_schema.properties)).toEqual(expect.arrayContaining(Object.keys(previewSchema.properties)));
+    expect(previewRender.input_schema.properties).toHaveProperty("settleMs");
   });
 
-  it("takes the same payload as a question_card preview, so the rehearsal matches the real thing", () => {
-    expect(Object.keys(previewRender.input_schema.properties)).toEqual(
-      expect.arrayContaining(["code", "html", "resolveFrom", "mount", "width", "height", "settleMs"]),
-    );
-  });
-
-  it("says what to do when the browser runtime is missing rather than leaving it undefined", () => {
-    expect(previewRender.description).toMatch(/unavailable/i);
-  });
-
-  it("frames rendering as a precondition, not an option", () => {
-    expect(previewRender.description).toMatch(/before/i);
-  });
-
-  it("requires visual inspection and iteration, not merely a successful tool result", () => {
-    expect(previewRender.description).toMatch(/inspect the image rather than merely checking `ok`/i);
-    expect(previewRender.description).toMatch(/visually lazy render is not done/i);
-    expect(previewRender.description).toMatch(/3D geometry\/camera\/lighting\/material readability/i);
-  });
-
-  it("supports the same monorepo import context as the final selection preview", () => {
-    expect(previewRender.input_schema.properties.resolveFrom).toBeDefined();
-    expect((previewRender.input_schema.properties.resolveFrom as any).description).toMatch(/monorepo/i);
+  it("asks for the picture to be looked at, not only for ok", () => {
+    expect(previewRender.description).toMatch(/not only at `ok`/i);
+    expect(previewRender.description).toMatch(/needs a local browser/i);
   });
 });
 
-describe("dispatch and validation", () => {
-  it("resolves both new tools by name", () => {
-    expect(resolveToolDispatch("ui_design_tokens")?.runtimeType).toBe("ui.design_tokens");
-    expect(resolveToolDispatch("ui_preview_render")?.runtimeType).toBe("ui.preview_render");
-  });
-
-  it("accepts a mount-only preview through input validation", () => {
-    const issues = validateToolInput("question_card", {
+describe("a question on its way to the card", () => {
+  it("accepts a component preview with a patch", () => {
+    const { issues, invalid } = received({
       questions: [{
         question: "Which spacing?",
-        options: [{
-          key: "tight",
-          label: "Tight",
-          preview: { mount: { entry: "src/Card.tsx", patch: [{ file: "src/Card.tsx", find: "p-4", replace: "p-2" }] } },
-        }],
+        options: [{ label: "Tight", preview: { type: "component", mount: { entry: "src/Card.tsx", patch: [{ file: "src/Card.tsx", find: "p-4", replace: "p-2" }] } } }],
       }],
     });
     expect(issues).toEqual([]);
+    expect(invalid).toBeNull();
   });
 
-  it("accepts a code-only preview, which non-existent UI still needs", () => {
-    const issues = validateToolInput("question_card", {
-      questions: [{
-        question: "Which layout?",
-        options: [{ key: "a", label: "A", preview: { code: "document.body.textContent='x'" } }],
-      }],
-    });
+  it("still accepts the older `code` preview", () => {
+    const { issues, questions } = received({ questions: [{ question: "Which layout?", options: [{ key: "a", label: "A", preview: { code: "document.body.textContent='x'" } }] }] });
     expect(issues).toEqual([]);
+    expect(questions[0]!.options[0]!.preview).toEqual({ type: "script", content: "document.body.textContent='x'" });
   });
 
-  it("rejects a mount whose entry is missing from the call", () => {
-    const issues = validateToolInput("ui_preview_render", { mount: { export: "Button" } });
-    expect(issues.length).toBeGreaterThan(0);
+  it("refuses a component preview that names no component", () => {
+    expect(received({ questions: [{ question: "Q", options: [{ label: "A", preview: { type: "component" } }] }] }).invalid).toMatch(/mount\.entry/);
+    expect(validateToolInput("ui_preview_render", { mount: { export: "Button" } }).length).toBeGreaterThan(0);
   });
 });

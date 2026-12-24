@@ -3,48 +3,14 @@ import {
   createAssistantTurn,
   createChatState,
   ensureLaneTurn,
-  ensureToolCall,
   finalizeTurn,
   harnessSeamFor,
   restoreConversation,
-  toolGroupsOf,
-  toolRunsOf,
   turnChrome,
 } from "../../src/webview/react/lib/chat-model.js";
 import { stopReasonLabel } from "../../src/webview/react/lib/format.js";
 import { formatCountdown, formatRunDuration, runClockMs, runIsOver, runIsTicking } from "../../src/webview/react/lib/run-format.js";
 import type { PlanRunView } from "../../src/webview/react/lib/protocol.js";
-
-describe("toolRunsOf", () => {
-  it("lists calls in the order they happened, merging only neighbours that share a tool", () => {
-    const state = createChatState();
-    const turn = createAssistantTurn(state, "t1");
-    for (const [id, tool] of [["a", "file_read"], ["b", "file_read"], ["c", "file_edit"], ["d", "file_read"], ["e", "shell_run"], ["f", "shell_run"]] as const) {
-      ensureToolCall(state, turn, { toolCallId: id, toolName: tool, input: {} });
-    }
-    const runs = toolRunsOf(turn);
-    expect(runs.map((run) => `${run.key.split("#")[0]}×${run.calls.length}`)).toEqual(["file_read×2", "file_edit×1", "file_read×1", "shell_run×2"]);
-    // The grouped view still folds the same calls by tool, for people who want that.
-    expect(toolGroupsOf(turn).map((group) => `${group.key}×${group.calls.length}`)).toEqual(["file_read×3", "file_edit×1", "shell_run×2"]);
-  });
-
-  it("gives every run its own key, even for the same tool twice", () => {
-    const state = createChatState();
-    const turn = createAssistantTurn(state, "t1");
-    for (const [id, tool] of [["a", "file_read"], ["b", "file_edit"], ["c", "file_read"]] as const) {
-      ensureToolCall(state, turn, { toolCallId: id, toolName: tool, input: {} });
-    }
-    const keys = toolRunsOf(turn).map((run) => run.key);
-    expect(new Set(keys).size).toBe(keys.length);
-  });
-
-  it("leaves a lane's spawn call to its own tile", () => {
-    const state = createChatState();
-    const turn = createAssistantTurn(state, "t1");
-    ensureToolCall(state, turn, { toolCallId: "a", toolName: "subagent_spawn", input: {} });
-    expect(toolRunsOf(turn)).toEqual([]);
-  });
-});
 
 describe("restored transcripts and the harness", () => {
   it("shows why the agent went on, instead of a user bubble the user never typed", () => {
@@ -88,8 +54,7 @@ describe("lanes and stops", () => {
     finalizeTurn(turn, { status: "complete", stopReason: "paused" });
     const chrome = turnChrome(turn);
     expect(chrome.statusClass).toBe("paused");
-    expect(chrome.statusText).toBe("Paused");
-    expect(chrome.meta).toContain("Paused at the end of a step");
+    expect(chrome.note).toBe("Paused at the end of a step");
     expect(stopReasonLabel("paused")).toBe("paused");
   });
 });

@@ -9,8 +9,8 @@ import {
   withBedrockRollingCacheBreakpoint,
   withRollingCacheBreakpoint,
 } from "@blacksite-agent/llm";
+import { buildStaticSystemPrompt } from "../../src/agent/system-prompt.js";
 import {
-  buildStaticSystemPrompt,
   buildWorkspaceContextBlock,
   buildSystemPrompt,
   type WorkspaceSnapshot,

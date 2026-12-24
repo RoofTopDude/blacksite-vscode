@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 import type { BrowserDispatchScope, BrowserRunner } from "../../src/chromium-runner.js";
-import { renderPreview } from "../../src/preview-render.js";
+import { CARD_PREVIEW_WIDTH, renderPreview } from "../../src/preview-render.js";
 
 interface Call { action: string; payload: Record<string, unknown>; scope?: BrowserDispatchScope }
 
@@ -62,10 +62,10 @@ describe("renderPreview", () => {
     expect(runner.calls[0]).toMatchObject({ action: "set_viewport", payload: { width: 420, height: 300 } });
   });
 
-  it("defaults to the inline chat frame's dimensions", async () => {
+  it("defaults to the width a preview gets on the card", async () => {
     const runner = fakeRunner();
     const result = await renderPreview(runner, { code: "x" }, {});
-    expect(result).toMatchObject({ width: 720, height: 260 });
+    expect(result).toMatchObject({ width: CARD_PREVIEW_WIDTH, height: 320 });
   });
 
   it("clamps absurd dimensions rather than handing them to the browser", async () => {
@@ -137,7 +137,7 @@ describe("renderPreview", () => {
   /** Uncaught exceptions inside the sandbox are the most common thing the agent needs to fix, and
    *  they are invisible in a screenshot of a blank frame. */
   it("reports errors the preview threw while rendering", async () => {
-    const runner = fakeRunner({ evaluate: { ok: true, result: JSON.stringify(["x is not defined"]) } });
+    const runner = fakeRunner({ evaluate: { ok: true, result: JSON.stringify({ errors: ["x is not defined"] }) } });
     const result = await renderPreview(runner, { code: "x()" }, {});
     expect(result.previewErrors).toEqual(["x is not defined"]);
   });
@@ -147,7 +147,7 @@ describe("renderPreview", () => {
   });
 
   it("tolerates a runner that shapes evaluate results as `value`", async () => {
-    const runner = fakeRunner({ evaluate: { ok: true, value: JSON.stringify(["boom"]) } });
+    const runner = fakeRunner({ evaluate: { ok: true, value: JSON.stringify({ errors: ["boom"] }) } });
     expect((await renderPreview(runner, { code: "x" }, {})).previewErrors).toEqual(["boom"]);
   });
 
@@ -171,7 +171,7 @@ describe("renderPreview", () => {
   it("refuses a request with nothing to render", async () => {
     const result = await renderPreview(fakeRunner(), {}, {});
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("provide `code` or `mount`");
+    expect(result.error).toContain("Nothing to render");
   });
 
   /** Build errors are the feedback that makes a mount preview fixable before the user sees it. */
@@ -248,7 +248,7 @@ describe("renderPreview with an isolated document renderer", () => {
       renderDocument: async (request) => {
         requests.push(request);
         served = await fetch(request.url).then((response) => response.text());
-        return { ok: true, dataUrl: "data:image/png;base64,QUJD", inspected: JSON.stringify(["TypeError: boom"]) };
+        return { ok: true, dataUrl: "data:image/png;base64,QUJD", inspected: JSON.stringify({ errors: ["TypeError: boom"], warnings: ["blocked"], blank: false, height: 212 }) };
       },
     };
     const result = await renderPreview(runner, { code: "document.body.textContent = 'isolated'", width: 500, height: 200, settleMs: 0 }, {});
@@ -260,6 +260,8 @@ describe("renderPreview with an isolated document renderer", () => {
       ok: true,
       dataUrl: "data:image/png;base64,QUJD",
       previewErrors: ["TypeError: boom"],
+      previewWarnings: ["blocked"],
+      contentHeight: 212,
       width: 500,
       height: 200,
     });

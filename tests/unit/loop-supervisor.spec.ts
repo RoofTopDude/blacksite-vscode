@@ -109,8 +109,7 @@ describe("LoopSupervisor", () => {
       ticket("D", { status: "done" }), ticket("E", { status: "cancelled" }),
     ]);
     const dispatcher = scriptedDispatcher({});
-    const options = { explicitQueueStatusGuard: () => true };
-    const supervisor = new LoopSupervisor(store, tickets, dispatcher, {}, undefined, undefined, options);
+    const supervisor = new LoopSupervisor(store, tickets, dispatcher);
     const loop = store.create({ title: "explicit drain", queue: { ids: ["A", "B", "C", "D", "E"] } });
     expect(supervisor.previewReady(loop.definition.id).sort()).toEqual(["A", "B"]);
     await runToCompletion(supervisor, loop.definition.id);
@@ -121,26 +120,20 @@ describe("LoopSupervisor", () => {
     store.dispose();
     store = new LoopStore(tmpDir);
     store.ensureInitialized();
-    const restored = new LoopSupervisor(store, tickets, dispatcher, {}, undefined, undefined, options);
+    const restored = new LoopSupervisor(store, tickets, dispatcher);
     expect(restored.previewReady(loop.definition.id)).toEqual([]);
     await runToCompletion(restored, loop.definition.id);
     expect(dispatcher.seen).toHaveLength(2);
     expect(store.get(loop.definition.id)!.definition.status).toBe("drained");
   });
 
-  it("reads the status guard per pass even if graph scheduling is unavailable", () => {
+  it("leaves finished tickets out of a named queue even if graph scheduling is unavailable", () => {
     const tickets = new FakeTickets([ticket("A", { status: "review" })]);
-    let enabled = false;
     const supervisor = new LoopSupervisor(store, tickets, scriptedDispatcher({}), {}, undefined, undefined, {
-      explicitQueueStatusGuard: () => enabled,
       scheduling: () => { throw new Error("graph unavailable"); },
     });
     const loop = store.create({ title: "guard fallback", queue: { ids: ["A"] } });
-    expect(supervisor.previewReady(loop.definition.id)).toEqual(["A"]);
-    enabled = true;
     expect(supervisor.previewReady(loop.definition.id)).toEqual([]);
-    enabled = false;
-    expect(supervisor.previewReady(loop.definition.id)).toEqual(["A"]);
   });
   it("drains a queue and hands every ticket to review rather than closing it", () => {
     // Closure is the user's under user_review. A lane that both did the work and marked it

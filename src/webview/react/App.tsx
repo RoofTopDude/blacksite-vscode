@@ -24,12 +24,12 @@ export function App() {
   return (
     <>
       <div className="request-mode-shell flex min-h-0 flex-1 flex-col" data-request-mode={requestMode}>
-        <Header requestMode={requestMode} />
+        <Header />
         {/* Standing state and off-chat escalation. The approvals themselves live in the chat's
             docked action bar alongside every other pending decision. */}
         <BrowserDelegationBanner />
         <BrowserApprovalJumpBar />
-        {store.view === "chat" && <ChatView />}
+        {store.view === "chat" && <ChatView key={store.pageKey} />}
         {store.view === "history" && <HistoryView />}
         {store.view === "settings" && <SettingsView />}
       </div>

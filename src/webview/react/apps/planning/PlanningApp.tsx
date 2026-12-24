@@ -1,9 +1,9 @@
 import { RelatedWork } from "@/components/WorkspaceBar";
 import { useEffect, useState } from "react";
-import { AlertTriangle, ChevronDown, Plus, RotateCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, Plus, RefreshCw, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { PanelHeader } from "@/components/PanelHeader";
+import { PageActions } from "@/components/PanelHeader";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Markdown } from "@/components/ui/markdown";
 import { TerritoryChips } from "@/components/ui/territory-chips";
@@ -20,6 +20,7 @@ import {
   type Step,
   type TodoRun,
 } from "./types";
+import { Unfold } from "@/components/ui/unfold";
 
 /** Plan documents run to 50,000 characters. The panel expansion is a preview; the "Edit"
  *  button opens the real file in an editor tab, which is where a document that long is
@@ -42,6 +43,11 @@ function PlanMarkdown(
       onOpenFile={(path) => post({ type: "open_phase_file", path })}
     />
   );
+}
+
+/** A step nobody has reached yet is not waiting on anyone, which is what "pending" means elsewhere. */
+function shownStatus(status: string | undefined): string {
+  return !status || status === "pending" ? "not_started" : status;
 }
 
 type DocContentState = { status: "loading" | "loaded" | "error"; body?: string };
@@ -86,14 +92,14 @@ function StepRow(
   const checked = evidence?.checks?.length ?? 0;
   const unverified = evidence?.unverified?.length ?? 0;
   return (
-    <div className="flex items-start justify-between gap-2 rounded-md bg-white/[0.03] px-2 py-1.5">
+    <div className="flex items-start justify-between gap-3 py-0.5">
       <div className="min-w-0">
-        <div className="text-sm text-foreground"><span className="font-mono text-muted-foreground">{idLabel}</span> {primary}</div>
+        <div className="text-sm text-foreground" title={idLabel}>{primary}</div>
         {detail && <PlanMarkdown raw={detail} className="mt-0.5 text-xs text-muted-foreground" />}
         {acceptanceCriteria && (
           <div className="mt-0.5 text-xs text-muted-foreground">
-            <span className="text-xs uppercase tracking-wide opacity-70">Done when:</span>
-            <PlanMarkdown raw={acceptanceCriteria} />
+            Done when:
+            <PlanMarkdown raw={acceptanceCriteria} className="text-xs" />
           </div>
         )}
         <NoteList label="Latest updates" notes={notes} />
@@ -107,11 +113,11 @@ function StepRow(
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {!!maxIterations && (
-          <span className="inline-flex items-center gap-0.5 rounded-full bg-white/10 px-1.5 py-px font-mono text-xs text-muted-foreground" title={`Worth iterating on — up to ${maxIterations} self-review passes`}>
+          <span className="inline-flex items-center gap-0.5 rounded-[4px] bg-white/10 px-1.5 py-px font-mono text-xs text-muted-foreground" title={`Worth iterating on — up to ${maxIterations} self-review passes`}>
             <RotateCw className="size-2.5" aria-hidden="true" />×{maxIterations}
           </span>
         )}
-        <StatusBadge status={status} />
+        <StatusBadge status={shownStatus(status)} />
       </div>
     </div>
   );
@@ -134,8 +140,8 @@ function BlockList({ blocks }: { blocks?: Block[] }) {
   return (
     <div className="flex flex-col gap-1.5">
       {blocks.map((block) => (
-        <div key={block.id} className="rounded-md bg-white/[0.03] px-2 py-1.5">
-          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{block.label || titleCaseKind(block.kind)}</div>
+        <div key={block.id}>
+          <div className="text-xs font-semibold text-muted-foreground">{block.label || titleCaseKind(block.kind)}</div>
           <PlanMarkdown raw={block.body} className="mt-0.5 text-sm text-foreground" />
         </div>
       ))}
@@ -192,7 +198,7 @@ function DocRow(
     <div className="rounded-md bg-white/[0.03] px-2 py-1.5">
       <div className="flex items-center justify-between gap-2">
         <button type="button" onClick={toggle} className="chat-interactive flex min-w-0 flex-1 items-center gap-1.5 text-left">
-          <span className="shrink-0 rounded-full bg-white/10 px-1.5 py-px font-mono text-2xs uppercase tracking-wide text-muted-foreground">{titleCaseKind(doc.kind)}</span>
+          <span className="shrink-0 rounded-[4px] bg-white/10 px-1.5 py-px font-mono text-2xs text-muted-foreground">{titleCaseKind(doc.kind)}</span>
           <span className="truncate text-sm text-foreground">{doc.title}</span>
           <span className="shrink-0 text-2xs text-muted-foreground">{formatBytes(doc.byteSize)}</span>
           {doc.source === "agent" && <span className="shrink-0 text-2xs text-muted-foreground opacity-60">· agent</span>}
@@ -246,11 +252,11 @@ function DocList(
  *  empty) file straight in the editor; Add reference hands off to a native file picker. */
 function DocAddRow({ planId, phaseId }: { planId: string; phaseId?: string }) {
   return (
-    <div className="flex gap-1.5">
-      <Button size="xs" variant="outline" onClick={() => post({ type: "new_plan_doc", planId, phaseId, kind: "notes", title: "New note" })}>
+    <div className="-ml-2 flex gap-1">
+      <Button size="xs" variant="ghost" onClick={() => post({ type: "new_plan_doc", planId, phaseId, kind: "notes", title: "New note" })}>
         <Plus aria-hidden="true" />New note
       </Button>
-      <Button size="xs" variant="outline" onClick={() => post({ type: "add_plan_doc_file", planId, phaseId })}>
+      <Button size="xs" variant="ghost" onClick={() => post({ type: "add_plan_doc_file", planId, phaseId })}>
         <Plus aria-hidden="true" />Add reference
       </Button>
     </div>
@@ -282,7 +288,7 @@ function PhaseExtras({ phase }: { phase: Phase }) {
       {!!phase.dependsOn?.length && (
         <div className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
           <span className="opacity-70">Depends on:</span>
-          {phase.dependsOn.map((id) => <span key={id} className="rounded-full bg-white/10 px-1.5 py-px font-mono">{id}</span>)}
+          {phase.dependsOn.map((id) => <span key={id} className="rounded-[4px] bg-white/10 px-1.5 py-px font-mono">{id}</span>)}
         </div>
       )}
       {!!phase.files?.length && (
@@ -327,7 +333,7 @@ function PhaseExecutionEvidence({ evidence }: { evidence?: PhaseRunEvidence }) {
   return (
     <section className="flex flex-col gap-1.5 rounded-md border border-border/70 bg-black/10 px-2 py-1.5" aria-label="Execution evidence">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Execution evidence</span>
+        <span className="text-xs font-semibold text-muted-foreground">Execution evidence</span>
         {runIds.length > 0 && <span className="text-2xs text-muted-foreground">{runIds.length} linked run{runIds.length === 1 ? "" : "s"}</span>}
         <span className="text-2xs text-[color:var(--s-ok)]">{accepted} accepted observation{accepted === 1 ? "" : "s"}</span>
         <span className={`text-2xs ${anomalies > 0 ? "text-[color:var(--s-warn)]" : "text-muted-foreground"}`}>
@@ -366,7 +372,7 @@ function FileTicketButton({ phaseTitle, files }: { phaseTitle: string; files: st
 
   if (!open) {
     return (
-      <Button size="xs" variant="outline" onClick={() => setOpen(true)} title="File work this phase turned up but shouldn't absorb">
+      <Button size="xs" variant="ghost" onClick={() => setOpen(true)} title="File work this phase turned up but shouldn't absorb">
         <Plus aria-hidden="true" />File as ticket
       </Button>
     );
@@ -467,10 +473,10 @@ function AgentArchiveToggle({ planId, allowed }: { planId: string; allowed: bool
         ? "The agent may archive this plan itself once it's done. Click to take that back."
         : "Archiving is a manual, user-only action for this plan. Click to let the agent archive it itself once finished."}
       onClick={() => post({ type: "set_plan_archive_permission", planId, allow: !allowed })}
-      className="chat-interactive inline-flex items-center gap-1 rounded-full border border-border bg-white/[0.03] px-1.5 py-px text-2xs text-muted-foreground hover:border-primary/40"
+      className="plan-switch"
     >
-      <span className={`size-1.5 rounded-full ${allowed ? "bg-[color:var(--s-ok)]" : "bg-white/20"}`} />
-      Agent may archive
+      <i data-tone={allowed ? "ok" : undefined} aria-hidden="true" />
+      {allowed ? "Agent may archive" : "Only you archive"}
     </button>
   );
 }
@@ -486,7 +492,7 @@ function ExecutionGate({ planId, approved, status }: { planId: string; approved:
   const terminal = status === "completed" || status === "cancelled" || status === "archived";
   if (approved || terminal) return null;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-primary/[0.08] p-2.5 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-2 rounded-lg border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
         <div className="text-sm font-semibold text-foreground">Awaiting your go-ahead</div>
         <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
@@ -525,9 +531,9 @@ function ExecutionToggle({ planId, approved }: { planId: string; approved: boole
         ? "Execution approved — the agent may implement this plan. Click to pause execution."
         : "Execution is paused — the agent won't implement this plan yet. Click to approve."}
       onClick={() => post({ type: "set_plan_execution_approval", planId, approved: !approved })}
-      className="chat-interactive inline-flex items-center gap-1 rounded-full border border-border bg-white/[0.03] px-1.5 py-px text-2xs text-muted-foreground hover:border-primary/40"
+      className="plan-switch"
     >
-      <span className={`size-1.5 rounded-full ${approved ? "bg-[color:var(--s-ok)]" : "bg-[color:var(--s-warn)]"}`} />
+      <i data-tone={approved ? "ok" : "warn"} aria-hidden="true" />
       {approved ? "Execution on" : "Execution paused"}
     </button>
   );
@@ -559,11 +565,10 @@ function PhaseCard(
   }, [active, phase.status]);
   const progress = stepProgress(phase.steps);
   const current = findCurrentStep(phase);
-  const tone = progress.blocked > 0 ? "error" : phase.status === "on_hold" ? "warn" : "primary";
   const bodyId = `plan-phase-${phase.id}`;
 
   return (
-    <section className={`plan-phase ${active ? "is-active" : ""} ${progress.blocked > 0 ? "has-failure" : ""}`}>
+    <section className="plan-phase">
       <button
         type="button"
         className="plan-phase-summary"
@@ -573,22 +578,18 @@ function PhaseCard(
       >
         <span className="plan-phase-index">{index + 1}</span>
         <span className="min-w-0 flex-1 text-left">
-          <span className="flex items-start gap-1.5">
-            <span className="min-w-0 line-clamp-2 text-base font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">{phase.title || phase.id}</span>
-            {active && <span className="plan-phase-current mt-0.5 shrink-0">Current</span>}
-          </span>
-          <span className="line-clamp-1 text-sm text-muted-foreground">{phase.objective || "No objective recorded."}</span>
+          <span className="line-clamp-2 text-sm font-medium leading-snug text-foreground [overflow-wrap:anywhere]" title={phase.id}>{phase.title || phase.id}</span>
+          {phase.objective && <span className={open ? "block text-xs text-muted-foreground" : "line-clamp-1 text-xs text-muted-foreground"}>{phase.objective}</span>}
         </span>
-        <StatusBadge status={phase.status || "pending"} />
+        <span className="plan-phase-status">
+          <StatusBadge status={shownStatus(phase.status)} />
+          {progress.total > 0 && <span aria-label={`${progress.done} of ${progress.total} steps complete`}>{progress.done}/{progress.total}</span>}
+          {progress.blocked > 0 && <span className="text-[color:var(--s-err)]">{progress.blocked} blocked</span>}
+        </span>
         <ChevronDown className={`plan-phase-chevron ${open ? "is-open" : ""}`} aria-hidden="true" />
       </button>
-      <div className="px-2.5 pb-2">
-        <ProgressMeter value={progress.done} total={progress.total} tone={tone} />
-        <div className="mt-1 truncate font-mono text-xs text-muted-foreground">
-          {current ? `Next: ${current.id} ${current.title || current.label || "Untitled step"}` : "No remaining steps."}
-        </div>
-      </div>
-      {open && (
+      {!open && active && current && <div className="truncate pb-2.5 pl-[22px] text-xs text-muted-foreground">Next: {current.title || current.label || "Untitled step"}</div>}
+      <Unfold open={open}>
         <div id={bodyId} className="plan-phase-body">
           <PhaseExtras phase={phase} />
           <PhaseExecutionEvidence evidence={phase.runEvidence} />
@@ -617,7 +618,7 @@ function PhaseCard(
             <FileTicketButton phaseTitle={phase.title} files={phase.files ?? []} />
           </div>
         </div>
-      )}
+      </Unfold>
     </section>
   );
 }
@@ -631,48 +632,32 @@ function PlanCard(
   const steps = phases.flatMap((phase) => phase.steps);
   const progress = stepProgress(steps);
   const activePhase = findActivePhase(plan);
-  const current = activePhase ? findCurrentStep(activePhase) : undefined;
   const tone = progress.blocked > 0 ? "error" : plan.status === "on_hold" ? "warn" : "primary";
   // Grandfathered/older plans arrive without the field; treat only an explicit false as unapproved.
   const approved = plan.executionApproved !== false;
   const terminal = isTerminalPlan(plan.status);
 
   return (
-    <article tabIndex={-1} data-plan-id={plan.id} onFocus={() => writeUiState("planning.focus", { id: plan.id })} className={`plan-card turn-in overflow-hidden rounded-xl border border-border bg-white/[0.03] ${!approved && !terminal ? "is-awaiting-approval" : ""} ${plan.status === "on_hold" ? "is-on-hold" : ""}`}>
-      <div className="flex items-start justify-between gap-2 p-3">
+    <article tabIndex={-1} data-plan-id={plan.id} onFocus={() => writeUiState("planning.focus", { id: plan.id })} className={`plan-card turn-in ${!approved && !terminal ? "is-awaiting-approval" : ""} ${plan.status === "on_hold" ? "is-on-hold" : ""}`}>
+      <div className="plan-card-head flex items-start justify-between gap-2 pb-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-1.5">
-            <span className="min-w-0 line-clamp-2 text-lg font-semibold leading-snug text-foreground [overflow-wrap:anywhere]">{plan.title || plan.id}</span>
-            <StatusBadge status={plan.status || "active"} className="mt-1" />
+            <span className="min-w-0 line-clamp-2 text-base font-semibold leading-snug text-foreground [overflow-wrap:anywhere]" title={plan.id}>{plan.title || plan.id}</span>
+            <StatusBadge status={plan.status || "active"} className="mt-0.5" />
           </div>
-          <div className="mt-0.5 line-clamp-2 text-sm leading-snug text-muted-foreground">
-            {/* A clamped teaser: the inline renderer keeps emphasis and code spans without
-                introducing block elements that line-clamp cannot measure. */}
-            {plan.summary ? <PlanMarkdown raw={plan.summary} variant="inline" /> : "No summary provided."}
-          </div>
+          {/* A clamped teaser: the inline renderer keeps emphasis and code spans without
+              introducing block elements that line-clamp cannot measure. */}
+          {plan.summary && <div className="mt-0.5 line-clamp-2 text-sm leading-snug text-muted-foreground"><PlanMarkdown raw={plan.summary} variant="inline" /></div>}
           <div className="mt-2">
             <ProgressMeter value={progress.done} total={progress.total} tone={tone} />
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <span className="font-mono">{plan.id}</span>
-            <span>{phases.length} phase{phases.length === 1 ? "" : "s"}</span>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {progress.blocked > 0 && <span className="text-[color:var(--s-err)]">{progress.blocked} blocked</span>}
-            {current && <span className="text-foreground">Now: {current.id}</span>}
             {!terminal && <ExecutionToggle planId={plan.id} approved={approved} />}
-            {!terminal && approved && plan.status !== "on_hold" && progress.done < progress.total && (
-              <button
-                type="button"
-                className="chat-interactive inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-1.5 py-px text-2xs font-medium text-primary hover:bg-primary/20"
-                onClick={() => post({ type: "start_plan_run", planId: plan.id })}
-                title="Read the plan for gaps, choose limits, then let the agent work through it unattended."
-              >
-                Run plan…
-              </button>
-            )}
             <AgentArchiveToggle planId={plan.id} allowed={!!plan.agentCanArchive} />
           </div>
-          <div className="mt-2 flex items-center gap-2">
-            <span className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">Spend</span>
+          <div className="mt-2 flex items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Spend</span>
             <Input
               key={plan.budget?.maxUsd ?? "none"}
               type="number"
@@ -682,7 +667,7 @@ function PlanCard(
               placeholder="No ceiling"
               title="Plan spend ceiling in USD; blur the field to save, clear it for no ceiling"
               onBlur={(event) => post({ type: "set_plan_budget", planId: plan.id, maxUsd: event.target.value })}
-              className="h-6 w-24 text-xs"
+              className="h-6 max-w-28 text-xs"
             />
             <span className={`whitespace-nowrap tabular-nums ${plan.budget?.exceeded ? "text-[color:var(--s-err)]" : plan.budget?.warned ? "text-[color:var(--s-warn)]" : "text-muted-foreground"}`}>
               {plan.budget?.partial ? "~" : ""}${(plan.budget?.spentUsd ?? 0).toFixed(2)}
@@ -690,20 +675,25 @@ function PlanCard(
             </span>
           </div>
         </div>
-        <PlanControls status={plan.status} planId={plan.id} />
+        <div className="flex flex-wrap items-center gap-1">
+          {!terminal && approved && plan.status !== "on_hold" && progress.done < progress.total && (
+            <Button size="xs" onClick={() => post({ type: "start_plan_run", planId: plan.id })} title="Read the plan for gaps, choose limits, then let the agent work through it unattended.">Run plan…</Button>
+          )}
+          <PlanControls status={plan.status} planId={plan.id} />
+        </div>
       </div>
       {!approved && !terminal && (
-        <div className="border-t border-border/70 px-2.5 py-2.5">
+        <div className="pb-3">
           <ExecutionGate planId={plan.id} approved={approved} status={plan.status} />
         </div>
       )}
-      <div className="flex flex-col gap-1.5 border-t border-border/70 px-2.5 py-2.5">
+      <div className="flex flex-col gap-2 pb-3">
         <BlockList blocks={plan.blocks} />
         <NoteList notes={plan.notes} />
         <DocList planId={plan.id} docs={plan.docs} content={docContent} onRequestContent={onRequestDocContent} />
         <DocAddRow planId={plan.id} />
       </div>
-      <div className="flex flex-col gap-2 border-t border-border/70 px-2.5 py-2.5">
+      <div className="flex flex-col">
         {phases.map((phase, index) => (
           <PhaseCard
             key={phase.id}
@@ -730,7 +720,7 @@ function ExecutionFocus({ plans, runs }: { plans: Plan[]; runs: TodoRun[] }) {
 
   return (
     <section className="plan-focus" aria-label="Current execution focus">
-      <div className="plan-focus-kicker">Current focus</div>
+      <div className="plan-focus-kicker">Now</div>
       <div className="plan-focus-title">{current?.title || current?.label || activeRun?.name || activePlan?.title || "No active step"}</div>
       <div className="plan-focus-copy">
         {activePlan && activePhase ? `${activePlan.title} · ${activePhase.title}` : activeRun ? `${activeRun.steps.length} task items in this run` : "Choose a plan to continue."}
@@ -785,34 +775,16 @@ export function PlanningApp() {
   const activePlans = doc.plans.filter((plan) => !isTerminalPlan(plan.status));
   const historicalPlans = doc.plans.filter((plan) => isTerminalPlan(plan.status));
 
-  const chips = [
-    `${counts.activePlans} active plan${counts.activePlans === 1 ? "" : "s"}`,
-    `${counts.activeTodos} active run${counts.activeTodos === 1 ? "" : "s"}`,
-    `${counts.totalPlans} total plan${counts.totalPlans === 1 ? "" : "s"}`,
-  ];
+  const active = counts.activePlans + counts.activeTodos;
+  const finishedRuns = doc.todoRuns.some((run) => run.completedAt);
+  // Beside whichever finished work comes first, since that is what it clears.
+  const clearCompleted = <ConfirmButton label="Clear completed" confirmLabel="Confirm clear?" onConfirm={() => post({ type: "clear_completed" })} />;
 
   return (
     <div className="planning-root flex flex-1 flex-col overflow-hidden">
-      <header className="planning-header shrink-0 border-b border-border px-3 py-2.5">
-        <PanelHeader
-          eyebrow="Execution ledger"
-          title="Plans & Task Items"
-          sub="Persistent milestones, approvals, and current agent work."
-          status={{
-            label: counts.activePlans || counts.activeTodos ? `${counts.activePlans + counts.activeTodos} active` : "Ready",
-            tone: counts.activePlans || counts.activeTodos ? "ok" : "idle",
-          }}
-        />
-        <div className="planning-header-actions mt-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="planning-stats flex flex-wrap gap-1">
-            {chips.map((c) => <span key={c} className="rounded-full border border-border bg-white/[0.04] px-2 py-0.5 font-mono text-xs text-muted-foreground">{c}</span>)}
-          </div>
-          <div className="flex shrink-0 gap-1.5">
-            <Button size="xs" variant="outline" onClick={() => post({ type: "refresh" })}>Refresh</Button>
-            <ConfirmButton label="Clear completed" confirmLabel="Confirm clear?" variant="outline" onConfirm={() => post({ type: "clear_completed" })} />
-          </div>
-        </div>
-      </header>
+      <PageActions status={active ? { label: `${active} active`, tone: "ok", title: `${counts.activePlans} active plans and ${counts.activeTodos} active checklists, of ${counts.totalPlans} plans` } : undefined}>
+        <button type="button" className="workspace-action" title="Read the plans again from disk" aria-label="Refresh plans" onClick={() => post({ type: "refresh" })}><RefreshCw /></button>
+      </PageActions>
 
       <main className="planning-content flex-1 overflow-y-auto px-3 py-3">
         <div className="flex flex-col gap-4">
@@ -828,7 +800,7 @@ export function PlanningApp() {
 
           {historicalPlans.length > 0 && (
             <section className="planning-section flex flex-col gap-2">
-              <div className="planning-section-header"><div className="eyebrow">Plan history</div><span>{historicalPlans.length}</span></div>
+              <div className="planning-section-header"><div className="eyebrow">Plan history</div><span>{historicalPlans.length}</span>{clearCompleted}</div>
               {historicalPlans.map((plan) => (
                 <PlanCard key={plan.id} plan={plan} docContent={docContent} onRequestDocContent={requestDocContent} />
               ))}
@@ -836,28 +808,27 @@ export function PlanningApp() {
           )}
 
           <section className="planning-section flex flex-col gap-2">
-            <div className="planning-section-header"><div className="eyebrow">Task items</div><span>{doc.todoRuns.length}</span></div>
+            <div className="planning-section-header"><div className="eyebrow">Task items</div><span>{doc.todoRuns.length}</span>{finishedRuns && historicalPlans.length === 0 && clearCompleted}</div>
             {doc.todoRuns.length === 0 ? (
               <Empty>No task-item runs yet. Tactical checklists appear here while the agent works through a larger step.</Empty>
             ) : doc.todoRuns.map((run) => {
               const progress = stepProgress(run.steps);
               return (
-                <article key={run.id} className="planning-todo-card turn-in overflow-hidden rounded-xl border border-border bg-white/[0.03]">
-                  <div className="flex items-start justify-between gap-2 p-2.5">
+                <article key={run.id} className="planning-todo-card turn-in">
+                  <div className="flex items-start justify-between gap-2 pb-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-base font-semibold text-foreground">{run.name || run.id}</span>
+                        <span className="text-sm font-medium text-foreground" title={run.id}>{run.name || run.id}</span>
                         <StatusBadge status={todoStatus(run)} />
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        <span className="font-mono">{run.id}</span>
+                      <div className="mt-0.5 flex flex-wrap gap-2 text-xs tabular-nums text-muted-foreground">
                         <span>{progress.done}/{run.steps.length} done{progress.blocked ? `, ${progress.blocked} failed` : ""}</span>
-                        <span>{run.phaseId ? `Linked to ${run.phaseId}` : "Standalone run"}</span>
+                        {run.phaseId && <span>for {run.phaseId}</span>}
                       </div>
                     </div>
                     {run.completedAt && <Button size="xs" variant="ghost" onClick={() => post({ type: "archive_todo", todoId: run.id })}>Archive</Button>}
                   </div>
-                  <div className="flex flex-col gap-1.5 px-2.5 pb-2.5">
+                  <div className="flex flex-col gap-1">
                     {run.steps.map((step) => (
                       <StepRow key={step.id} idLabel={step.id} primary={step.label || ""} detail={step.result} status={step.status} />
                     ))}

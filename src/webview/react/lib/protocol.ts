@@ -1,4 +1,6 @@
 import type { BrowserDecision, BrowserDelegation, ResearchPolicy, ResearchUiState } from "../../../browser/approval-types";
+import type { RunProblem } from "../../../run-problem";
+export type { RunProblem, RunProblemAction } from "../../../run-problem";
 /* Typed contract for the webview ↔ extension-host postMessage protocol.
    Mirrors the message types handled in src/chat-provider.ts. Keep in sync. */
 
@@ -313,21 +315,8 @@ export interface SessionRuntime {
   costBudget?: { maxUsd?: number; warningPct: number; hardStop: boolean; warned?: boolean; exceeded?: boolean };
 }
 
-export interface QCardOption {
-  key: string;
-  label?: string;
-  description?: string;
-  /** `mountCss` carries CSS extracted from a mount build's component imports; the host compiles
-   *  `mount` into `code` before the option ever reaches the webview. */
-  preview?: { html?: string; code?: string; mountCss?: string; height?: number; expandHint?: boolean } | null;
-}
-
-export interface QCardQuestion {
-  question: string;
-  options: QCardOption[];
-  context?: string;
-  multiSelect?: boolean;
-}
+import type { QCardQuestion, QuestionAnswer } from "../../../shared/questions";
+export type { QCardOption, QCardPreview, QCardQuestion, QuestionAnswer } from "../../../shared/questions";
 
 export type ApprovalDecision = "allow" | "allow_all" | "allow_always" | "deny";
 
@@ -432,12 +421,16 @@ export type IncomingMessage =
   /** Output of a still-running command, in arrival order. `capped`: the host stopped streaming
    *  this call's output (it ran past the live cap); the final result still carries its tail. */
   | { type: "stream_tool_output"; id: string; toolCallId?: string; chunks?: Array<{ stream: "stdout" | "stderr"; text: string }>; capped?: boolean; laneId?: string }
-  | { type: "stream_approval_pending"; id: string; toolCallId?: string; description?: string; tier?: string; unrecognizedCommand?: boolean; laneId?: string; rationale?: string; browserProposalId?: string; previews?: DiffPreview[] }
+  | { type: "stream_approval_pending"; id: string; toolCallId?: string; description?: string; tier?: string; unrecognizedCommand?: boolean; laneId?: string; rationale?: string; browserProposalId?: string; previews?: DiffPreview[];
+      /** Which answers the card offers (ApprovalChoices in agent-session.ts). */
+      irreversible?: boolean; similar?: string; rule?: string }
   | { type: "stream_approval_result"; id: string; toolCallId?: string; granted?: boolean; decision?: ApprovalDecision; laneId?: string }
   /** Auto mode's decision on a gated call: "allowed" ran it, "escalated" is asking the user next. */
   | { type: "stream_approval_review"; id: string; toolCallId?: string; verdict?: "allowed" | "escalated"; reason?: string; laneId?: string }
   /** blacksite.permissions.approvalMode, as the host reads it (user settings only). */
   | { type: "approval_mode"; mode?: "ask" | "auto" }
+  /** Settings changed while a run was going; it keeps the ones it started with. */
+  | { type: "settings_deferred"; waiting?: boolean }
   /** Assistant turns of the active conversation that can be rewound (see src/rewind.ts). */
   | { type: "rewind_points"; turnIds?: string[] }
   /** A rewind happened. `conversation`: turns from this one on were removed and `text` goes back
@@ -448,12 +441,22 @@ export type IncomingMessage =
    *  See src/preview-assets.ts. */
   | { type: "preview_assets"; projectCss?: string }
   | { type: "stream_question_card"; id: string; toolCallId?: string; questions?: QCardQuestion[]; laneId?: string }
-  | { type: "stream_question_card_resolved"; toolCallId: string; answers: string[][] }
+  | { type: "stream_question_card_resolved"; toolCallId: string; answers: QuestionAnswer[] }
   /** The host is no longer waiting on this question card / approval, so the webview must stop
    *  accepting an answer for it. Sent when a run is cancelled, the conversation is cleared, or
    *  an answer arrives for a gate the host has no record of. */
   | { type: "stream_gate_expired"; kind?: "question" | "approval"; toolCallId: string; reason?: string; laneId?: string }
   | { type: "stream_end"; id: string; stopReason?: string; iterations?: number; laneId?: string }
+  /** Transcript pieces whose drawing never finished last time; shown as plain text. See lib/render-guard.ts. */
+  | { type: "render_quarantine"; keys?: string[] }
+  /** Another page is about to take the chat's place: answer with `page_state`. */
+  | { type: "page_park" }
+  /** The state an earlier page answered with. Everything it missed since follows as usual. */
+  | { type: "page_resume"; state?: string }
+  /** The host has sent what this page starts from, even if that was nothing. */
+  | { type: "page_restored" }
+  /** The host has these render-guard keys on disk; drawing them may start. */
+  | { type: "render_guard_armed"; keys?: string[] }
   /** Where a message sent mid-run stands: queued for the next step, read by the agent, sent as a new
    *  turn because the run ended first, or given back because the run was stopped. */
   | { type: "steer_state"; ids: string[]; state: SteerState }
@@ -461,7 +464,7 @@ export type IncomingMessage =
   /** Show Settings › Project setup, optionally focused on one toolchain or project. */
   | { type: "open_project_setup"; focus?: { toolchain?: string; project?: string } }
   | { type: "stream_subagent_lane_end"; id: string; parentToolCallId?: string; laneId?: string; subRequestId?: string; label?: string; ok?: boolean; answer?: string; error?: string; elapsedMs?: number; stopReason?: string; toolRounds?: number; budget?: any }
-  | { type: "stream_error"; id?: string; message?: string; laneId?: string }
+  | { type: "stream_error"; id?: string; message?: string; problem?: RunProblem; laneId?: string }
   | { type: "clear" }
   | { type: "research_state"; state: ResearchUiState }
   | { type: "settings_data"; settings?: ExtendedSettings; keyStatus?: KeyStatus; models?: ModelInfo[]; memoryStats?: MemoryStats | null; logStats?: LogStats | null }
@@ -481,6 +484,11 @@ export type OutgoingMessage =
   | { type: "set_openai_auth_mode"; mode: "apiKey" | "chatgpt" }
   | { type: "chatgpt_account"; action: "login" | "logout" | "cancel" | "refresh" }
   | { type: "ready" }
+  | { type: "page_state"; state: string }
+  /** Render guard (lib/render-guard.ts): about to draw these, finished drawing these, draw this anyway. */
+  | { type: "render_guard_arm"; keys: string[] }
+  | { type: "render_guard_release"; keys: string[] }
+  | { type: "render_guard_unquarantine"; key: string }
   | { type: "send_message"; payload: { content: string; context?: { text?: string; label?: string } | null; mentions?: string[]; attachments?: string[]; requestMode?: RequestMode } }
   | { type: "project_setup_scan"; focus?: { toolchain?: string; project?: string }; ifIdle?: boolean }
   | { type: "project_setup_preview"; ids: string[] }
@@ -505,7 +513,7 @@ export type OutgoingMessage =
   | { type: "plan_run_report" }
   | { type: "plan_run_show_map" }
   | { type: "plan_run_review_changes"; scope: "run" | "conversation" }
-  | { type: "plan_run_decision"; id: string; outcome: "approve" | "decline" | "answer"; answers?: string[][] }
+  | { type: "plan_run_decision"; id: string; outcome: "approve" | "decline" | "answer"; answers?: QuestionAnswer[] }
   | { type: "plan_run_open_copy" }
   | { type: "compact_conversation" }
   | { type: "open_skills_panel" }
@@ -553,8 +561,10 @@ export type OutgoingMessage =
   | { type: "show_logs" }
   | { type: "export_logs" }
   | { type: "open_settings"; query?: string }
-  | { type: "question_card_answer"; toolCallId: string; questionIndex: number; selectedKeys: string[] }
-  | { type: "open_question_comparison"; toolCallId: string }
+  | { type: "question_card_answer"; toolCallId: string; questionIndex: number; answer: QuestionAnswer }
+  /** A preview came up empty on screen, so the agent can be told what the user did not see. */
+  | { type: "question_preview_problem"; toolCallId: string; questionIndex: number; optionKey?: string; message: string }
+  | { type: "open_question_comparison"; toolCallId: string; drafts?: Array<QuestionAnswer | null> }
   | { type: "approval_decision"; toolCallId: string; decision: ApprovalDecision; command?: string; scope?: "workspace" | "global" }
   | { type: "fetch_models"; provider: ProviderName }
   | { type: "set_api_key"; provider: string }

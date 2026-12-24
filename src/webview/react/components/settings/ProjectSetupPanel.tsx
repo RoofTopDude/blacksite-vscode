@@ -6,6 +6,7 @@ import { actions, useStore } from "@/lib/store";
 import type { ProjectSetupState } from "@/lib/protocol";
 import type { ProjectVerdict, Recommendation, SetupRunStep } from "../../../../toolchains/setup-types";
 import { Note, Segmented } from "./common";
+import { Unfold } from "@/components/ui/unfold";
 
 /* Settings › Project setup: a guided walk from "what do my projects need" to a terminal that
    installs it. Five steps, each answering one question:
@@ -51,7 +52,7 @@ function Stepper({ step, onStep, canReach }: { step: StepId; onStep: (step: Step
               aria-current={step === id ? "step" : undefined}
               onClick={() => onStep(id)}
               className={cn(
-                "rounded-full border px-2 py-0.5 font-medium transition-colors",
+                "rounded-[4px] border px-2 py-0.5 font-medium transition-colors",
                 step === id ? "border-primary/50 bg-primary/15 text-primary" : "border-border text-muted-foreground hover:text-foreground",
                 !reachable && "opacity-40",
               )}
@@ -73,11 +74,11 @@ function ProjectRow({ project }: { project: ProjectVerdict }) {
       <button type="button" className="flex w-full items-center gap-2 px-2 py-1.5 text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
         <StatusIcon kind={project.needsAttention ? "warn" : "ok"} />
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{project.display}</span>
-        {project.inPlay && <span className="rounded-full bg-primary/10 px-1.5 text-2xs text-primary">in use</span>}
+        {project.inPlay && <span className="rounded-[4px] bg-primary/10 px-1.5 text-2xs text-primary">in use</span>}
         <span className="shrink-0 text-2xs text-muted-foreground">{project.toolchains.join(" · ")}</span>
         <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
       </button>
-      {open && (
+      <Unfold open={open}>
         <ul className="space-y-1 border-t border-border px-2 py-1.5">
           {project.items.length === 0 && <li className="text-xs text-muted-foreground">Nothing to check.</li>}
           {project.items.map((item, index) => (
@@ -90,7 +91,7 @@ function ProjectRow({ project }: { project: ProjectVerdict }) {
             </li>
           ))}
         </ul>
-      )}
+      </Unfold>
     </li>
   );
 }
@@ -250,7 +251,7 @@ function ReviewStep({ state, onStart, selectedCount }: { state: ProjectSetupStat
         if (steps.length === 0) return null;
         return (
           <section key={phase}>
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{heading}</h4>
+            <h4 className="text-xs font-semibold text-muted-foreground">{heading}</h4>
             <ol className="mt-1 space-y-1.5">
               {steps.map((step) => {
                 number += 1;

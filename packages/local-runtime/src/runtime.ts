@@ -1,23 +1,25 @@
 import os from "os";
 import fs from "fs";
 import path from "path";
-import { handleShell, ProcessManager, buildEnv, type OutputListener } from "./shell.js";
+import { confirmationReply, handleShell, prepareShell, ProcessManager, buildEnv, type OutputListener } from "./shell.js";
 import {
-  listDirectory, readFile, writeFile, deletePath, createDirectory, glob, searchFiles, copyPath,
+  listDirectory, readFile, writeFile, deletePath, createDirectory, copyPath,
   type ReadAccess, type SearchOutputMode,
 } from "./file-ops.js";
 import { handleGitOp } from "./git.js";
 import { listMcpTools, callMcpTool, listMcpResources, readMcpResource } from "./mcp-client.js";
 import { isToolAllowed, unknownToolError } from "./mcp-protocol.js";
 import {
-  externalPathArgs, resolveCommandForSpawn, resolveShellConfirmation, validateArgs,
+  inspectCommand, resolveCommandForSpawn, resolveShellConfirmation, validateArgs,
   type CommandAccess, type CommandPolicy,
 } from "./security.js";
 import { computeToolchainRoots, type ToolchainRoots } from "./toolchain-roots.js";
 import { runTests, detectFramework } from "./test-harness.js";
 import { handleWorktreeOp } from "./subagent-runner.js";
+import { SearchHost } from "./search-host.js";
 import { handleGithub, handleGitlab, handleJira, handleConfluence, handleSalesforce } from "./service-tools.js";
-import type { McpServer } from "./types.js";
+import { PROJECT_ROUTINE_RULE } from "./command-effects.js";
+import type { ConfirmationRequired, McpServer, ShellPayload } from "./types.js";
 import { isWithinWorkspace, normalizeWorkspaceRoot, resolveWorkspacePath } from "./path-policy.js";
 
 type JsonRpcResponse = { jsonrpc: "2.0"; id: 1; result?: unknown; error?: { code: number; message: string } };
@@ -78,17 +80,29 @@ function validateTestFilter(raw: unknown): string | undefined {
   return filter;
 }
 
+export interface LocalRuntimeOptions {
+  /** The built search worker (out/search-worker.js). Without it searches run on the calling thread. */
+  searchWorkerScript?: string;
+}
+
 export class LocalRuntime {
   readonly processes: ProcessManager;
   readonly workspaceRoot: string;
 
   private policy: CommandPolicy;
   private _toolchains: ToolchainRoots | undefined;
+  private readonly _search: SearchHost;
 
-  constructor(workspaceRoot?: string, policy: CommandPolicy = {}) {
+  constructor(workspaceRoot?: string, policy: CommandPolicy = {}, options: LocalRuntimeOptions = {}) {
+    this._search = new SearchHost(options.searchWorkerScript);
     this.workspaceRoot = normalizeWorkspaceRoot(workspaceRoot ?? os.homedir());
     this.policy = policy;
     this.processes = new ProcessManager(this.workspaceRoot, policy);
+  }
+
+  /** End the threads this runtime started. Processes it started are the ProcessManager's to stop. */
+  dispose(): void {
+    this._search.dispose();
   }
 
   /** Update the user command-permission policy in place (e.g. after a settings change). */
@@ -119,16 +133,43 @@ export class LocalRuntime {
     const workingDirectory = resolvedCwd.ok ? resolvedCwd.cwd : this.workspaceRoot;
     const env = buildEnv();
     const roots = this.toolchainRoots();
-    return {
-      externalPaths: externalPathArgs(command, args, {
-        workspaceRoot: this.workspaceRoot,
-        cwd: workingDirectory,
-        readableRoots: roots.readable,
-        resolvedCommand: resolveCommandForSpawn(command, workingDirectory, this.workspaceRoot, env),
-        env,
-      }),
+    return inspectCommand(command, args, {
+      workspaceRoot: this.workspaceRoot,
+      cwd: workingDirectory,
+      readableRoots: roots.readable,
+      resolvedCommand: resolveCommandForSpawn(command, workingDirectory, this.workspaceRoot, env),
+      env,
       executableDirs: roots.executableDirs,
+    });
+  }
+
+  private _testConfirmation(displayRoot: string): ConfirmationRequired {
+    return {
+      ok: true, requiresConfirmation: true, tier: "write", level: "routine", rule: PROJECT_ROUTINE_RULE,
+      family: { id: "routine", label: "this project's tests, builds and linters" },
+      description: `Run the project's tests in ${displayRoot === "." ? "the workspace folder" : `\`${displayRoot}\``}`,
     };
+  }
+
+  /**
+   * What running this command, process or test run would ask, without running anything. Undefined
+   * when it would not ask (or would be refused). Lets a caller review a batch ahead of time without
+   * reviewing calls that need no review.
+   */
+  confirmationFor(message: { type: string; payload?: Record<string, unknown> }): ConfirmationRequired | undefined {
+    const payload = message.payload ?? {};
+    try {
+      if (message.type === "test.run") {
+        return this.policy.trustProject === true ? undefined
+          : this._testConfirmation(resolveTestPaths(this.workspaceRoot, payload["root"], payload["cwd"]).displayRoot);
+      }
+      if (message.type !== "system.shell" && message.type !== "system.process.start") return undefined;
+      const roots = this.toolchainRoots();
+      const prepared = prepareShell(payload as unknown as ShellPayload, this.workspaceRoot, this.policy, { readableRoots: roots.readable, executableDirs: roots.executableDirs });
+      return "reply" in prepared && prepared.reply.ok ? prepared.reply : undefined;
+    } catch {
+      return undefined; // the call itself reports what is wrong with it
+    }
   }
 
   private readAccess(payload: Record<string, unknown>): ReadAccess {
@@ -138,7 +179,7 @@ export class LocalRuntime {
   async handleMessage(
     message: { type: string; payload?: Record<string, unknown> },
     signal?: AbortSignal,
-    /** Live output of a command while it runs (system.shell); other message types ignore it. */
+    /** Live output while a command, test run or git write is going; other message types ignore it. */
     hooks?: { onOutput?: OutputListener },
   ): Promise<JsonRpcResponse> {
     const payload = message.payload ?? {};
@@ -179,7 +220,7 @@ export class LocalRuntime {
           );
           if (outcome.kind === "denied") { result = { ok: false, error: outcome.error }; break; }
           if (outcome.kind === "confirm") {
-            result = { ok: true, requiresConfirmation: true, tier: outcome.tier, description: outcome.description, unrecognizedCommand: outcome.unrecognizedCommand }; break;
+            result = confirmationReply(outcome); break;
           }
           let record;
           try {
@@ -268,7 +309,7 @@ export class LocalRuntime {
           break;
         }
         case "system.glob":
-          result = glob(
+          result = await this._search.run({ op: "glob", args: [
             this.workspaceRoot,
             String(payload["path"] ?? ""),
             String(payload["pattern"] ?? ""),
@@ -278,10 +319,10 @@ export class LocalRuntime {
               extraExcludes: Array.isArray(payload["extraExcludes"]) ? (payload["extraExcludes"] as unknown[]).map(String) : undefined,
             },
             this.readAccess(payload),
-          );
+          ] }, signal);
           break;
         case "system.search_files":
-          result = searchFiles(this.workspaceRoot, String(payload["path"] ?? ""), String(payload["pattern"] ?? ""), {
+          result = await this._search.run({ op: "search", args: [this.workspaceRoot, String(payload["path"] ?? ""), String(payload["pattern"] ?? ""), {
             caseSensitive: payload["caseSensitive"] as boolean | undefined,
             include: payload["include"] as string | undefined,
             maxResults: payload["maxResults"] as number | undefined,
@@ -291,12 +332,12 @@ export class LocalRuntime {
             maxFileBytes: payload["maxFileBytes"] as number | undefined,
             includeExcluded: payload["includeExcluded"] === true,
             extraExcludes: Array.isArray(payload["extraExcludes"]) ? (payload["extraExcludes"] as unknown[]).map(String) : undefined,
-          }, this.readAccess(payload));
+          }, this.readAccess(payload)] }, signal);
           break;
 
         // ── Git ────────────────────────────────────────────────────────────────
         case "workspace.git":
-          result = handleGitOp(this.workspaceRoot, payload, buildEnv());
+          result = await handleGitOp(this.workspaceRoot, payload, buildEnv(), signal, hooks?.onOutput, this.policy);
           break;
 
         // ── MCP ────────────────────────────────────────────────────────────────
@@ -375,18 +416,15 @@ export class LocalRuntime {
         case "test.run": {
           const testPaths = resolveTestPaths(this.workspaceRoot, payload["root"], payload["cwd"]);
           const filter = validateTestFilter(payload["filter"]);
-          if (payload["confirmed"] !== true) {
-            result = {
-              ok: true,
-              requiresConfirmation: true,
-              tier: "write",
-              description: `Execute project test code under workspace path \`${testPaths.displayRoot}\` with a sanitized environment`,
-            };
+          if (payload["confirmed"] !== true && this.policy.trustProject !== true) {
+            result = this._testConfirmation(testPaths.displayRoot);
             break;
           }
-          result = runTests(
+          result = await runTests(
             testPaths.root,
             {
+              signal,
+              onOutput: hooks?.onOutput,
               filter,
               timeoutMs: payload["timeoutMs"] ? Number(payload["timeoutMs"]) : undefined,
               cwd:       testPaths.cwd,
@@ -402,7 +440,7 @@ export class LocalRuntime {
 
         // ── Git worktrees ──────────────────────────────────────────────────────
         case "worktree.op":
-          result = handleWorktreeOp(this.workspaceRoot, payload);
+          result = await handleWorktreeOp(this.workspaceRoot, payload);
           break;
 
         // ── Service tools (token injected by agent-session before dispatch) ───

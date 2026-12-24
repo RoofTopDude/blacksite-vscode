@@ -3,6 +3,13 @@ import path from "path";
 import type { OperationClassification, OperationTier } from "./types.js";
 import { isWithinWorkspace, normalizeWorkspaceRoot, resolveReadPath } from "./path-policy.js";
 import { isInsideDirectory } from "./toolchain-roots.js";
+import {
+  assessCommand, ruleCovers, suggestRule,
+  type CommandAssessment, type CommandFamily, type CommandLevel, type CommandPart,
+} from "./command-effects.js";
+import { hasExecutablePath, normalizeCommandName } from "./command-name.js";
+
+export { normalizeCommandName };
 
 /**
  * Flags that run a code snippet given on the command line. These are allowed, but always shown
@@ -64,15 +71,6 @@ function argInvokesFlag(arg: string, flag: string, abbreviates: boolean): boolea
   return false;
 }
 
-export function normalizeCommandName(command: string): string {
-  return path.basename(String(command || "")).toLowerCase().replace(/\.(exe|cmd|bat|com)$/i, "");
-}
-
-function hasExecutablePath(command: string): boolean {
-  const raw = String(command ?? "").trim();
-  return path.isAbsolute(raw) || /[/\\]/.test(raw);
-}
-
 function looksLikeUrlOrRemote(arg: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(arg) || /^[\w.-]+@[\w.-]+:/.test(arg);
 }
@@ -97,7 +95,9 @@ function isTrustedExecutablePath(command: string, executableDirs: readonly strin
  *
  * - `allowedCommands` extends the built-in allowlist with extra binaries.
  * - `deniedCommands` hard-blocks binaries; it wins over every allow source.
- * - `autoApprove` runs a binary's network/destructive operations without a prompt.
+ * - `autoApprove` runs matching commands without a prompt. An entry is a program (`docker`) or a
+ *   program and its leading arguments (`git push`). It never covers an irreversible command.
+ * - `trustProject` runs the project's own tests, builds, linters and local commits without a prompt.
  * - `allowEvalFlags` runs inline-eval snippets without the approval prompt they otherwise always
  *   get, and opts out of the argument blocklist (advanced, unsafe).
  * - `readToolchains` (default on) lets tools read installed toolchains outside the workspace.
@@ -107,6 +107,7 @@ export interface CommandPolicy {
   allowedCommands?: string[];
   deniedCommands?: string[];
   autoApprove?: string[];
+  trustProject?: boolean;
   allowEvalFlags?: boolean;
   readToolchains?: boolean;
   readableRoots?: string[];
@@ -178,6 +179,8 @@ export function validateArgs(
 export interface CommandAccess {
   externalPaths?: readonly ExternalPathArg[];
   executableDirs?: readonly string[];
+  /** What the command does. Computed here when absent, without knowledge of the project. */
+  assessment?: CommandAssessment;
 }
 
 /** A command argument that names a path outside the workspace. */
@@ -187,6 +190,31 @@ export interface ExternalPathArg {
   path: string;
   /** Inside an installed toolchain (see toolchain-roots.ts) rather than arbitrary outside data. */
   toolchain: boolean;
+  /** The part of a compound command that names it. */
+  part?: CommandPart;
+}
+
+/** Judge a command where it will run: what it does, and every place outside the workspace it names —
+ *  including those named inside a `bash -lc "…"` line. */
+export function inspectCommand(
+  command: string,
+  args: string[],
+  options: {
+    workspaceRoot: string;
+    cwd: string;
+    readableRoots?: readonly string[];
+    executableDirs?: readonly string[];
+    resolvedCommand?: string;
+    env?: NodeJS.ProcessEnv;
+  },
+): CommandAccess {
+  const assessment = assessCommand(command, args, {
+    cwd: options.cwd, workspaceRoot: options.workspaceRoot,
+    isInstalledTool: (candidate) => isTrustedExecutablePath(candidate, options.executableDirs),
+  });
+  const externalPaths = assessment.parts.flatMap((part) => externalPathArgs(part.base, part.args, { ...options, cwd: part.cwd })
+    .map((entry) => ({ ...entry, part })));
+  return { externalPaths, executableDirs: options.executableDirs, assessment };
 }
 
 /**
@@ -234,7 +262,8 @@ export function externalPathArgs(
   const cwd = path.resolve(options.cwd || root);
   const external: ExternalPathArg[] = [];
   for (const rawArg of args) {
-    const arg = String(rawArg);
+    // `--file=/etc/passwd` names a path as plainly as `/etc/passwd` does.
+    const arg = String(rawArg).replace(/^--?[\w-]+=(?=[A-Za-z]:[\\/]|[\\/]|(?:.*[\\/])?\.\.(?:[\\/]|$))/, "");
     if (!arg || arg.startsWith("-") || !(/[/\\]/.test(arg) || arg === "..") || looksLikeUrlOrRemote(arg)) continue;
     if (platform === "win32" && isWindowsSwitch(arg, base, options.resolvedCommand, env)) continue;
     const resolution = resolveReadPath(root, path.isAbsolute(arg) ? arg : path.resolve(cwd, arg), {
@@ -246,81 +275,9 @@ export function externalPathArgs(
   return external;
 }
 
-const DESTRUCTIVE_BINARIES = new Set(["rm", "rmdir", "del", "rd", "erase", "dd", "shred", "truncate"]);
-const NETWORK_BINARIES = new Set(["curl", "wget", "ssh", "scp", "sftp", "rsync", "ftp", "telnet", "nc", "ncat"]);
-/** Harmless, side-effect-free utilities that never warrant an approval prompt. `timeout` is
- *  deliberately absent — see {@link isPureTimeoutWait}. */
-const READ_BINARIES = new Set(["sleep", "true", "false", "which", "where", "echo", "pwd"]);
-
-/**
- * `timeout` names two different programs. On Windows it only waits (`timeout /t 5`), but the
- * GNU/BSD `timeout DURATION COMMAND…` *runs COMMAND* — `timeout 5 bash -c "…"` is an arbitrary
- * command. Treating the binary as a harmless wait let exactly that skip every prompt and the
- * inline-eval blocklist on Linux and macOS. Only an invocation made purely of wait syntax
- * (switches and durations, no command operand) is side-effect-free.
- */
-function isPureTimeoutWait(args: string[]): boolean {
-  return args.every((arg) => /^(?:\/t|\/nobreak|\d+(?:\.\d+)?[smhd]?)$/i.test(arg));
-}
-
-const NETWORK_SUBCOMMANDS: Record<string, Set<string>> = {
-  pip: new Set(["install", "download", "wheel"]),
-  pip3: new Set(["install", "download", "wheel"]),
-  poetry: new Set(["add", "install", "update", "publish"]),
-  uv: new Set(["add", "pip", "sync", "install"]),
-  cargo: new Set(["add", "install", "publish", "update"]),
-  go: new Set(["get", "install"]),
-  yarn: new Set(["add", "install"]),
-  npm: new Set(["install", "add", "ci"]),
-  pnpm: new Set(["install", "add", "ci"]),
-  docker: new Set(["pull", "push"]),
-  helm: new Set(["install", "upgrade", "pull"]),
-};
-
-const DESTRUCTIVE_SUBCOMMANDS: Record<string, Set<string>> = {
-  docker: new Set(["rm", "rmi", "prune", "system"]),
-  kubectl: new Set(["delete"]),
-  terraform: new Set(["destroy", "apply"]),
-};
-
-export function classifyOperation(command: string, args: string[]): OperationClassification {
-  const base = normalizeCommandName(command);
-  const list = args.map((a) => String(a));
-  const first = list[0] ?? "";
-  const flags = list.filter((a) => a.startsWith("-"));
-  const hasForce = flags.some((f) => f === "--force" || f === "-f" || f.startsWith("--force-with-lease"));
-  const hasHard = flags.includes("--hard");
-
-  if (DESTRUCTIVE_BINARIES.has(base)) return { tier: "destructive" };
-  if (NETWORK_BINARIES.has(base)) return { tier: "network" };
-  if (READ_BINARIES.has(base)) return { tier: "read" };
-  if (base === "timeout") return { tier: isPureTimeoutWait(list) ? "read" : "write" };
-
-  if (base === "git") {
-    if (first === "push") return { tier: hasForce ? "destructive" : "network" };
-    if (["fetch", "pull", "clone"].includes(first)) return { tier: "network" };
-    if (first === "remote" && (list[1] === "add" || list[1] === "set-url")) return { tier: "network" };
-    if (first === "reset" && hasHard) return { tier: "destructive" };
-    if (first === "clean") return { tier: "destructive" };
-    if (first === "branch" && (flags.includes("-D") || flags.includes("--delete"))) return { tier: "destructive" };
-    if (["status", "log", "diff", "show", "branch", "stash", "remote"].includes(first)) return { tier: "read" };
-    return { tier: "write" };
-  }
-  if (base === "npm" || base === "pnpm") {
-    if (["install", "i", "add", "ci"].includes(first)) return { tier: "network" };
-    if (["list", "ls"].includes(first)) return { tier: "read" };
-    return { tier: "write" };
-  }
-  if (base === "npx") return { tier: "network" };
-  if (["node", "python", "python3", "py", "pytest"].includes(base)) {
-    if (flags.includes("--version") || flags.includes("-V")) return { tier: "read" };
-    return { tier: "write" };
-  }
-
-  if (DESTRUCTIVE_SUBCOMMANDS[base]?.has(first)) return { tier: "destructive" };
-  if (NETWORK_SUBCOMMANDS[base]?.has(first)) return { tier: "network" };
-
-  return { tier: "write" };
+/** How far a command reaches, for callers that need only that (see command-effects.ts). */
+export function classifyOperation(command: string, args: string[], cwd?: string, workspaceRoot?: string): OperationClassification {
+  return { tier: assessCommand(command, args, { cwd, workspaceRoot }).tier };
 }
 
 function quoteArg(arg: string): string {
@@ -333,39 +290,16 @@ export function buildDescription(
   unrecognized = false,
   access: CommandAccess = {},
 ): string {
-  const base = normalizeCommandName(command);
   const list = args.map((a) => String(a));
-  const displayCommand = hasExecutablePath(command) ? String(command).trim() : base;
+  const displayCommand = hasExecutablePath(command) ? String(command).trim() : normalizeCommandName(command);
   const display = [displayCommand, ...list.map(quoteArg)].join(" ");
-  const { tier } = classifyOperation(command, list);
-  const first = list[0] ?? "";
-  const hasForce = list.some((a) => a === "--force" || a === "-f" || a.startsWith("--force-with-lease"));
-
-  let effect = "";
-  if (base === "git") {
-    if (first === "push") effect = hasForce ? "force-pushes commits to remote, overwriting history" : "pushes local commits to the remote";
-    else if (first === "fetch") effect = "downloads objects and refs from the remote";
-    else if (first === "pull") effect = "fetches and integrates remote changes";
-    else if (first === "clone") effect = "clones a remote repository";
-    else if (first === "reset") effect = "resets the working tree, discarding changes";
-    else if (first === "clean") effect = "permanently deletes untracked files";
-  } else if (["npm", "pnpm"].includes(base) && ["install", "i", "add", "ci"].includes(first)) {
-    effect = "installs dependencies from the network";
-  } else if (base === "npx") {
-    effect = "downloads and executes a package from the network";
-  } else if (DESTRUCTIVE_BINARIES.has(base)) {
-    effect = "permanently deletes or overwrites files";
-  }
-
-  if (requiresCodeExecutionConfirmation(command, list, access.executableDirs)) {
-    effect = effect
-      ? `${effect}; may execute project, plugin, hook, or nested command code`
-      : "may execute project, plugin, hook, or nested command code";
-  }
+  const assessment = access.assessment ?? assessCommand(command, list);
+  const { tier } = assessment;
+  let effect = assessment.effect ?? "";
 
   // Name every outside location, marking arbitrary data apart from installed toolchains, so the
   // prompt says exactly what the command can reach beyond the project.
-  const external = access.externalPaths ?? [];
+  const external = [...new Map((access.externalPaths ?? []).map((entry) => [entry.path, entry])).values()];
   if (external.length > 0) {
     const shown = external.slice(0, 4).map((entry) => `${entry.path}${entry.toolchain ? " (installed toolchain)" : ""}`);
     const more = external.length > shown.length ? ` and ${external.length - shown.length} more` : "";
@@ -376,9 +310,9 @@ export function buildDescription(
   // destructive/network pattern (e.g. "rm", which isn't on the default allowlist)
   // still surfaces both facts instead of losing the "unrecognized" framing.
   if (unrecognized) {
-    effect = effect
-      ? `unrecognized binary, not on the allowed list; ${effect}`
-      : "unrecognized binary, not on the built-in or configured allowed list";
+    const names = [...new Set(assessment.parts.filter((part) => part.unknown && !part.projectTool).map((part) => `\`${part.base}\``))];
+    const which = names.length > 1 ? `unrecognized programs ${names.slice(0, 4).join(", ")}` : names.length ? `unrecognized program ${names[0]}` : "unrecognized program";
+    effect = effect ? `${which}; ${effect}` : which;
   }
 
   return `Run \`${display}\`${effect ? ` — ${effect}` : ""} (${tier} operation)`;
@@ -452,125 +386,44 @@ export function isAllowedCommand(
   return classifyCommandPermission(command, extraAllowed, allowedSet, policy) === "allowed";
 }
 
-export function requiresTierConfirmation(tier: OperationTier): boolean {
-  return tier === "network" || tier === "destructive";
+/**
+ * True only for a command that cannot change anything, whatever else is true of it. Stricter than
+ * "runs without asking", which also covers file operations inside the project. Plan mode relies on it.
+ */
+export function isReadOnlyCommand(command: string, args: string[], cwd?: string, workspaceRoot?: string): boolean {
+  return !hasExecutablePath(command) && assessCommand(command, args, { cwd, workspaceRoot }).level === "read";
 }
 
-/** Direct file operations whose write-tier behavior does not execute project or nested code. */
-const DIRECT_WRITE_BINARIES = new Set([
-  "mkdir", "cp", "mv", "touch", "chmod", "ln",
-]);
-
-const SIMPLE_INSPECTION_BINARIES = new Set([
-  "sleep", "true", "false", "which", "where", "echo", "pwd",
-  "ls", "dir", "cat", "grep", "rg", "ag", "sort", "uniq", "head", "tail", "diff",
-  "stat", "du", "df", "wc", "cut", "tr", "nl", "comm", "paste", "column", "fold",
-  "basename", "dirname", "realpath", "readlink", "jq", "yq", "seq", "printf", "expr",
-  "date", "cal", "test", "tac", "rev", "tree", "file",
-]);
-
-/**
- * Inspection binaries that cannot write anywhere whatever their arguments — the only ones that
- * may look into an installed toolchain without asking. Deliberately narrower than
- * SIMPLE_INSPECTION_BINARIES: `sort -o`, `uniq IN OUT`, `tree -o`, `yq -i` and `date -s` all
- * write, and a no-prompt write into a Python install's `site.py` would run on every later
- * `python`.
- */
-const READ_ONLY_INSPECTION_BINARIES = new Set([
-  "which", "where", "echo", "pwd", "ls", "dir", "cat", "grep", "rg", "ag", "head", "tail", "diff",
-  "stat", "du", "df", "wc", "cut", "tr", "nl", "comm", "paste", "column", "fold", "basename",
-  "dirname", "realpath", "readlink", "jq", "seq", "printf", "expr", "cal", "test", "tac", "rev",
-]);
-
-function isVersionProbe(args: string[]): boolean {
-  return args.length > 0 && args.every((arg) => ["--version", "-version", "-V", "-v"].includes(arg));
-}
-
-/** git subcommands that only read the repository. `stash`, `branch`, `remote`, `reflog` and friends
- *  are absent on purpose: each has a mutating form spelled with the same subcommand. */
-const READ_ONLY_GIT_SUBCOMMANDS = new Set([
-  "status", "log", "diff", "show", "blame", "ls-files", "ls-tree", "rev-parse", "describe",
-  "shortlog", "grep", "cat-file", "merge-base",
-]);
-
-/**
- * True only for a command that cannot change anything, whatever else is true of it: an inspection
- * binary from the no-write set, a bare version probe, or a read-only git subcommand without an
- * output-file flag. Deliberately stricter than the approval tiers, which answer a different
- * question ("does this need a prompt?") and rate plenty of writers as silent. Plan mode relies on it.
- */
-export function isReadOnlyCommand(command: string, args: string[]): boolean {
-  if (hasExecutablePath(command)) return false;
-  const base = normalizeCommandName(command);
-  const list = args.map(String);
-  if (READ_ONLY_INSPECTION_BINARIES.has(base)) return true;
-  if (isVersionProbe(list)) return true;
-  if (base === "git") {
-    const sub = list[0] ?? "";
-    if (!READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return false;
-    // `--output=<file>` makes diff/log/show write a file; `-c`/`--exec-path` style options only
-    // appear before the subcommand, which the check above already rejects.
-    return !list.some((arg) => arg === "--output" || arg.startsWith("--output=") || arg === "--ext-diff");
-  }
-  return false;
-}
-
-/**
- * Development commands can load scripts, plugins, hooks, repository configuration, or an entire
- * nested shell even when their nominal subcommand looks read-only (`git status` may launch a
- * configured fsmonitor, `rg --pre` launches a preprocessor, and so on). Their real effects cannot
- * be inferred from the outer executable name, so only a deliberately small set of direct utilities
- * and version probes bypass the code-execution gate.
- */
-export function requiresCodeExecutionConfirmation(
-  command: string,
-  args: string[],
-  executableDirs?: readonly string[],
-): boolean {
-  if (hasExecutablePath(command) && !isTrustedExecutablePath(command, executableDirs)) return true;
-  const base = normalizeCommandName(command);
-  if (base === "timeout") return !isPureTimeoutWait(args);
-  if (DIRECT_WRITE_BINARIES.has(base) || SIMPLE_INSPECTION_BINARIES.has(base)) return false;
-  if (NETWORK_BINARIES.has(base) || DESTRUCTIVE_BINARIES.has(base)) return false;
-  if (isVersionProbe(args)) return false;
-  return true;
-}
-
-/**
- * Decide whether a command needs an approval prompt. A network/destructive operation
- * normally prompts, unless the binary is on the user's `autoApprove` list (the persisted
- * "always allow for this project" choice).
- */
-export function resolveConfirmation(
-  command: string,
-  args: string[],
-  policy?: CommandPolicy,
-): { tier: OperationTier; needsConfirmation: boolean } {
-  const { tier } = classifyOperation(command, args);
-  if (!requiresTierConfirmation(tier)) return { tier, needsConfirmation: false };
-  const base = normalizeCommandName(command);
-  const autoApproved = normalizeList(policy?.autoApprove).includes(base);
-  return { tier, needsConfirmation: !autoApproved };
+export interface CommandConfirmation {
+  kind: "confirm";
+  tier: OperationTier;
+  description: string;
+  unrecognizedCommand: boolean;
+  level: CommandLevel;
+  /** What answering "allow similar" covers for the rest of the turn. Absent: nothing may. */
+  family?: CommandFamily;
+  /** The rule "always allow" would save. Absent: this can only be answered once at a time. */
+  rule?: string;
 }
 
 export type ShellConfirmationOutcome =
   | { kind: "denied"; error: string }
-  | { kind: "confirm"; tier: OperationTier; description: string; unrecognizedCommand: boolean }
+  | CommandConfirmation
   | { kind: "proceed"; tier: OperationTier };
 
 /**
- * Single source of truth for "should this command run, prompt, or hard-fail" —
- * shared by shell.ts (`system.shell`) and runtime.ts (`system.process.start`) so the
- * two call sites can't drift apart on denied/unrecognized/confirmation handling.
- * Explicit denies hard-block (`kind: "denied"`); an unrecognized binary always forces
- * a confirmation prompt regardless of its guessed tier, since tier classification for
- * an unknown binary is itself a low-confidence guess.
+ * Whether a command runs, asks, or is refused. Used by one-shot commands and background processes
+ * alike, so the two cannot drift apart.
  *
- * `access` carries where the command reaches (see {@link externalPathArgs}) and which
- * directories hold installed executables. A command that reaches arbitrary data outside the
- * workspace always asks first. One that reaches only installed toolchains runs without asking
- * when it is a read-only inspector (`cat`, `rg`, `ls` over a Python install or global
- * `node_modules` — exactly the access the file tools grant) or a binary the user always allows.
+ *  - A program the user denied is refused, wherever in the command it appears.
+ *  - An irreversible command always asks: no rule and no earlier answer covers it.
+ *  - Inline code and anything reaching data outside the workspace always asks. A rule is about a
+ *    program, not about whatever snippet or path comes with it.
+ *  - Reading, and plain file operations in the project, run.
+ *  - The project's own checks run once the project is trusted.
+ *  - Everything else asks unless a saved rule covers it.
+ *
+ * `extraAllowed` comes from the model, so it only makes a program recognized; it never answers.
  */
 export function resolveShellConfirmation(
   command: string,
@@ -580,43 +433,45 @@ export function resolveShellConfirmation(
   policy: CommandPolicy | undefined,
   access: CommandAccess = {},
 ): ShellConfirmationOutcome {
-  const classification = classifyCommandPermission(command, extraAllowed, undefined, policy, access.executableDirs);
-  if (classification === "denied") {
+  const assessment = access.assessment ?? assessCommand(command, args, {
+    isInstalledTool: (candidate) => isTrustedExecutablePath(candidate, access.executableDirs),
+  });
+  const { parts, tier, level } = assessment;
+  const deniedList = normalizeList(policy?.deniedCommands);
+  const denied = [normalizeCommandName(command), ...parts.map((part) => part.base)].find((name) => deniedList.includes(name));
+  if (denied) {
     return {
       kind: "denied",
-      error: `Command "${normalizeCommandName(command)}" is explicitly denied by policy `
+      error: `Command "${denied}" is explicitly denied by policy `
         + `(blacksite.permissions.deniedCommands). Use a dedicated tool instead `
         + `(file_read / file_search / file_list for inspecting files), or a different binary. `
         + `Do not retry this same command.`,
     };
   }
-  const unrecognizedCommand = classification === "unrecognized";
-  const { tier, needsConfirmation } = resolveConfirmation(command, args, policy);
-  // `autoApprove` is the user's persisted "always allow this binary" choice (the approval modal
-  // writes to blacksite.permissions.autoApprove). Honour it here too, or the code-execution gate
-  // would silently turn that button into a no-op for exactly the binaries users put on the list
-  // — git, npm, node — since their tier is usually "write" and never reaches resolveConfirmation's
-  // auto-approve branch. It deliberately does NOT cover `extraAllowed`, which the *model* supplies
-  // in the tool payload, nor an explicit executable path, which stays `unrecognized` and prompts.
-  const base = normalizeCommandName(command);
-  const autoApproved = normalizeList(policy?.autoApprove).includes(base);
-  const codeExecution = !autoApproved && requiresCodeExecutionConfirmation(command, args, access.executableDirs);
-  // Arbitrary data outside the workspace always asks — "always allow git" is about the binary,
-  // not about reaching into ~/.ssh or another project. An installed toolchain asks only when
-  // the binary could write into it and is not one the user always allows.
+  if (confirmed) return { kind: "proceed", tier };
+
+  const rules = policy?.autoApprove ?? [];
+  const allowed = (part: CommandPart): boolean => ruleCovers(rules, part);
+  const unrecognizedCommand = parts.some((part) => part.unknown && !part.projectTool && !allowed(part)
+    && classifyCommandPermission(part.spellings[0]?.[0] ?? part.base, extraAllowed, undefined, policy, access.executableDirs) === "unrecognized");
   const external = access.externalPaths ?? [];
-  const reachesOutside = external.some((entry) => !entry.toolchain)
-    || (external.length > 0 && !autoApproved && !READ_ONLY_INSPECTION_BINARIES.has(base));
-  // Inline code always asks, with the code in the prompt — "always allow python" is about the
-  // binary, not about whatever snippet comes with it. Only allowEvalFlags skips this.
-  const snippet = policy?.allowEvalFlags ? undefined : inlineCodeSnippet(command, args);
-  if (snippet !== undefined && !confirmed) {
-    return { kind: "confirm", tier, description: describeInlineCode(command, snippet), unrecognizedCommand };
-  }
-  if ((needsConfirmation || unrecognizedCommand || codeExecution || reachesOutside) && !confirmed) {
-    return { kind: "confirm", tier, description: buildDescription(command, args, unrecognizedCommand, access), unrecognizedCommand };
-  }
-  return { kind: "proceed", tier };
+  // An installed toolchain asks only when the command could write into it and no rule covers it.
+  const reachesOutside = external.some((entry) => !entry.toolchain || !(entry.part ? entry.part.level === "read" || allowed(entry.part) : parts.every((part) => part.level === "read" || allowed(part))));
+  const inline = policy?.allowEvalFlags ? undefined
+    : parts.map((part) => ({ base: part.base, snippet: inlineCodeSnippet(part.base, part.args) })).find((entry) => entry.snippet !== undefined);
+  const settled = (part: CommandPart): boolean => part.level === "read" || part.level === "local"
+    || (part.level === "routine" && policy?.trustProject === true) || allowed(part);
+
+  if (level !== "irreversible" && !inline && !reachesOutside && !unrecognizedCommand && parts.every(settled)) return { kind: "proceed", tier };
+
+  const single = inline !== undefined && parts.length === 1;
+  const description = single && level !== "irreversible" ? describeInlineCode(inline.base, inline.snippet!) : buildDescription(command, args, unrecognizedCommand, access);
+  const family = level === "irreversible" ? undefined
+    : inline ? { id: `inline:${inline.base}`, label: `inline ${inline.base} code` }
+      : reachesOutside ? { id: `${assessment.family.id}:outside`, label: `${assessment.family.label} that reach outside the project` }
+        : assessment.family;
+  const rule = inline || reachesOutside ? undefined : suggestRule(assessment);
+  return { kind: "confirm", tier, description, unrecognizedCommand, level, ...(family ? { family } : {}), ...(rule ? { rule } : {}) };
 }
 
 /**

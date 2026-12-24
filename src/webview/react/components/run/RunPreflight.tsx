@@ -101,7 +101,7 @@ function Dialog({ report }: { report: PreflightReport }) {
         )}
 
         <section aria-label="What was found in the plan" className="flex flex-col gap-1.5">
-          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Before you leave it</div>
+          <div className="text-xs font-semibold text-muted-foreground">Before you leave it</div>
           {report.findings.length === 0 && <div className="text-sm text-muted-foreground">Nothing to flag. Every open step says how it will be checked.</div>}
           {[...warnings, ...notes].map((finding, index) => (
             <div key={index} className="flex gap-2 text-sm">
@@ -123,7 +123,7 @@ function Dialog({ report }: { report: PreflightReport }) {
 
         {report.projects.length > 0 && (
           <section aria-label="Projects this plan touches" className="flex flex-col gap-1">
-            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Projects it will touch</div>
+            <div className="text-xs font-semibold text-muted-foreground">Projects it will touch</div>
             {report.projects.map((project) => (
               <div key={project.root} className="flex items-start gap-2 text-sm">
                 <span className="mt-1.5 size-1.5 shrink-0 rounded-full" style={{ background: project.issues.length ? "var(--s-warn)" : "var(--s-ok)" }} aria-hidden />
@@ -143,7 +143,7 @@ function Dialog({ report }: { report: PreflightReport }) {
         )}
 
         <section aria-label="Where it works" className="flex flex-col gap-1.5">
-          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Where it works</div>
+          <div className="text-xs font-semibold text-muted-foreground">Where it works</div>
           <div className="inline-flex self-start overflow-hidden rounded-md border border-border" role="group" aria-label="Where the run works">
             <button type="button" aria-pressed={!isolated} onClick={() => setIsolated(false)}
               className={cn("px-2.5 py-1 text-xs font-medium", !isolated ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:text-foreground")}
@@ -174,7 +174,7 @@ function Dialog({ report }: { report: PreflightReport }) {
         </section>
 
         <section aria-label="What you are agreeing to" className="flex flex-col gap-2 rounded-lg border border-border bg-white/[0.02] p-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">While it runs</div>
+          <div className="text-xs font-semibold text-muted-foreground">While it runs</div>
           <div className="flex items-center justify-between gap-3 text-sm">
             <span title="Destructive operations, service changes and anything outside the workspace always ask, whatever this is set to.">Approvals</span>
             <div className="inline-flex overflow-hidden rounded-md border border-border" role="group" aria-label="Approval mode">
@@ -182,7 +182,7 @@ function Dialog({ report }: { report: PreflightReport }) {
                 <button key={mode} type="button" aria-pressed={store.approvalMode === mode} onClick={() => actions.setApprovalMode(mode)}
                   className={cn("px-2.5 py-1 text-xs font-medium", store.approvalMode === mode ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:text-foreground")}
                   title={mode === "ask" ? "Ask before every gated operation. A run in this mode stops at each one until you answer." : "Routine operations are approved by a separate reviewer; the rest still ask."}>
-                  {mode === "ask" ? "Ask" : "Auto"}
+                  {mode === "ask" ? "Ask first" : "Auto-approve"}
                 </button>
               ))}
             </div>
@@ -222,7 +222,7 @@ function Dialog({ report }: { report: PreflightReport }) {
         </section>
 
         <section aria-label="What it may do without asking" className="flex flex-col gap-1.5 rounded-lg border border-border bg-white/[0.02] p-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground" title="Matched exactly against each command, for this run only. Destructive operations, external services, anything outside the workspace and anything else always follow the approval mode.">It may, without asking</div>
+          <div className="text-xs font-semibold text-muted-foreground" title="Matched exactly against each command, for this run only. Destructive operations, external services, anything outside the workspace and anything else always follow the approval mode.">It may, without asking</div>
           {RUN_PERMISSION_VALUES.map((permission) => {
             const needsCopy = permission === "push_run_branch" && !isolated;
             return (

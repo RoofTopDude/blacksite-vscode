@@ -159,7 +159,7 @@ describe("handleShell — shell-line-in-command guidance (command is the executa
   it("requires approval for an explicit shell invocation where the operators live in args", () => {
     const outcome = resolveShellConfirmation("bash", ["-lc", "a && b"], false, undefined, {});
     expect(outcome.kind).toBe("confirm");
-    if (outcome.kind === "confirm") expect(outcome.description).toMatch(/nested command code/i);
+    if (outcome.kind === "confirm") expect(outcome.description).toMatch(/unrecognized programs `a`, `b`/i);
   });
 
   // Regression coverage for the spawnSync -> spawn conversion: spawnSync ran on the calling
@@ -267,7 +267,7 @@ describe("command policy — harmless waits and instructive eval blocks", () => 
     expect(classifyOperation("timeout", args).tier).not.toBe("read");
     const outcome = resolveShellConfirmation("timeout", args, false, undefined, {});
     expect(outcome.kind).toBe("confirm");
-    if (outcome.kind === "confirm") expect(outcome.description).toMatch(/nested command code/i);
+    if (outcome.kind === "confirm") expect(outcome.description).toMatch(/contacts https:\/\/example\.com; runs whatever is piped into it/i);
   });
 
   it("allows sleep through the allowlist", () => {

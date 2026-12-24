@@ -334,12 +334,12 @@ describe("AgentSession — compaction circuit breaker", () => {
     const events = await collectEvents(session.send("continue"));
 
     expect(compress.mock.calls.length).toBe(callsAfterTripping);
-    expect(events.some((e) => e.type === "execution_diagnostic" && e.level === "warn"
+    expect(events.some((e) => e.type === "execution_diagnostic" && e.level === "info"
       && /automatic compaction is disabled after repeated failures/i.test(e.message))).toBe(true);
     expect(lastTurnComplete(events)?.stopReason).toBe("end_turn");
   }, 10_000);
 
-  it("escalates to an error-level diagnostic exactly once, at the trip point", async () => {
+  it("warns exactly once, at the trip point; the failures before it stay quiet", async () => {
     const compress = vi.fn(async () => { throw new Error("summariser 500"); });
     const { session } = createSession({ compressionKeepRecent: 4 });
     session.restoreState({ sessionId: "s1", messages: buildPlainMessages(20) });
@@ -369,7 +369,7 @@ describe("AgentSession — compaction circuit breaker", () => {
     session2.restoreState({ sessionId: "s2", messages: buildPlainMessages(20) });
 
     const events = await collectEvents(session2.send("continue"));
-    const escalations = events.filter((e) => e.type === "execution_diagnostic" && e.level === "error"
+    const escalations = events.filter((e) => e.type === "execution_diagnostic" && e.level === "warn"
       && /disabled for the rest of this session/i.test(e.message));
     expect(escalations.length).toBeLessThanOrEqual(1);
   }, 15_000);

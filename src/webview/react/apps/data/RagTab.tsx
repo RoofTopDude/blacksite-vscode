@@ -15,7 +15,7 @@ export function RagTab() {
       {objects.length === 0 ? (
         <div className="text-sm text-muted-foreground">No collections yet.</div>
       ) : objects.map((o) => (
-        <div key={o.name} className="lift chat-surface flex items-center justify-between gap-2 px-2 py-1.5">
+        <div key={o.name} className="chat-surface flex items-center justify-between gap-2 px-2 py-1.5">
           <div className="min-w-0">
             <div className="truncate text-base text-foreground">{o.name}</div>
             {o.detail && <div className="truncate font-mono text-xs text-muted-foreground">{o.detail}</div>}

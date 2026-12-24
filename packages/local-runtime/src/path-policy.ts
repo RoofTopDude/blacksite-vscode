@@ -153,3 +153,33 @@ export function resolveWorkspaceCwd(rootPath: string, requested?: string): strin
 export function normalizeWorkspaceRoot(rootPath: string): string {
   return normalizeRoot(rootPath);
 }
+
+/**
+ * Paths an automatic approval never writes. Each either configures the agent itself (so an edit
+ * would widen what it may do next), runs code on some later event (git hooks, CI, dev containers,
+ * editor tasks), or holds credentials.
+ */
+const PROTECTED_PATH_PATTERNS: readonly RegExp[] = [
+  /^\.git(\/|$)/,
+  /^\.blacksite(\/|$)/,
+  /^\.vscode(\/|$)/,
+  /^\.claude(\/|$)/,
+  /^\.agents(\/|$)/,
+  /^\.github\/(workflows|actions)(\/|$)/,
+  /^\.gitlab-ci\.ya?ml$/,
+  /^\.circleci(\/|$)/,
+  /^azure-pipelines\.ya?ml$/,
+  /(^|\/)jenkinsfile$/,
+  /^\.husky(\/|$)/,
+  /^\.devcontainer(\/|$)/,
+  /(^|\/)\.env(\.[^/]*)?$/,
+  /(^|\/)\.(npmrc|pypirc|netrc)$/,
+  /\.(pem|key|p12|pfx|keystore|jks)$/,
+  /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
+];
+
+export function isProtectedPath(relPath: string): boolean {
+  const normalized = relPath.trim().replace(/\\/g, "/").replace(/^\.\/+/, "").toLowerCase();
+  if (!normalized) return false;
+  return PROTECTED_PATH_PATTERNS.some((pattern) => pattern.test(normalized));
+}

@@ -234,12 +234,12 @@ describe("built chat webview — plan runs", () => {
     await queue.getByRole("button", { name: "Approve" }).click();
     expect((await sent()).some((message) => message.type === "plan_run_decision" && message.id === "D1" && message.outcome === "approve")).toBe(true);
 
-    const send = queue.getByRole("button", { name: "Send answer" });
+    const send = queue.getByRole("button", { name: "Answer", exact: true });
     expect(await send.isDisabled()).toBe(true);
-    await queue.getByRole("button", { name: "Postgres" }).click();
+    await queue.getByRole("radio", { name: /Postgres/ }).click();
     await send.click();
-    const answer = (await sent()).find((message) => message.type === "plan_run_decision" && message.id === "D2") as { outcome?: string; answers?: string[][] } | undefined;
-    expect(answer).toMatchObject({ outcome: "answer", answers: [["pg"]] });
+    const answer = (await sent()).find((message) => message.type === "plan_run_decision" && message.id === "D2") as { outcome?: string; answers?: unknown[] } | undefined;
+    expect(answer).toMatchObject({ outcome: "answer", answers: [{ keys: ["pg"] }] });
     await page.getByRole("button", { name: /Decisions · 2/ }).click();
   });
 

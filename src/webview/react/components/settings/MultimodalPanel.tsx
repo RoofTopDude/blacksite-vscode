@@ -60,7 +60,7 @@ export function MultimodalPanel() {
 
         <div className="mt-2 flex items-center justify-between gap-2">
           {vision?.provider && vision.model ? (
-            <span className="min-w-0 truncate rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+            <span className="min-w-0 truncate rounded-[4px] border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
               {vision.provider} · {vision.model}
             </span>
           ) : (
@@ -77,7 +77,7 @@ export function MultimodalPanel() {
           </Field>
           <Row label={provider === "bedrock" ? "AWS credentials" : "API key"}>
             <div className="flex items-center gap-1.5">
-              <span className={cn("rounded-full border px-2 py-0.5 text-xs font-semibold", providerKeySet ? "border-[color:var(--s-ok)]/40 text-[color:var(--s-ok)]" : "border-border text-muted-foreground")}>
+              <span className={cn("mr-1 text-sm", providerKeySet ? "text-[color:var(--s-ok)]" : "text-muted-foreground")}>
                 {providerKeySet ? "Ready" : "Not set"}
               </span>
               <Button size="xs" variant="outline" onClick={() => actions.setApiKey(provider)}>
@@ -124,7 +124,7 @@ export function MultimodalPanel() {
           </Row>
           <Row label="OpenAI key">
             <div className="flex items-center gap-1.5">
-              <span className={cn("rounded-full border px-2 py-0.5 text-xs font-semibold", openAiKeySet ? "border-[color:var(--s-ok)]/40 text-[color:var(--s-ok)]" : "border-border text-muted-foreground")}>
+              <span className={cn("mr-1 text-sm", openAiKeySet ? "text-[color:var(--s-ok)]" : "text-muted-foreground")}>
                 {openAiKeySet ? "Ready" : "Not set"}
               </span>
               <Button size="xs" variant="outline" onClick={() => actions.setApiKey("openai")}>

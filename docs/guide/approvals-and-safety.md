@@ -42,40 +42,46 @@ immediately if it broke something.
 
 ---
 
-## Gate 2: sensitive commands
+## Gate 2: commands
 
-Terminal commands are classified into tiers, and the sensitive ones raise a **modal prompt** naming
-the tool and the exact operation:
+Blacksite reads each command before it runs, including everything inside a shell line or a wrapper
+such as `npx`, and sorts it by what it does:
 
-| Tier | Meaning |
+| What the command does | What happens |
 | --- | --- |
-| **file-write** | The command writes to the filesystem |
-| **network** | The command reaches the network |
-| **destructive** | The command removes or overwrites something |
+| **Reads** (`git status`, `rg`, `npm ls`), or makes a plain file change in the project (`mkdir`, `cp`) | Runs |
+| **Runs the project's own checks**: the tests, builds, linters and dev servers it defines, and local commits | Asks once. Choose **Always run this project's checks** and it won't ask again here |
+| **Anything else**: installs, network access, unknown programs, inline code | Asks, or goes to the reviewer in Auto-approve |
+| **Can't be undone**: force pushes, `rm -rf` on your files, `git reset --hard`, publishing, deploying | Always asks, whatever you allowed before |
 
-Your options:
+A command Blacksite can't fully read, such as one that builds its own arguments, is never treated as
+safer than "anything else". A command that reaches files outside the project always asks and names them.
+
+Your answers on the card:
 
 - **Allow** — this one call.
-- **Allow all this turn** — this call, and later operations of the *same kind and tier*, until
-  the current turn ends. The kinds are file edits, terminal commands, external service
-  mutations, and Execution Run sequences, and each tier (file-write, network, destructive) is
-  separate. So allowing all network commands does not allow a destructive one, and allowing all
-  edits never allows a command. For a command Blacksite does not recognize, the grant covers
-  repeat runs of that same executable only. Nothing carries over to your next message.
-- **Deny** — refuse; the agent gets the refusal and continues.
+- **Allow similar this turn** — this call and others of the same kind until the turn ends. Hover the
+  button to see what that covers: for a push it is "git push, pull and fetch", not all of git.
+  Subagents working on the same request share the answer. Nothing carries over to your next message.
+- **Always allow** — saves the rule shown on the card, such as `git push` or `npm run deploy`, for
+  this project or for all of them.
+- **Deny** — the agent is told you refused, and continues.
+
+A command that can't be undone offers only **Allow once** and **Deny**.
+
+To see or remove what you have allowed, run **Blacksite: Manage Saved Approvals**.
 
 Approval is always granted by the extension. The model cannot mark its own call as approved:
 the approval flag is set by the host after you answer, and one supplied in a tool call is
 discarded.
 
-In chat Auto mode, reviewable calls from one assistant tool batch are grouped by tool. Distinct
-groups are reviewed concurrently, with one decision recorded for each call. A batch decision
-applies only to that call; the runtime still checks its actual approval tier before it runs.
-Routine workspace edits that Auto mode can settle by fixed rules do not need a model review.
+### Auto-approve
 
-Choosing to always allow a command persists its **binary** to `blacksite.permissions.autoApprove`,
-so it stops asking in this project. Note that this is per binary, not per command line: allowing
-`git` allows every `git` invocation, not just the one you approved.
+Auto-approve asks you far less often. Workspace edits apply (Rewind can undo them), the project's own
+checks run, and a separate reviewer with no tools of its own looks at the other commands. It allows
+only what is clearly part of your request, for that one call, and passes the rest to you with its
+reason. It never denies on your behalf. Commands that can't be undone, external-service changes,
+recorded sequences and protected paths always come to you.
 
 ### Ticket Loops: approvals while you are away
 
@@ -107,7 +113,7 @@ A plan run decides most gates the same way chat does, with four differences, in 
    the exact command by the extension, not judged by a model, and they end with the run. They
    never cover destructive operations, external services, MCP calls, edits, unrecognized programs,
    inline code, commands run through a shell, or anything outside the workspace.
-3. **In Auto mode, the reviewer knows it is unattended.** It is given the plan, the current step, its
+3. **In Auto-approve, the reviewer knows it is unattended.** It is given the plan, the current step, its
    acceptance criteria and the folders the plan names, and told that escalating only queues the
    call. Once the conversation has read untrusted outside content, it no longer approves network
    operations or MCP calls at all.
@@ -127,7 +133,7 @@ files may change anything, which is the previous behaviour.
 A write outside those files is a gate like any other, with the tier **scope**. It is checked before
 the tool runs, and again for renames, formatting and code actions, where the files an edit touches
 are only known when it is applied. Whoever answers the lane's approvals answers it: you, the
-reviewer in Auto mode, or a loop's unattended reviewer. **Allow all** covers further scope widening
+reviewer in Auto-approve, or a loop's unattended reviewer. **Allow all** covers further scope widening
 for the rest of the turn. An approved path stays approved for the rest of that lane. The lane's
 receipt lists every path an approval let it write.
 
@@ -179,9 +185,10 @@ workspace file can only tighten the policy on its own:
 - `deniedCommands` and `allowedCommands` apply from any scope. A deny only restricts, and an
   allowed binary still gets the code-execution prompt unless it is also auto-approved.
 - `autoApprove` entries in your **user** settings apply as written. Entries in a **workspace**
-  file apply only after you choose **Always allow → This project** for that binary on this
-  machine; that confirmation is stored locally, never in the repository. A cloned repository that
-  lists `autoApprove` entries therefore cannot pre-approve anything for you.
+  file apply only after you choose **Always allow → This project** for them on this machine; that
+  confirmation is stored locally, never in the repository. A cloned repository that lists
+  `autoApprove` entries therefore cannot pre-approve anything for you. Letting a project's own
+  checks run is stored locally in the same way.
 - `allowEvalFlags` is read from user settings only.
 
 ```jsonc
@@ -192,8 +199,8 @@ workspace file can only tighten the policy on its own:
   // Binaries the agent may never run. Wins over everything.
   "blacksite.permissions.deniedCommands": ["curl", "ssh", "aws"],
 
-  // Binaries whose sensitive operations skip the prompt.
-  "blacksite.permissions.autoApprove": ["git", "npm"]
+  // Commands that skip the prompt: a program, or a program and its first arguments.
+  "blacksite.permissions.autoApprove": ["git push", "docker"]
 }
 ```
 
@@ -201,16 +208,16 @@ workspace file can only tighten the policy on its own:
 auto-approve. Use it for anything you never want executed unattended — outbound network tools,
 credential-bearing CLIs, deployment commands.
 
-**Auto-approve is a real trade.** Adding `git` means `git push --force` no longer prompts. Adding
-`npm` means `npm publish` no longer prompts. Both are reasonable for some workflows and reckless for
-others. Decide deliberately rather than by clicking "always allow" when you are in a hurry.
+**Prefer the narrow rule.** `git push` covers pushes; `git` covers everything git can do. Neither
+covers `git push --force` or `git reset --hard`, because commands that can't be undone always ask.
+Listing an interpreter such as `node` or `python` lets it run any script in the project.
 
 A defensible starting point for most projects:
 
 ```jsonc
 {
   "blacksite.permissions.deniedCommands": ["ssh", "scp", "aws", "gcloud", "kubectl"],
-  "blacksite.permissions.autoApprove": ["npm", "node"]
+  "blacksite.permissions.autoApprove": ["npm install", "git push"]
 }
 ```
 

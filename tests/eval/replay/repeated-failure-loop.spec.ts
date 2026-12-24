@@ -31,7 +31,7 @@ function resultFor(scenario: Record<string, any>, round: number): Record<string,
   };
 }
 
-async function runScenario(scenario: Record<string, any>, enabled: boolean) {
+async function runScenario(scenario: Record<string, any>) {
   let rounds = 0;
   let firstIntervention: number | undefined;
   const scripted = new ScriptedProviderSession(({ turnIndex }) => ({
@@ -41,7 +41,7 @@ async function runScenario(scenario: Record<string, any>, enabled: boolean) {
   const session = new AgentSession({
     apiKey: "synthetic", model: "claude-sonnet-4-6", provider: "anthropic",
     workspaceRoot: "C:/workspace", systemPrompt: "Synthetic repeated-failure fixture",
-    checkpointingEnabled: false, normalizeToolRounds: enabled,
+    checkpointingEnabled: false,
     providerTurnSessionFactory: () => scripted,
     context: { workspaceState: { get: () => undefined, update: async () => {} } } as never,
     runtime: { handleMessage: async () => ({ result: resultFor(scenario, ++rounds) }) } as never,
@@ -56,18 +56,16 @@ async function runScenario(scenario: Record<string, any>, enabled: boolean) {
 }
 
 describe("#20 duplicate-round detection through AgentSession", () => {
-  it.each([true, false])("intervenes on timestamped identical failures before the budget (enabled=%s)", async (enabled) => {
-    const { rounds, firstIntervention, exhausted } = await runScenario(repeated, enabled);
+  it("intervenes on timestamped identical failures before the budget", async () => {
+    const { rounds, firstIntervention, exhausted } = await runScenario(repeated);
     expect(rounds).toBe(repeated.iterationBudget);
     expect(exhausted).toBe(true);
-    if (enabled) {
-      expect(firstIntervention).toBe(repeated.interventionByRound);
-      expect(firstIntervention).toBeLessThan(repeated.iterationBudget);
-    } else expect(firstIntervention).toBeUndefined();
+    expect(firstIntervention).toBe(repeated.interventionByRound);
+    expect(firstIntervention).toBeLessThan(repeated.iterationBudget);
   });
 
-  it.each([true, false])("never intervenes on genuine incremental progress (enabled=%s)", async (enabled) => {
-    const { rounds, firstIntervention, exhausted } = await runScenario(progress, enabled);
+  it("never intervenes on genuine incremental progress", async () => {
+    const { rounds, firstIntervention, exhausted } = await runScenario(progress);
     expect(rounds).toBe(progress.iterationBudget);
     expect(exhausted).toBe(true);
     expect(firstIntervention).toBeUndefined();

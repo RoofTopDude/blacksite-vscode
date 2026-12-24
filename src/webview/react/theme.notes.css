@@ -2,13 +2,11 @@
 /* ── Map Notes timeline (editor-tab webview) ─────────────────────────────── */
 
 .notes-root {
-  background:
-    radial-gradient(circle at 22% 0%, rgba(255, 214, 107, 0.05), transparent 30%),
-    linear-gradient(180deg, #080b14 0%, #070910 54%, #05070c 100%);
+  background: var(--background);
 }
 
 .notes-header {
-  background: linear-gradient(180deg, rgba(8, 11, 20, 0.97) 78%, rgba(8, 11, 20, 0));
+  background: var(--background);
 }
 
 .notes-day-header {
@@ -19,9 +17,7 @@
   border-bottom: 1px solid rgba(199, 214, 239, 0.1);
   color: rgba(199, 214, 239, 0.72);
   font-size: var(--text-xs);
-  font-weight: 700;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 
 /* The timeline rail: each card hangs off a soft vertical line with a gold
@@ -38,7 +34,7 @@
   top: 6px;
   bottom: 6px;
   width: 1px;
-  background: linear-gradient(180deg, rgba(255, 214, 107, 0.3), rgba(199, 214, 239, 0.08));
+  background: var(--border);
 }
 
 .notes-card {
@@ -46,7 +42,7 @@
   border: 1px solid rgba(199, 214, 239, 0.11);
   border-left: 2px solid rgba(255, 214, 107, 0.4);
   border-radius: 8px;
-  background: linear-gradient(180deg, rgba(16, 21, 34, 0.72), rgba(8, 11, 18, 0.6));
+  background: var(--card);
   padding: 9px 11px;
   transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
 }
@@ -64,20 +60,17 @@
   height: 6px;
   border-radius: 999px;
   background: #ffd66b;
-  box-shadow: 0 0 7px rgba(255, 214, 107, 0.55);
 }
 
 .notes-scope-badge {
   flex-shrink: 0;
   border: 1px solid rgba(255, 214, 107, 0.32);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   padding: 1px 7px;
   background: rgba(255, 214, 107, 0.09);
   color: rgba(255, 226, 154, 0.92);
   font-size: var(--text-2xs);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 
 .notes-scope-badge-relation {

@@ -96,6 +96,19 @@ describe("ChatGPT live conversation thread", () => {
     expect(two).toContainEqual({ type: "usage_update", inputTokens: 20, outputTokens: 20, cacheReadTokens: 100, cacheWriteTokens: 0 });
   });
 
+  it("reports how full the context is separately from what a many-request step cost", async () => {
+    const s = server();
+    s.steps((t) => {
+      s.emit("thread/tokenUsage/updated", { threadId: t, tokenUsage: {
+        total: { inputTokens: 90_000, cachedInputTokens: 60_000, cacheWriteInputTokens: 0, outputTokens: 300, reasoningOutputTokens: 0 },
+        last: { inputTokens: 31_000, cachedInputTokens: 30_000, cacheWriteInputTokens: 0, outputTokens: 100, reasoningOutputTokens: 0 },
+      } });
+      s.finish(t, "ok");
+    });
+    const events = await collect(s.service.stream(request([ask("go")])));
+    expect(events).toContainEqual({ type: "usage_update", inputTokens: 30_000, outputTokens: 300, cacheReadTokens: 60_000, cacheWriteTokens: 0, contextTokens: 31_000 });
+  });
+
   it("reports a failed tool as unsuccessful and passes screenshots back as images", async () => {
     const s = server();
     s.steps((t) => s.toolCall(t, "c1", "read_file", {}, 5), (t) => s.finish(t, "ok"));

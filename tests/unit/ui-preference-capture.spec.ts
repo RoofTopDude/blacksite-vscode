@@ -25,7 +25,7 @@ function visualQuestion(overrides: Partial<QCardQuestion> = {}): QCardQuestion {
 
 describe("recordUiPreferenceFromAnswer", () => {
   it("records a preview-bearing question the user answered", () => {
-    const entry = recordUiPreferenceFromAnswer(visualQuestion({ preferenceKey: "chat.bubble" }), ["raised"]);
+    const entry = recordUiPreferenceFromAnswer(visualQuestion({ preferenceKey: "chat.bubble" }), { keys: ["raised"] });
     expect(entry).toMatchObject({
       elementKey: "chat.bubble",
       elementType: "question_card",
@@ -40,29 +40,47 @@ describe("recordUiPreferenceFromAnswer", () => {
       question: "Ship now or batch with the next release?",
       options: [{ key: "now", label: "Now" }, { key: "batch", label: "Batch" }],
     };
-    expect(recordUiPreferenceFromAnswer(prose, ["now"])).toBeNull();
+    expect(recordUiPreferenceFromAnswer(prose, { keys: ["now"] })).toBeNull();
   });
 
   it("ignores a declined question", () => {
-    expect(recordUiPreferenceFromAnswer(visualQuestion(), [])).toBeNull();
+    expect(recordUiPreferenceFromAnswer(visualQuestion(), { keys: [], declined: true })).toBeNull();
   });
 
   it("ignores a selection naming an option that does not exist", () => {
-    expect(recordUiPreferenceFromAnswer(visualQuestion(), ["ghost"])).toBeNull();
+    expect(recordUiPreferenceFromAnswer(visualQuestion(), { keys: ["ghost"] })).toBeNull();
   });
 
   it("records every choice of a multi-select", () => {
-    const entry = recordUiPreferenceFromAnswer(visualQuestion({ multiSelect: true }), ["flat", "raised"]);
+    const entry = recordUiPreferenceFromAnswer(visualQuestion({ multiSelect: true }), { keys: ["flat", "raised"] });
     expect(entry?.selection).toMatchObject({ optionId: "flat,raised", optionLabel: "Flat, Raised" });
   });
 
   it("keeps option descriptions as notes, since they carry the reasoning shown to the user", () => {
-    expect(recordUiPreferenceFromAnswer(visualQuestion(), ["flat"])?.technicalDetails)
+    expect(recordUiPreferenceFromAnswer(visualQuestion(), { keys: ["flat"] })?.technicalDetails)
       .toEqual({ notes: ["No elevation"] });
   });
 
+  it("ignores a diagram or a code sample, which illustrate an architecture question", () => {
+    const structural: QCardQuestion = {
+      question: "Which flow?",
+      options: [{ key: "a", label: "A", preview: { type: "diagram", content: "flowchart LR\nA-->B" } }, { key: "b", label: "B", preview: { type: "code", content: "x()" } }],
+    };
+    expect(recordUiPreferenceFromAnswer(structural, { keys: ["a"] })).toBeNull();
+  });
+
+  it("keeps a slider's value and the user's own words", () => {
+    const slider: QCardQuestion = {
+      question: "How round?", kind: "scale", options: [], scale: { min: 0, max: 20, step: 1, unit: "px" },
+      preview: { type: "html", content: "<div class='bs-card'>x</div>" },
+    };
+    expect(recordUiPreferenceFromAnswer(slider, { keys: [], value: 6 })?.selection.optionLabel).toBe("6px");
+    expect(recordUiPreferenceFromAnswer(visualQuestion(), { keys: [], text: "Flat, but with a hairline" })?.selection)
+      .toEqual({ optionLabel: "Flat, but with a hairline", rationale: "Which message bubble treatment?" });
+  });
+
   it("omits technicalDetails entirely when there is nothing to say", () => {
-    expect(recordUiPreferenceFromAnswer(visualQuestion(), ["raised"])).not.toHaveProperty("technicalDetails");
+    expect(recordUiPreferenceFromAnswer(visualQuestion(), { keys: ["raised"] })).not.toHaveProperty("technicalDetails");
   });
 });
 

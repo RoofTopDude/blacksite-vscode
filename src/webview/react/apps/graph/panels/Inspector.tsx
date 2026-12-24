@@ -435,7 +435,7 @@ export function Inspector({ view, node, onFocus }: { view: GraphViewState; node:
             <span className={`h-2 w-2 shrink-0 ${swatchClass}`} style={{ background: header.swatch }} aria-hidden />
             <span className="truncate">{header.kind}</span>
             {header.badge && (
-              <span className="ml-auto shrink-0 rounded-full border px-1.5 text-2xs font-semibold" style={{ color: header.badge.color, borderColor: `color-mix(in srgb, ${header.badge.color} 40%, transparent)` }}>
+              <span className="ml-auto shrink-0 rounded-[4px] border px-1.5 text-2xs font-semibold" style={{ color: header.badge.color, borderColor: `color-mix(in srgb, ${header.badge.color} 40%, transparent)` }}>
                 {header.badge.label}
               </span>
             )}

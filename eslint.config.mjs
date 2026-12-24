@@ -50,7 +50,8 @@ export default tseslint.config(
     // Type-aware rules for the extension host source, scoped to its own tsconfig
     // so tests/ (which isn't type-checked by tsc either — see tsconfig.json's
     // "include") doesn't need a project entry of its own.
-    files: ["src/**/*.ts"],
+    // The private packages are bundled from source and type-checked by the same project.
+    files: ["src/**/*.ts", "packages/local-runtime/src/**/*.ts", "packages/file-content/src/**/*.ts", "packages/browser-bridge-protocol/src/**/*.ts"],
     ignores: ["src/webview/react/**"],
     languageOptions: {
       parserOptions: {

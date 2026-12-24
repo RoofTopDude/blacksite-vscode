@@ -1,6 +1,6 @@
 /** Canonical editor-hosted workbench for retained execution evidence. */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bookmark, Bot, Camera, CircleSlash, ClipboardList, Film, GitCompareArrows, Map as MapIcon, MoreHorizontal, Pause, Play, RefreshCw, Save, Ticket, TicketPlus, TriangleAlert } from "lucide-react";
+import { Bookmark, Bot, Camera, CircleSlash, ClipboardList, GitCompareArrows, Map as MapIcon, MoreHorizontal, Pause, Play, RefreshCw, Save, Ticket, TicketPlus, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
@@ -69,9 +69,7 @@ export function RunTheater() {
       <header className="theater-header shrink-0">
         <div className="theater-heading">
           <div className="theater-brand">
-            <span className="theater-brand-mark"><Film aria-hidden /></span>
             <div className="min-w-0">
-              <div className="eyebrow">Execution workbench</div>
               <h1>{runTitle(run)}</h1>
             </div>
           </div>
@@ -352,7 +350,7 @@ function Inspector() {
           <div className="px-3 pb-2"><Button size="xs" variant="outline" onClick={() => theaterActions.fileAnomaly()}><TicketPlus className="size-3" /> File anomaly ticket</Button></div>
         )}
         <div className="theater-annotations border-t border-border p-3">
-          <div className="mb-2 text-2xs uppercase tracking-wide text-muted-foreground">Shared annotations near this moment</div>
+          <div className="mb-2 text-2xs text-muted-foreground">Shared annotations near this moment</div>
           {nearby.map((annotation) => (
             <div key={annotation.id} className="theater-annotation"><span>{annotation.kind.replace("_", " ")}</span><p>{annotation.body}</p></div>
           ))}

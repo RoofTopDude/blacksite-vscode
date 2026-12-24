@@ -38,19 +38,9 @@ export function Segmented<T extends string>({
   onChange: (id: T) => void;
 }) {
   return (
-    <div className="flex gap-1 rounded-md border border-border bg-white/[0.02] p-0.5">
+    <div className="workspace-segmented w-full flex-wrap">
       {options.map((opt) => (
-        <button
-          key={opt.id}
-          type="button"
-          onClick={() => onChange(opt.id)}
-          className={cn(
-            "flex-1 rounded px-2 py-1 text-sm font-medium transition-[background-color,color,box-shadow,transform] duration-[var(--dur-2)] ease-[var(--ease-out)] active:scale-[0.97]",
-            value === opt.id
-              ? "bg-primary/20 text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_1px_6px_rgba(139,92,246,0.16)]"
-              : "text-muted-foreground hover:bg-white/[0.04] hover:text-foreground",
-          )}
-        >
+        <button key={opt.id} type="button" aria-pressed={value === opt.id} onClick={() => onChange(opt.id)} className={cn("flex-1 whitespace-nowrap py-1 text-sm", value === opt.id && "is-on")}>
           {opt.label}
         </button>
       ))}

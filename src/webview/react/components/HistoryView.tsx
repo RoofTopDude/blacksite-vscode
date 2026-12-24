@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { countLabel, formatRelativeTime, shortText } from "@/lib/format";
+import { PanelHeader } from "@/components/PanelHeader";
 import { actions, useStore } from "@/lib/store";
 import { groupHistory, historyTitle } from "@/lib/history";
 import { modelShortLabel } from "./settings/helpers";
-import { PanelHeader } from "./PanelHeader";
 import { cn } from "@/lib/utils";
 
 /** Search only appears once the list is long enough for scanning to fail. */
@@ -31,19 +31,19 @@ export function HistoryView() {
     : store.history;
 
   return (
-    <div className="flex flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 border-b border-border px-2.5 py-2">
-        <PanelHeader title="Conversation History" sub="Click to resume a past session" />
-        {store.history.length >= SEARCH_THRESHOLD && (
+    <div className="view-in flex flex-1 flex-col overflow-hidden">
+      <PanelHeader title="History" onBack={() => actions.setView("chat")} />
+      {store.history.length >= SEARCH_THRESHOLD && (
+        <div className="shrink-0 px-3 pt-3">
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by title or model…"
             aria-label="Search conversation history"
-            className="mt-2 w-full rounded-md border border-border bg-white/[0.03] px-2 py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/40"
+            className="w-full rounded-md border border-border bg-white/[0.03] px-2 py-1 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/40"
           />
-        )}
-      </div>
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto p-2">
         {sessions.length === 0 ? (
           <div className="px-5 py-8 text-center text-base leading-relaxed text-muted-foreground">
@@ -63,7 +63,7 @@ export function HistoryView() {
                     formatRelativeTime(s.updatedAt || s.createdAt),
                   ].filter(Boolean).join(" · ");
                   return (
-                    <div key={s.sessionId} className="chat-interactive group relative flex items-center rounded-md border border-transparent hover:border-border hover:bg-white/5">
+                    <div key={s.sessionId} className="chat-interactive group relative flex items-center rounded-md hover:bg-white/5">
                       <button
                         type="button"
                         onClick={() => { setConfirmingId(null); actions.loadSession(s.sessionId); }}

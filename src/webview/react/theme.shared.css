@@ -1,18 +1,11 @@
+/* The same order Tailwind declares, repeated so it holds whichever stylesheet loads first. */
+@layer theme, base, components, utilities;
 
-.map-eyebrow {
-  font-size: var(--text-2xs);
-  font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--primary) 45%, var(--foreground));
-}
 
 .map-live-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  box-shadow: 0 0 8px currentColor;
   animation: map-live-pulse 1.4s ease-in-out infinite;
 }
 
@@ -88,12 +81,10 @@
   gap: 3px;
   flex-shrink: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   padding: 1px 7px;
   font-size: var(--text-2xs);
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-weight: 500;
   transition: opacity 0.15s ease, background-color 0.15s ease;
 }
 
@@ -133,14 +124,12 @@
 .notes-relation-tag {
   flex-shrink: 0;
   border: 1px solid rgba(199, 214, 239, 0.14);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   padding: 1px 7px;
   background: rgba(255, 255, 255, 0.03);
   color: rgba(199, 214, 239, 0.65);
   font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-weight: 500;
 }
 
 .notes-pulse-dot {
@@ -215,16 +204,13 @@
   .map-toolbar,
   .map-minimap,
   .map-legend,
-  .map-status-warning,
-  .map-tool-button,
-  .map-layer-toggle {
+  .map-tool-button {
     border-color: CanvasText;
     background: Canvas;
     color: CanvasText;
   }
 
-  .map-tool-button-active,
-  .map-layer-toggle-on {
+  .map-tool-button-active {
     outline: 2px solid Highlight;
   }
 }
@@ -238,24 +224,24 @@
 .md h2 { font-size: 1.05em; }
 .md h3 { font-size: 1em; color: var(--muted-foreground); }
 .md p { margin: 4px 0; }
-.md strong { font-weight: 650; }
+.md strong { font-weight: 600; }
 .md em { font-style: italic; color: var(--muted-foreground); }
 .md a { color: var(--primary); text-decoration: none; }
 .md a:hover { text-decoration: underline; }
-.md blockquote { border-left: 2px solid var(--accent-bd); padding: 2px 10px; margin: 7px 0; color: var(--muted-foreground); font-style: italic; }
+.md blockquote { border-left: 2px solid rgba(255, 255, 255, 0.16); padding: 1px 12px; margin: 7px 0; color: var(--muted-foreground); }
 .md ul, .md ol { padding-left: 18px; margin: 5px 0; }
 .md ul { list-style: disc; }
 .md ol { list-style: decimal; }
 .md li { margin: 2px 0; line-height: 1.5; }
 .md hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
-.md .ic { font-family: var(--font-mono); font-size: 0.86em; background: rgba(139, 92, 246, 0.12); color: #c4b5fd; padding: 1px 6px; border-radius: 5px; border: 1px solid rgba(139, 92, 246, 0.22); }
-.md .cb { margin: 8px 0; border-radius: 8px; border: 1px solid var(--border); overflow: hidden; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22); }
-.md .cb-header { display: flex; align-items: center; justify-content: space-between; background: rgba(255, 255, 255, 0.04); padding: 4px 12px; border-bottom: 1px solid var(--border); }
-.md .cb-lang { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--muted-foreground); letter-spacing: 0.06em; text-transform: uppercase; }
-.md .cb-copy { background: transparent; border: 1px solid var(--input); color: var(--muted-foreground); cursor: pointer; padding: 2px 8px; border-radius: 4px; font-size: var(--text-sm); font-family: var(--font-sans); transition: all 0.15s; }
+.md .ic { font-family: var(--font-mono); font-size: 0.86em; background: rgba(255, 255, 255, 0.075); padding: 1px 5px; border-radius: 4px; }
+.md .cb { margin: 8px 0; border-radius: var(--radius-lg); border: 1px solid var(--border); overflow: hidden; }
+.md .cb-header { display: flex; align-items: center; justify-content: space-between; padding: 3px 4px 3px 12px; border-bottom: 1px solid var(--border); }
+.md .cb-lang { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--muted-foreground); }
+.md .cb-copy { background: transparent; border: 0; color: var(--muted-foreground); cursor: pointer; padding: 2px 8px; border-radius: 4px; font-size: var(--text-xs); font-family: var(--font-sans); transition: all 0.15s; }
 .md .cb-copy:hover { color: var(--foreground); background: rgba(255, 255, 255, 0.06); }
 .md pre { background: #0d0d0f; overflow-x: auto; padding: 10px 12px; margin: 0; }
-.md pre code { font-family: var(--font-mono); font-size: var(--text-base); color: #e2e8f0; line-height: 1.6; display: block; white-space: pre; }
+.md pre code { font-family: var(--font-mono); font-size: var(--text-sm); color: #e2e8f0; line-height: 1.6; display: block; white-space: pre; }
 
 /* ── Markdown outside the transcript (Plans, and later Tickets) ───────────
    The metrics above are tuned for a chat bubble. A side panel is narrower and
@@ -272,7 +258,7 @@
 .md-compact li { margin: 1px 0; line-height: 1.45; }
 .md-compact blockquote { margin: 5px 0; padding: 1px 8px; }
 .md-compact hr { margin: 7px 0; }
-.md-compact .cb { margin: 5px 0; box-shadow: none; }
+.md-compact .cb { margin: 5px 0; }
 .md-compact .cb-header { padding: 3px 9px; }
 .md-compact pre { padding: 7px 9px; }
 .md-compact pre code { font-size: var(--text-sm); line-height: 1.5; }
@@ -389,11 +375,8 @@
   height: 100%;
   flex-direction: column;
   border-left: 1px solid color-mix(in srgb, var(--border) 82%, rgba(255, 255, 255, 0.18));
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 18%),
-    var(--background);
+  background: var(--popover);
   padding: 12px;
-  box-shadow: -18px 0 48px rgba(0, 0, 0, 0.34), inset 1px 0 0 rgba(255, 255, 255, 0.035);
   animation: data-drawer-in var(--dur-2) var(--ease-out) both;
 }
 
@@ -416,24 +399,9 @@
   object-fit: contain;
 }
 
-/* File / line hyperlinks — visually distinct from external links */
-.md a.file-link {
-  color: var(--s-info);
-  font-family: var(--font-mono);
-  font-size: 0.85em;
-  background: rgba(138, 166, 192, 0.10);
-  border: 1px solid rgba(138, 166, 192, 0.20);
-  border-radius: 4px;
-  padding: 1px 5px;
-  text-decoration: none;
-  white-space: nowrap;
-  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
-}
-.md a.file-link:hover {
-  background: rgba(138, 166, 192, 0.18);
-  text-decoration: none;
-}
-.md a.file-link::before { content: "⌁ "; opacity: 0.6; font-style: normal; font-family: var(--font-sans); }
+/* A place in the code. Its own colour, so it is never mistaken for a page on the web. */
+.md a.file-link { color: color-mix(in srgb, var(--s-info) 80%, var(--foreground)); overflow-wrap: anywhere; }
+.md a.file-link .ic { padding: 0; background: none; }
 
 /* Markdown tables
    The frame (border, radius, clipping) lives on the scroll container rather than the
@@ -553,85 +521,182 @@
   }
 }
 
-/* Paragraphs get real breathing room; code and lists tighten up, since a mid-run
-   update is scanned rather than read closely. */
-.narration-step-body .md { font-size: inherit; line-height: inherit; }
-.narration-step-body .md p { margin: 7px 0; }
-.narration-step-body .md p:first-child { margin-top: 0; }
-.narration-step-body .md p:last-child { margin-bottom: 0; }
-.narration-step-body .md ul, .narration-step-body .md ol { margin: 5px 0; }
-.narration-step-body .md .cb { margin: 6px 0; box-shadow: none; }
-.narration-step-body .md .cb-header { padding: 2px 8px; }
-.narration-step-body .md pre code { font-size: var(--text-sm); }
+/* ── Small parts every surface shares ─────────────────────────────────────
+   In the components layer, so a utility on the element still wins. Three things carry meaning
+   here and nothing else does: text colour, the accent (what is chosen, or can be pressed), and a
+   hairline. */
+@layer components {
+  .icon-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-sm);
+    color: var(--muted-foreground);
+    transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out), opacity var(--dur-1) var(--ease-out);
+  }
+  .icon-button:hover:not(:disabled), .icon-button[aria-expanded="true"] { background-color: var(--secondary); color: var(--foreground); }
+  .icon-button:disabled { opacity: 0.35; }
 
-/* Trailing line of a live burst, shown only while collapsed. Fixed to one line —
-   it is a sign of life, not a reading surface, and must never grow the row.
+  /* An action written as words, in the accent's own tint so it reads as something to press. */
+  .text-action {
+    color: color-mix(in srgb, var(--primary) 58%, var(--foreground));
+    font-size: var(--text-xs);
+    transition: color var(--dur-1) var(--ease-out);
+  }
+  .text-action:hover:not(:disabled) { color: var(--foreground); }
+  .text-action:disabled { color: color-mix(in srgb, var(--muted-foreground) 70%, transparent); }
 
-   The height is reserved rather than derived from content: this row's text is replaced
-   many times a second while tokens stream, and anything that lets it collapse (an empty
-   line, a burst boundary) would shift the transcript underneath it on every change. The
-   entrance animation runs once, when the row first appears — it is deliberately NOT keyed
-   to the text, or it would replay on every token. */
-.thinking-ticker {
-  padding: 0 10px 6px 10px;
-  min-height: 21px;
-  font-family: var(--font-mono);
-  font-size: var(--text-sm);
-  line-height: 1.4;
-  color: var(--muted-foreground);
-  opacity: 0.75;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  animation: thinking-ticker-in 220ms ease-out;
-  /* Hint the compositor: this element's contents change continuously while streaming. */
-  will-change: contents;
+  .list-row {
+    display: flex;
+    width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    align-items: center;
+    gap: 10px;
+    border-radius: var(--radius-sm);
+    padding: 0 8px;
+    color: var(--foreground);
+    font-size: var(--text-sm);
+    text-align: left;
+    transition: background-color var(--dur-1) var(--ease-out);
+  }
+  .list-row > svg { width: 15px; height: 15px; flex: none; color: var(--muted-foreground); transition: color var(--dur-1) var(--ease-out); }
+  .list-row:hover { background-color: var(--secondary); }
+  .list-row:hover > svg { color: var(--foreground); }
+
+  /* A record that opens. Its text starts on the same edge as the prose around it: the chevron
+     hangs in the margin, and what opens hangs from a rule under the chevron. */
+  .activity-line {
+    display: flex;
+    width: calc(100% + var(--hang));
+    min-width: 0;
+    align-items: center;
+    gap: 4px;
+    margin-left: calc(var(--hang) * -1);
+    padding: 1px 0;
+    color: var(--muted-foreground);
+    font-size: var(--text-sm);
+    text-align: left;
+    --hang: 16px;
+    transition: color var(--dur-1) var(--ease-out);
+  }
+  .activity-line > * + * { margin-left: 2px; }
+  .activity-line > .disclosure { opacity: 0.55; }
+  .activity-line:hover { color: var(--foreground); }
+  .activity-line:hover > .disclosure { opacity: 1; }
+  .activity-body {
+    margin: 4px 0 6px -10px;
+    border-left: 1px solid var(--border);
+    padding: 2px 0 2px 26px;
+  }
+  .activity-steps { display: flex; flex-direction: column; gap: 3px; }
 }
-@keyframes thinking-ticker-in { from { opacity: 0; } to { opacity: 0.75; } }
 
-/* Ambient "still working" mark. Breathes instead of blinking — .pulse-dot's hard on/off
-   belongs to PendingBar, where it is asking the user to act. Here it sits directly above
-   a ticker that is already changing, and two competing signals read as noise. */
-.thinking-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--primary);
-  animation: thinking-dot-breathe 2s ease-in-out infinite;
+/* ── Questions ─────────────────────────────────────────────────────────────
+   One hairline box per answer. The chosen one is outlined in the accent and nothing else about it
+   changes, so a preview inside looks the same picked and unpicked. */
+@layer components {
+  .question-form { display: flex; min-width: 0; flex-direction: column; }
+  .question-options { display: flex; flex-direction: column; gap: 6px; }
+  .question-options-wide {
+    display: grid;
+    /* A column for each option while there is room, and never an empty one. */
+    --column: calc((100% - (var(--options) - 1) * 12px) / var(--options));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, max(320px, var(--column))), 1fr));
+    align-items: start;
+    gap: 12px;
+  }
+  .question-options-wide > .question-own { grid-column: 1 / -1; }
+  .question-option {
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+  }
+  .question-option:hover, .question-option:focus-within { border-color: rgba(255, 255, 255, 0.18); }
+  .question-option-selected, .question-option-selected:hover, .question-option-selected:focus-within {
+    border-color: var(--primary);
+    background-color: color-mix(in srgb, var(--primary) 7%, transparent);
+  }
+  .question-option > button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-lg); }
+  .question-key {
+    flex: none;
+    margin-top: 1px;
+    color: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .question-actions { display: flex; align-items: center; gap: 6px; padding-top: 12px; }
+  .question-actions-wide {
+    position: sticky;
+    bottom: 0;
+    margin-top: 32px;
+    border-top: 1px solid var(--border);
+    padding-block: 14px;
+    background: var(--background);
+  }
+
+  .question-slider {
+    height: 20px;
+    appearance: none;
+    background: transparent;
+    cursor: pointer;
+  }
+  .question-slider::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--primary) var(--fill, 0%), rgba(255, 255, 255, 0.14) var(--fill, 0%));
+  }
+  .question-slider::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+    margin-top: -6.5px;
+    appearance: none;
+    border: 0;
+    border-radius: 50%;
+    background: var(--foreground);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  }
+
+  .preview-box {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--background);
+    transition: height var(--dur-3) var(--ease-out);
+  }
+  .preview-frame { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; transition: opacity var(--dur-2) var(--ease-out); }
+  .preview-box-waiting > .preview-frame { opacity: 0; }
+  .preview-drawn { min-width: 0; max-width: 100%; }
+  .preview-drawn .cb { margin: 0; }
 }
-@keyframes thinking-dot-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-.thinking-prose .md p { margin: 7px 0; }
-.thinking-prose .md p:first-child { margin-top: 0; }
-.thinking-prose .md p:last-child { margin-bottom: 0; }
-.thinking-prose .md ul, .thinking-prose .md ol { margin: 5px 0; }
-
-/* Code inside reasoning keeps full syntax highlighting but loses the reply's card
-   chrome — a lifted, shadowed panel would outrank the thought containing it. */
-.thinking-prose .md .cb {
-  margin: 6px 0;
-  border-radius: 5px;
-  box-shadow: none;
-  border-color: color-mix(in srgb, var(--border) 80%, transparent);
+@media (prefers-reduced-motion: reduce) {
+  .preview-box, .preview-frame { transition: none; }
 }
-.thinking-prose .md .cb-header { padding: 2px 8px; }
-.thinking-prose .md .cb-lang { font-size: var(--text-2xs); }
-.thinking-prose .md .cb-copy { padding: 0 6px; font-size: var(--text-xs); }
-.thinking-prose .md pre { padding: 7px 9px; background: rgba(0, 0, 0, 0.32); }
-.thinking-prose .md pre code { font-size: var(--text-sm); line-height: 1.5; }
+@media (prefers-reduced-motion: no-preference) {
+  .step-in { animation: step-in var(--dur-3) var(--ease-out) both; }
+  @keyframes step-in {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: none; }
+  }
+  .preview-box-waiting::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.04) 50%, transparent 70%) 0 0 / 220% 100%;
+    animation: preview-wait 1.4s linear infinite;
+  }
+  @keyframes preview-wait { from { background-position: 180% 0; } to { background-position: -40% 0; } }
+}
 
-/* ── Refined chat surface language ────────────────────────────────────────
-   Shared vocabulary so the transcript reads as one deliberate surface rather
-   than a stack of independently-styled boxes. Consumed by the chat components. */
-
-/* Ubiquitous tiny section / eyebrow label (was a dozen ad-hoc text-[8.5..9px] spans). */
+/* A label over a region. Quiet: the content under it carries the weight. */
 .eyebrow {
-  font-size: var(--text-xs);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.07em;
   color: var(--muted-foreground);
-  line-height: 1.3;
+  font-size: var(--text-xs);
+  line-height: 1.35;
 }
 
 /* Soft raised surface — replaces scattered `border border-border bg-white/[0.02]`. */
@@ -641,18 +706,6 @@
   border-radius: var(--radius-md);
 }
 
-/* Delegated subagent lane — intentionally not the tool log's left-edge-accent
-   language (.plan-phase, .live-action). A full colored ring + corner glow reads as
-   "a card for another agent," distinct from every left-rail-accented tool surface. */
-.subagent-card {
-  border: 1px solid color-mix(in srgb, var(--lane-color, var(--s-info)) 42%, var(--border));
-  border-radius: var(--radius-lg);
-  background:
-    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--lane-color, var(--s-info)) 10%, transparent), transparent 60%),
-    rgba(255, 255, 255, 0.02);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--lane-color, var(--s-info)) 12%, transparent);
-}
-
 /* Sunken surface for monospace detail dumps (tool input / result). */
 .chat-sunken {
   border: 1px solid var(--border);
@@ -660,52 +713,15 @@
   border-radius: var(--radius-md);
 }
 
-.settings-nav-group {
-  display: grid;
-  gap: 3px;
-}
-
-.settings-nav-group-title {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-/* Shared presence language for the utility webviews. It borrows the Map's
-   compact live chip without turning every header into a floating dashboard. */
-.living-panel-header {
-  position: relative;
-  background:
-    radial-gradient(circle at 84% -42%, color-mix(in srgb, var(--primary) 11%, transparent), transparent 38%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent);
-}
-
-.living-panel-header::after {
-  content: "";
-  position: absolute;
-  right: 12px;
-  bottom: -1px;
-  left: 12px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--primary) 42%, transparent), transparent);
-  opacity: 0.55;
-}
-
+/* What a panel is connected to or doing, in words beside its title. */
 .panel-presence {
   display: inline-flex;
   max-width: 132px;
   align-items: center;
   gap: 5px;
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 2px 7px;
   color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  font-weight: 650;
+  font-size: var(--text-xs);
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -717,18 +733,16 @@
   flex: 0 0 auto;
   border-radius: 999px;
   background: var(--muted-foreground);
-  box-shadow: 0 0 7px currentColor;
 }
 
 .panel-presence.is-live,
-.panel-presence.is-ok { border-color: color-mix(in srgb, var(--s-ok) 32%, var(--border)); color: var(--s-ok); }
+.panel-presence.is-ok { color: var(--s-ok); }
 .panel-presence.is-live .panel-presence-dot,
 .panel-presence.is-ok .panel-presence-dot { background: var(--s-ok); }
-.panel-presence.is-warn { border-color: color-mix(in srgb, var(--s-warn) 34%, var(--border)); color: var(--s-warn); }
+.panel-presence.is-warn { color: var(--s-warn); }
 .panel-presence.is-warn .panel-presence-dot { background: var(--s-warn); }
 
-/* Horizontal tab strip (Data app) — echoes .settings-nav-item's active language
-   (sliding brand underline) in the top-tabs shape used outside the settings sidebar. */
+/* Horizontal tab strip (Data app). */
 .tab-strip-item {
   position: relative;
   border-bottom: 2px solid transparent;
@@ -738,23 +752,8 @@
     background-color var(--dur-1) var(--ease-out),
     border-color var(--dur-2) var(--ease-out);
 }
-.tab-strip-item:hover { color: var(--foreground); background: rgba(255, 255, 255, 0.04); }
+.tab-strip-item:hover { color: var(--foreground); }
 .tab-strip-item.is-active { color: var(--foreground); border-color: var(--primary); }
-.tab-strip-item.is-active::after {
-  content: "";
-  position: absolute;
-  bottom: -2px;
-  left: 50%;
-  height: 2px;
-  width: 22px;
-  border-radius: 999px;
-  background: var(--grad);
-  transform: translateX(-50%);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .tab-strip-item.is-active::after { animation: nav-underline-in var(--dur-3) var(--ease-out) both; }
-}
-
 /* ── Notices and hints ────────────────────────────────────────────────── */
 .ticket-notice {
   display: flex;
@@ -772,10 +771,9 @@
 }
 
 .ticket-empty {
-  border: 1px dashed color-mix(in srgb, var(--border) 80%, var(--primary));
+  border: 1px dashed rgba(255, 255, 255, 0.12);
   border-radius: var(--radius-lg);
   padding: 14px;
-  background: linear-gradient(135deg, color-mix(in srgb, var(--primary) 5%, transparent), rgba(255, 255, 255, 0.015));
   color: var(--muted-foreground);
   font-size: var(--text-sm);
   line-height: 1.55;
@@ -802,17 +800,16 @@
   max-width: 100%;
   align-items: center;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.045);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.055);
   color: var(--muted-foreground);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
-  transition: border-color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+  transition: background-color var(--dur-1) var(--ease-out);
 }
-.territory-chip:hover { border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
+.territory-chip:hover { background: rgba(255, 255, 255, 0.09); }
 .territory-chip.is-area { padding-left: 6px; gap: 4px; }
-.territory-chip.is-area.is-warn { border-color: color-mix(in srgb, var(--s-warn) 45%, var(--border)); color: var(--s-warn); }
+.territory-chip.is-area.is-warn { color: var(--s-warn); }
 .territory-chip.is-stale { padding: 1px 7px; opacity: 0.6; }
 .rail-field > .bls-select { grid-area: control; min-width: 0; }
 
@@ -832,25 +829,13 @@
   line-height: 1.7;
 }
 .token[data-field="ticket"] { border-color: color-mix(in srgb, var(--primary) 32%, var(--border)); }
-.token[data-field="label"] { border-radius: 999px; padding-left: 6px; }
+.token[data-field="label"] { border-radius: var(--radius-sm); padding-left: 6px; }
 
 .ticket-id {
   flex: 0 0 auto;
   color: var(--muted-foreground);
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
-  font-weight: 700;
-}
-
-.planning-header-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.planning-header-title .eyebrow {
-  color: color-mix(in srgb, var(--primary) 72%, var(--muted-foreground));
 }
 
 /* Gentle live pulse for signal dots — calmer than the step-end blink. */
@@ -864,64 +849,11 @@
 
 /* Consistent hover/press easing on the interactive chrome of the chat view. */
 .chat-interactive { transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), transform var(--dur-1) var(--ease-out); }
-.chat-interactive:active { transform: scale(0.985); }
 
-/* Chevron / disclosure rotation shares one smooth curve. */
-.disclosure { transition: transform 0.2s var(--ease-out); }
-
-/* ── Premium interaction polish ───────────────────────────────────────────
-   A small, shared toolkit for the tactile "lift + settle" feel across the chat
-   and settings surfaces. Every rule is transform/opacity/shadow only (compositor
-   friendly) and honors reduced-motion by collapsing the transform. */
-
-/* Card / tile / pill that rises a hair on hover and presses back down. Layered
-   onto elements that already own their border + background (blueprint launchers,
-   capability tiles, quick-setting chips) so the motion reads without a restyle. */
-.lift {
-  transition:
-    transform var(--dur-2) var(--ease-spring),
-    box-shadow var(--dur-2) var(--ease-out),
-    border-color var(--dur-1) var(--ease-out),
-    background-color var(--dur-1) var(--ease-out),
-    color var(--dur-1) var(--ease-out);
-  will-change: transform;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .lift:hover { transform: translateY(-1px); box-shadow: var(--elev-2); }
-  .lift:active { transform: translateY(0) scale(0.985); box-shadow: var(--elev-1); transition-duration: var(--dur-1); }
-}
-
-/* The primary action button earns a quiet brand sheen + glow — a top-lit
-   gradient and a soft violet halo that intensifies on hover, so the send/confirm
-   action reads as the premium focal point without shouting. Scoped to the
-   default variant so outline/ghost/secondary buttons stay flat. */
-[data-slot="button"][data-variant="default"]:not(:disabled) {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--primary) 88%, white), var(--primary) 58%, var(--accent-hover));
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.14) inset,
-    0 2px 10px color-mix(in srgb, var(--primary) 34%, transparent);
-  transition:
-    box-shadow var(--dur-2) var(--ease-out),
-    filter var(--dur-1) var(--ease-out),
-    transform var(--dur-1) var(--ease-out);
-}
-[data-slot="button"][data-variant="default"]:not(:disabled):hover {
-  filter: saturate(1.06) brightness(1.04);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.18) inset,
-    0 4px 18px color-mix(in srgb, var(--primary) 48%, transparent);
-}
-[data-slot="button"][data-variant="default"]:not(:disabled):active {
-  transform: translateY(0.5px) scale(0.99);
-}
-
-/* .lift:hover's generic elevation shadow otherwise wins over .chip-active's halo
-   on hover (a pseudo-class selector outranks a plain class), so a hovered active
-   chip would flash back to a neutral shadow. Keep the halo — just deepen it. */
-.lift.chip-active:hover {
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--primary) 36%, transparent);
-}
+/* Chevron / disclosure rotation shares one smooth curve. Tailwind 4's rotate-90 / rotate-180 set
+   the standalone `rotate` property, not `transform`, so both are listed: with transform alone
+   every chevron snapped instead of turning. */
+.disclosure { transition: rotate 0.22s var(--ease-out), transform 0.22s var(--ease-out), color var(--dur-1) var(--ease-out); }
 
 @media (prefers-reduced-motion: no-preference) {
   /* New transcript turns rise gently into place. */
@@ -953,25 +885,6 @@
   /* Live status pill breathes softly while a turn streams. */
   .live-breathe { animation: live-breathe 2s ease-in-out infinite; }
   @keyframes live-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.72; } }
-}
-
-/* ── Live action line — the agent's moment-to-moment pulse ───────────────────
-   A single calm row above the tool log while a turn streams, distilled from the
-   newest in-flight tool call. The accent (--activity-accent, set per-call in
-   LiveAction.tsx) leans brand-violet when the agent is *mutating* your files, so
-   the surface visibly reacts to writes/edits/deletes without ever shouting.
-   Shares the inset-left-accent language with .plan-phase so the transcript's own
-   turn reads as one system — .subagent-card deliberately breaks from it instead. */
-.live-action {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--activity-accent, var(--s-info)) 24%, var(--border));
-  border-radius: var(--radius-md);
-  background:
-    linear-gradient(90deg,
-      color-mix(in srgb, var(--activity-accent, var(--s-info)) 12%, transparent),
-      rgba(255, 255, 255, 0.015) 44%);
-  box-shadow: inset 2px 0 0 var(--activity-accent, var(--s-info));
 }
 
 /* Shared readable defaults and the original compact scale. */
@@ -1008,61 +921,336 @@
   align-items: center;
   justify-content: center;
 }
+/* ── Workspace bar + launcher ─────────────────────────────────────────────
+   The top of every page. One row of tabs, with the page's own buttons at its right; under Work and
+   Library a second, quieter row for the pages inside, which then carries the buttons instead. Every
+   page's status and actions live here, so no page needs a header of its own. */
 .workspace-bar {
-  display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  container: workspace-bar / inline-size;
   border-bottom: 1px solid var(--border);
   background: var(--background);
 }
-.workspace-density {
+.workspace-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-left: auto;
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
+  gap: 2px;
+  min-height: 36px;
+  padding: 0 6px 0 4px;
 }
-.workspace-density select {
-  max-width: 112px;
-  min-height: 28px;
-  background: var(--background);
-  color: var(--foreground);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 2px 4px;
-  font: inherit;
+.workspace-row.is-sub {
+  min-height: 34px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  padding-left: 6px;
+}
+.workspace-trigger {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.workspace-trigger:hover, .workspace-trigger[data-state="open"] { background: rgba(255, 255, 255, 0.07); }
+.workspace-pages { display: flex; min-width: 0; align-self: stretch; overflow-x: auto; scrollbar-width: none; }
+.workspace-pages > button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  transition: color var(--dur-1) var(--ease-out);
+}
+.workspace-pages > button > svg { display: none; width: 15px; height: 15px; }
+.workspace-pages > button:hover { color: var(--foreground); }
+.workspace-pages > button.is-on { color: var(--foreground); font-weight: 600; }
+.workspace-pages > button::after {
+  content: "";
+  position: absolute;
+  inset: auto 7px 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--grad);
+  opacity: 0;
+  transform: scaleX(0.6);
+  transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
+}
+.workspace-pages > button.is-on::after { opacity: 1; transform: none; }
+/* What the chat is doing while another page is up. */
+.workspace-status {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--primary);
+}
+.workspace-status[data-status="needs_you"] { background: var(--s-warn); }
+.workspace-status[data-status="error"] { background: var(--s-err); }
+.workspace-status[data-status="done"] { background: var(--s-ok); }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-status[data-status="working"], .workspace-status[data-status="needs_you"] { animation: workspace-status 1.6s ease-in-out infinite; }
+  @keyframes workspace-status { 50% { opacity: 0.35; } }
+}
+.workspace-title {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 0 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.workspace-title > svg { width: 15px; height: 15px; flex: 0 0 auto; color: color-mix(in srgb, var(--primary) 78%, var(--foreground)); }
+.workspace-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-gap { flex: 1; }
+.workspace-slot {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.workspace-slot > .panel-presence, .workspace-slot > button[data-slot="button"] { margin-inline: 4px 2px; }
+.workspace-action {
+  display: inline-flex;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--muted-foreground);
+  transition: color var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.workspace-action > svg { width: 15px; height: 15px; }
+.workspace-action:hover { background: rgba(255, 255, 255, 0.07); color: var(--foreground); }
+.workspace-action.is-on { background: var(--accent-dim); color: var(--primary); }
+.workspace-action:disabled { opacity: 0.45; }
+.workspace-pop[data-slot="button"] { color: var(--muted-foreground); }
+/* VS Code opens a sidebar about 300px wide, and the words must still fit there. */
+@container workspace-bar (max-width: 359px) {
+  .workspace-pages > button { gap: 4px; padding: 0 6px; }
+  .workspace-pages > button::after { inset-inline: 5px; }
+  .workspace-row { gap: 0; padding-inline: 2px 4px; }
+  .workspace-row.is-sub { padding-left: 4px; }
+  .workspace-slot { gap: 0; }
+  .workspace-trigger, .workspace-action { width: 26px; }
+  .workspace-slot > .panel-presence { display: none; }
+}
+/* Narrower than that, only the open tab keeps its word; the others become icons, named on hover. */
+@container workspace-bar (max-width: 283px) {
+  .workspace-pages > button { padding: 0 8px; }
+  .workspace-pages > button:not(.is-on) > svg { display: block; }
+  .workspace-pages > button:not(.is-on) > span { display: none; }
+  .workspace-pages > button:not(.is-on) > .workspace-status { position: absolute; top: 7px; right: 4px; }
 }
 .workspace-popover {
   z-index: 60;
   display: flex;
   flex-direction: column;
-  width: min(250px, calc(100vw - 16px));
+  width: min(320px, calc(100vw - 16px));
   max-height: var(--radix-popover-content-available-height);
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
   background: var(--popover);
   color: var(--foreground);
-  padding: 8px;
+  padding: 4px;
   box-shadow: var(--elev-3);
-}
-.workspace-popover > button {
-  justify-content: flex-start;
+  transform-origin: var(--radix-popover-content-transform-origin);
 }
 .workspace-menu-heading {
-  padding: 8px;
+  padding: 8px 8px 4px;
+  color: color-mix(in srgb, var(--muted-foreground) 82%, transparent);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+}
+.workspace-recent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.workspace-recent .workspace-menu-heading { padding: 0 4px 0 4px; }
+.workspace-recent-chip { border-radius: var(--radius-sm); padding: 2px 6px; font-size: var(--text-xs); transition: background-color var(--dur-1) var(--ease-out); }
+.workspace-recent-chip:hover { background: var(--secondary); }
+.workspace-group + .workspace-group { margin-top: 2px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.workspace-item {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  border-radius: var(--radius-sm);
+  padding: 5px 8px;
+  color: var(--foreground);
+  text-align: left;
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.workspace-item:hover, .workspace-item:focus-visible { background: rgba(255, 255, 255, 0.05); }
+.workspace-item:focus-visible { outline: 1px solid var(--ring); outline-offset: -1px; }
+.workspace-item-icon {
+  display: inline-flex;
+  width: 18px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted-foreground);
+  transition: color var(--dur-1) var(--ease-out);
+}
+.workspace-item-icon svg { width: 16px; height: 16px; }
+.workspace-item:hover .workspace-item-icon, .workspace-item:focus-visible .workspace-item-icon, .workspace-item.is-current .workspace-item-icon { color: var(--foreground); }
+.workspace-item-text { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 1px; }
+.workspace-item-label { font-size: var(--text-sm); font-weight: 500; line-height: 1.3; }
+.workspace-item-desc { overflow: hidden; color: var(--muted-foreground); font-size: var(--text-xs); line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-item.is-current { background: rgba(255, 255, 255, 0.07); }
+.workspace-popover-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+  padding: 8px 6px 4px 8px;
   color: var(--muted-foreground);
   font-size: var(--text-xs);
-  font-weight: 600;
+}
+.workspace-tabs { display: flex; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.workspace-tabs > button {
+  flex: 0 0 auto;
+  border-radius: 6px;
+  padding: 3px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition: color var(--dur-1) var(--ease-out), background-color var(--dur-2) var(--ease-out);
+}
+.workspace-tabs > button:hover { color: var(--foreground); }
+.workspace-tabs > button.is-on { background: rgba(255, 255, 255, 0.075); color: var(--foreground); }
+.workspace-segmented {
+  display: inline-flex;
+  gap: 1px;
+  border-radius: var(--radius-lg);
+  padding: 2px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.workspace-segmented > button {
+  border-radius: 4px;
+  padding: 2px 9px;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition: color var(--dur-1) var(--ease-out), background-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+}
+.workspace-segmented > button:hover { color: var(--foreground); }
+.workspace-segmented > button.is-on { background: rgba(255, 255, 255, 0.12); color: var(--foreground); box-shadow: var(--elev-1); }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-popover[data-state="open"] { animation: popover-in var(--dur-2) var(--ease-out) both; }
+  .workspace-popover[data-state="open"] .workspace-item { animation: launcher-item-in 0.26s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 12ms); }
+  @keyframes launcher-item-in {
+    from { opacity: 0; transform: translateX(-4px); }
+    to   { opacity: 1; transform: none; }
+  }
 }
 .workspace-error {
-  flex-basis: 100%;
+  display: block;
+  padding: 2px 10px 6px;
   color: var(--s-err);
   font-size: var(--text-xs);
+}
+
+/* ── Unfold: animated disclosure (components/ui/unfold.tsx) ────────────────
+   Height through a 0fr → 1fr grid row, so the content's natural height is never measured.
+   The clip only clips while moving; settled content may overflow (focus rings, popovers). */
+.unfold {
+  display: grid;
+  /* A long unbreakable line inside must not widen the column it is folded into. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--dur-3) var(--ease-out), opacity var(--dur-2) var(--ease-out);
+}
+.unfold[data-expanded] { grid-template-rows: 1fr; opacity: 1; }
+/* clip, not hidden: a hidden box is a scroll container, and scrollIntoView on something inside
+   a half-open fold would scroll the fold itself. */
+.unfold > .unfold-clip { min-height: 0; overflow: clip; }
+.unfold[data-settled] > .unfold-clip { overflow: visible; }
+.unfold-body { transition: transform var(--dur-3) var(--ease-out); }
+.unfold:not([data-expanded]) .unfold-body { transform: translateY(-3px); }
+@media (prefers-reduced-motion: reduce) {
+  .unfold, .unfold-body { transition: none; }
+}
+
+/* ── Tooltip layer (lib/tooltip-layer.ts) ─────────────────────────────────
+   Every `title` in a panel, shown sooner and on keyboard focus, in the popover's material. */
+.bls-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  display: flex;
+  max-width: min(280px, calc(100vw - 12px));
+  align-items: baseline;
+  gap: 8px;
+  border: 1px solid color-mix(in srgb, var(--primary) 16%, rgba(255, 255, 255, 0.1));
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--popover) 94%, var(--primary));
+  box-shadow: var(--elev-2);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 450;
+  line-height: 1.45;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform-origin: var(--tip-origin-x, 50%) top;
+  transform: translateY(-2px) scale(0.98);
+  transition: opacity 0.1s var(--ease-out), transform 0.14s var(--ease-out), visibility 0s linear 0.1s;
+}
+.bls-tip[data-side="top"] { transform-origin: var(--tip-origin-x, 50%) bottom; transform: translateY(2px) scale(0.98); }
+.bls-tip[data-state="open"] { opacity: 1; visibility: visible; transform: none; transition: opacity 0.12s var(--ease-out), transform 0.16s var(--ease-out), visibility 0s; }
+.bls-tip-text { min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.bls-tip-kbd {
+  flex-shrink: 0;
+  border: 1px solid var(--input);
+  border-radius: 4px;
+  padding: 0 4px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+}
+.bls-tip-kbd[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .bls-tip, .bls-tip[data-state="open"] { transform: none; transition: opacity 0.08s linear, visibility 0s; }
+}
+
+/* ── Shared popover entrance and view transitions ───────────────────────── */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes popover-in {
+    from { opacity: 0; transform: translateY(-3px) scale(0.985); }
+    to   { opacity: 1; transform: none; }
+  }
+  /* A view swapped in place (chat ↔ history ↔ settings) settles in rather than cutting. */
+  .view-in { animation: view-in 0.24s var(--ease-out) both; }
+  @keyframes view-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to   { opacity: 1; transform: none; }
+  }
+  /* Children of .stagger rise in sequence on mount; each sets --i. */
+  .stagger > * { animation: turn-in 0.32s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 35ms + 60ms); }
 }
 #root > :is(.runs-root, .loops-root, .theater-root, .map-root, .notes-root, .pau-root) {
   flex: 1;
@@ -1070,67 +1258,9 @@
   height: auto;
 }
 
-.starter-prompts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-  width: min(100%, 340px);
-  margin: 12px 0;
-}
-.starter-prompt {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--card);
-  color: var(--foreground);
-  font-size: var(--text-sm);
-  text-align: left;
-}
-.starter-prompt:hover {
-  border-color: var(--primary);
-  background: var(--accent);
-}
-.starter-prompt svg {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-  color: var(--primary);
-}
-.composer-controls > .bls-select {
-  width: 100px;
-}
-.composer-controls > .bls-select .bls-select-trigger {
-  min-height: 30px;
-}
-.composer-controls > [data-slot="button"] {
-  margin-left: auto;
-}
-.composer-controls button {
-  min-height: 28px;
-}
-.generation-popover {
-  width: min(320px, calc(100vw - 16px));
-  gap: 8px;
-}
-.generation-popover button {
-  min-height: 28px;
-}
-.data-configuration {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-}
-.data-configuration summary {
-  cursor: pointer;
-  padding: 4px 0;
-}
-
 .settings-search {
   display: flex;
   gap: 6px;
-  margin-top: 12px;
 }
 .settings-overview {
   margin-top: 8px;

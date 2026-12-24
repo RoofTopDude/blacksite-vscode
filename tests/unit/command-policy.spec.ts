@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
-import { confirmProjectAutoApprove, PROJECT_AUTO_APPROVE_KEY, readCommandPolicy } from "../../src/command-policy.js";
+import {
+  confirmProjectAutoApprove, listSavedApprovals, PROJECT_AUTO_APPROVE_KEY, PROJECT_TRUST_KEY, readCommandPolicy, removeSavedApproval,
+} from "../../src/command-policy.js";
 import { ChatProvider } from "../../src/chat-provider.js";
 
 /* A repository can ship `.vscode/settings.json`. These pin that such a file can tighten the
@@ -51,9 +53,49 @@ describe("readCommandPolicy", () => {
 
   it("matches confirmations by command identity", async () => {
     const state = memento();
-    await confirmProjectAutoApprove(state, "C:\\tools\\Node.EXE");
+    await confirmProjectAutoApprove(state, "Node.EXE");
     await confirmProjectAutoApprove(state, "node");
-    expect(state.get(PROJECT_AUTO_APPROVE_KEY)).toEqual(["node"]);
+    await confirmProjectAutoApprove(state, "Git.exe  push");
+    expect(state.get(PROJECT_AUTO_APPROVE_KEY)).toEqual(["node", "git push"]);
+  });
+
+  it("does not take a confirmed `git push` as confirmation of all of git", () => {
+    mockPermissions({ autoApprove: { workspaceValue: ["git", "git push"] } });
+    expect(readCommandPolicy(memento({ [PROJECT_AUTO_APPROVE_KEY]: ["git push"] })).autoApprove).toEqual(["git push"]);
+  });
+
+  it("lets the project's checks run once trusted here, or in auto mode, and never because a repository says so", () => {
+    mockPermissions({ approvalMode: { workspaceValue: "auto" } });
+    expect(readCommandPolicy(memento()).trustProject).toBe(false);
+    expect(readCommandPolicy(memento({ [PROJECT_TRUST_KEY]: true })).trustProject).toBe(true);
+    mockPermissions({ approvalMode: { globalValue: "auto" } });
+    expect(readCommandPolicy(memento()).trustProject).toBe(true);
+  });
+});
+
+describe("saved approvals", () => {
+  it("lists what is in effect and leaves out a repository's unconfirmed entries", () => {
+    mockPermissions({ autoApprove: { globalValue: ["docker"], workspaceValue: ["bash", "git push"] } });
+    expect(listSavedApprovals(memento({ [PROJECT_AUTO_APPROVE_KEY]: ["git push"], [PROJECT_TRUST_KEY]: true }))).toEqual([
+      { kind: "project-checks" },
+      { kind: "rule", rule: "git push", scope: "project" },
+      { kind: "rule", rule: "docker", scope: "user" },
+    ]);
+  });
+
+  it("withdraws each kind", async () => {
+    const updates: Array<{ key: string; value: unknown; target: unknown }> = [];
+    mockPermissions({ autoApprove: { globalValue: ["docker", "gh"], workspaceValue: ["git push"] } }, updates);
+    const state = memento({ [PROJECT_AUTO_APPROVE_KEY]: ["git push"], [PROJECT_TRUST_KEY]: true });
+    await removeSavedApproval(state, { kind: "project-checks" });
+    await removeSavedApproval(state, { kind: "rule", rule: "git push", scope: "project" });
+    await removeSavedApproval(state, { kind: "rule", rule: "docker", scope: "user" });
+    expect(state.get(PROJECT_TRUST_KEY)).toBeUndefined();
+    expect(state.get(PROJECT_AUTO_APPROVE_KEY)).toEqual([]);
+    expect(updates).toEqual([
+      { key: "autoApprove", value: undefined, target: vscode.ConfigurationTarget.Workspace },
+      { key: "autoApprove", value: ["gh"], target: vscode.ConfigurationTarget.Global },
+    ]);
   });
 });
 
@@ -72,6 +114,16 @@ describe("ChatProvider._persistAutoApprove", () => {
     mockPermissions({ autoApprove: { globalValue: ["git"], workspaceValue: ["bash"] } }, updates);
     await host().provider._persistAutoApprove("npm", "global");
     expect(updates).toEqual([{ key: "autoApprove", value: ["git", "npm"], target: vscode.ConfigurationTarget.Global }]);
+  });
+
+  it("keeps trust in the project's own checks on this machine, out of every settings file", async () => {
+    const updates: Array<{ key: string; value: unknown; target: unknown }> = [];
+    mockPermissions({}, updates);
+    const { provider, runtime, state } = host();
+    await provider._persistAutoApprove("@project", "workspace");
+    expect(state.get(PROJECT_TRUST_KEY)).toBe(true);
+    expect(updates).toEqual([]);
+    expect(runtime.setPolicy).toHaveBeenCalledWith(expect.objectContaining({ trustProject: true }));
   });
 
   it("confirms a project choice locally and applies it even when the repository already lists it", async () => {

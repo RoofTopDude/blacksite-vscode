@@ -12,12 +12,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { post } from "@/lib/bridge";
+import { useDraft } from "@/lib/use-draft";
 import {
   TicketForm, draftToPayload, emptyDraft, draftFromTicket, type TicketDraft,
 } from "./TicketForm";
 import type { LinkablePlan, Ticket, TicketStatus } from "./types";
 
-export function TicketDialog({ mode, ticket, plans, defaults, compact, onClose }: {
+export function TicketDialog({ mode, ticket, plans, defaults, compact, draftKey, onClose: dismiss }: {
   mode: "create" | "edit";
   ticket?: Ticket;
   plans: LinkablePlan[];
@@ -25,12 +26,15 @@ export function TicketDialog({ mode, ticket, plans, defaults, compact, onClose }
    *  should not make you re-pick the column you just clicked. */
   defaults?: Partial<TicketDraft>;
   compact?: boolean;
+  /** Where to keep a half-written ticket if the page reloads under it. */
+  draftKey?: string;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState<TicketDraft>(() => (
+  const [draft, setDraft, clearDraft] = useDraft<TicketDraft>(draftKey, () => (
     ticket ? draftFromTicket(ticket) : { ...emptyDraft(), ...defaults }
   ));
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useDraft(draftKey && `${draftKey}.dirty`, false);
+  const onClose = useCallback(() => { clearDraft(); setDirty(false); dismiss(); }, [clearDraft, setDirty, dismiss]);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const canCommit = draft.title.trim().length > 0;
 

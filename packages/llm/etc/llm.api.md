@@ -1295,6 +1295,7 @@ export interface ProviderTurnUsageEvent {
     cacheWrite1hTokens?: number;
     // (undocumented)
     cacheWriteTokens: number;
+    contextTokens?: number;
     // (undocumented)
     inputTokens: number;
     // (undocumented)

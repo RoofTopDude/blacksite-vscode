@@ -101,7 +101,7 @@ export function AgentPanel() {
         <div className="flex flex-col gap-2.5">
           {TOOL_GROUPS.map((group) => (
             <div key={group.label}>
-              <div className="mb-1 text-2xs font-bold uppercase tracking-[0.06em] text-muted-foreground">{group.label}</div>
+              <div className="mb-1 text-2xs font-bold text-muted-foreground">{group.label}</div>
               <div className="flex flex-wrap gap-1">
                 {group.tools.map((name) => {
                   const enabled = !disabled.has(name);
@@ -112,10 +112,10 @@ export function AgentPanel() {
                       title={name}
                       onClick={() => actions.toggleTool(name, !enabled)}
                       className={cn(
-                        "lift flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs",
+                        "flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-xs",
                         enabled
-                          ? "border-primary/40 bg-primary/10 text-foreground"
-                          : "border-border bg-white/[0.02] text-muted-foreground opacity-60 hover:opacity-100",
+                          ? "border-border bg-white/[0.06] text-foreground"
+                          : "border-border text-muted-foreground opacity-60 hover:opacity-100",
                       )}
                     >
                       <span className={cn("size-1.5 rounded-full", enabled ? "bg-primary" : "bg-muted-foreground/50")} />

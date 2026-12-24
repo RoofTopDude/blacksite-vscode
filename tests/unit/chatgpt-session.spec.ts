@@ -36,11 +36,14 @@ describe("ChatGPT routing through Blacksite", () => {
       _post: ReturnType<typeof vi.fn>;
       _ensureSession: () => Promise<unknown>;
     };
-    host._readSettings = () => ({ provider: "openai" });
+    host._readSettings = () => ({ provider: "openai", providerSettings: { openai: { authMode: "chatgpt" } } }) as never;
     host._modelCredential = async () => { throw new Error("Sign in with ChatGPT"); };
     host._post = vi.fn();
     expect(await host._ensureSession()).toBeNull();
-    expect(host._post).toHaveBeenCalledWith({ type: "stream_error", message: "Failed to start session: Sign in with ChatGPT" });
+    expect(host._post).toHaveBeenCalledWith({
+      type: "stream_error", message: "Sign in with ChatGPT",
+      problem: expect.objectContaining({ title: "Sign in to ChatGPT", actions: ["sign_in"] }),
+    });
   });
   it("runs the existing tool loop using subscription calls without HTTP or API credentials", async () => {
     const fetch = vi.fn(() => { throw new Error("API transport must not be called"); });

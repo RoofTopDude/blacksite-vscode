@@ -1,3 +1,4 @@
+import type { CommandFamily, CommandLevel } from "./command-effects.js";
 import type { McpToolPolicy } from "./mcp-protocol.js";
 
 export type OperationTier = "read" | "write" | "network" | "destructive";
@@ -17,6 +18,12 @@ export interface ConfirmationRequired {
    * this reason regardless of what the tier guess would otherwise imply.
    */
   unrecognizedCommand?: boolean;
+  /** How far the command goes (command-effects.ts). "irreversible" is never covered in advance. */
+  level?: CommandLevel;
+  /** What an "allow similar" answer covers for the rest of the turn. Absent: nothing may. */
+  family?: CommandFamily;
+  /** The rule an "always allow" answer saves. Absent: this is only ever answered once. */
+  rule?: string;
 }
 
 export type LocalRuntimeResult<T = unknown> =

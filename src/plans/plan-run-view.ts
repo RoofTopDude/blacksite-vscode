@@ -1,9 +1,10 @@
 /**
  * What a plan run looks like to a person: the shapes the host sends to the chat webview.
  *
- * Kept free of imports on purpose. The webview type-checks against these, and anything they
- * pulled in (the plan store, vscode) would come along with them into a browser build.
+ * Kept free of imports from the host on purpose. The webview type-checks against these, and
+ * anything they pulled in (the plan store, vscode) would come along with them into a browser build.
  */
+import type { QCardQuestion } from "../shared/questions.js";
 
 export type PlanStepStatusValue = "pending" | "in_progress" | "completed" | "blocked";
 
@@ -91,11 +92,8 @@ export type WhenBlocked = "defer" | "pause" | "wait";
 export type DeferredDecisionKind = "approval" | "edit" | "question";
 export type DeferredDecisionStatus = "open" | "approved" | "declined" | "answered";
 
-export interface DeferredQuestionView {
-  question: string;
-  options: Array<{ key: string; label: string; description?: string }>;
-  multiSelect?: boolean;
-}
+/** A question as it was asked, without its previews. */
+export type DeferredQuestionView = Omit<QCardQuestion, "preview">;
 
 /** Something the run needed from the user while they were away, queued instead of waited on. */
 export interface DeferredDecisionView {

@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { StatusPill } from "./signal";
 import { post } from "@/lib/bridge";
 import { useLiveClock } from "@/lib/use-live-clock";
 import { useBrowserGates, useResearch } from "@/lib/research-store";
@@ -63,9 +62,9 @@ export function BrowserProposalBody({ proposal: p }: { proposal: BrowserProposal
 
   return (
     <div className="flex flex-col gap-2" aria-label="Browser approval">
-      <div className="chat-sunken px-2 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <StatusPill tone="info" className="text-2xs">{p.kind === "domain" ? "web access" : p.kind === "search" ? "web search" : p.kind === "input" ? "outbound values" : p.kind === "script" ? "test script" : "browser action"}</StatusPill>
+      <div>
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className="text-xs text-muted-foreground">{p.kind === "domain" ? "web access" : p.kind === "search" ? "web search" : p.kind === "input" ? "outbound values" : p.kind === "script" ? "test script" : "browser action"}</span>
           {hosts.map(host => <span key={host} className="break-all font-mono text-xs text-foreground">{host}</span>)}
         </div>
         <p className="mt-1 whitespace-pre-wrap text-xs leading-snug text-muted-foreground">{p.purpose}</p>
@@ -108,31 +107,29 @@ export function BrowserProposalBody({ proposal: p }: { proposal: BrowserProposal
               {/* The site-wide grant is the primary action: a research read is almost never a
                   single page, and making the narrow one the default is what turned reading a
                   documentation site into an approval per URL. */}
-              <Button type="button" size="xs" disabled={sent} onClick={() => decide("session")}>Allow this session</Button>
-              <Button type="button" size="xs" variant="outline" disabled={sent} onClick={() => decide("page")}>Just this page</Button>
+              <Button type="button" size="sm" disabled={sent} onClick={() => decide("session")}>Allow this session</Button>
+              <Button type="button" size="sm" variant="outline" disabled={sent} onClick={() => decide("page")}>Just this page</Button>
             </>
           ) : p.kind === "search" ? (
             <>
               {/* Turning on the provider's search is one decision per chat, or once for good; it
                   carries no values to review. "Always" saves it in user settings. */}
-              <Button type="button" size="xs" disabled={sent} onClick={() => decide("session")}>Allow this session</Button>
-              <Button type="button" size="xs" variant="outline" disabled={sent} onClick={() => decide("global")}>Always allow</Button>
+              <Button type="button" size="sm" disabled={sent} onClick={() => decide("session")}>Allow this session</Button>
+              <Button type="button" size="sm" variant="outline" disabled={sent} onClick={() => decide("global")}>Always allow</Button>
             </>
           ) : (
-            <Button type="button" size="xs" disabled={sent} onClick={() => decide(edited ? "edit" : "allow")}>Approve exact values</Button>
+            <Button type="button" size="sm" disabled={sent} onClick={() => decide(edited ? "edit" : "allow")}>Approve exact values</Button>
           )}
-          <Button type="button" size="xs" variant="destructive" disabled={sent} onClick={() => decide("deny")}>Deny</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={sent} onClick={() => decide("deny")}>Deny</Button>
         </div>
         {/* Mirrors the always-allow group on a command approval: one decision, two scopes. */}
         {p.kind === "domain" && (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-white/[0.02] px-1.5 py-1">
-            <span className="shrink-0 text-xs text-muted-foreground">
-              Always allow <span className="font-mono text-foreground">{alwaysLabel}</span>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span>Always allow <span className="font-mono text-foreground">{alwaysLabel}</span></span>
+            <span className="flex gap-3">
+              <button type="button" className="text-action" disabled={sent} onClick={() => decide("workspace")}>This project</button>
+              <button type="button" className="text-action" disabled={sent} onClick={() => decide("global")}>All projects</button>
             </span>
-            <div className="ml-auto flex gap-1">
-              <Button type="button" size="xs" variant="outline" disabled={sent} onClick={() => decide("workspace")}>This project</Button>
-              <Button type="button" size="xs" variant="outline" disabled={sent} onClick={() => decide("global")}>All projects</Button>
-            </div>
           </div>
         )}
       </div>

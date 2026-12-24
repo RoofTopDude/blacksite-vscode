@@ -189,11 +189,11 @@ export type ToolState = "ok" | "fail" | "warn" | "pending" | "running";
 
 export function toolStateText(state: ToolState | string): string {
   switch (state) {
-    case "ok": return "OK";
-    case "fail": return "ERR";
-    case "warn": return "WARN";
-    case "pending": return "WAIT";
-    default: return "RUN";
+    case "ok": return "done";
+    case "fail": return "failed";
+    case "warn": return "warning";
+    case "pending": return "waiting for you";
+    default: return "running";
   }
 }
 

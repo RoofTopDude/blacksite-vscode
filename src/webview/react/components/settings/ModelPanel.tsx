@@ -77,7 +77,7 @@ export function ModelPanel() {
 
       {subscription ? <ChatGptAccount /> : <Field label={keyLabel} hint={keyHint}>
         <div className="flex items-center gap-2">
-          <span className={cn("rounded-full border px-2 py-0.5 text-xs font-semibold", keySet ? "border-[color:var(--s-ok)]/40 text-[color:var(--s-ok)]" : "border-border text-muted-foreground")}>
+          <span className={cn("mr-1 text-sm", keySet ? "text-[color:var(--s-ok)]" : "text-muted-foreground")}>
             {keySet ? (isBedrock ? "Credentials set" : "Key set") : (isBedrock ? "No credentials" : "No key")}
           </span>
           <Button size="xs" variant="outline" onClick={() => actions.setApiKey(provider)}>

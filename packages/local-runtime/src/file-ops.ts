@@ -143,7 +143,7 @@ type DetectedEncoding = "utf8" | "utf16le" | "utf16be";
 
 /** Sniff a BOM off the first bytes of a file. UTF-16 files are extremely common on Windows
     (PowerShell 5.1 redirects produce them) and previously read as "binary file (contains NUL
-    bytes)"; a UTF-8 BOM previously leaked an invisible ﻿ into the first line, which made
+    bytes)"; a UTF-8 BOM previously leaked an invisible U+FEFF into the first line, which made
     any file_edit oldString touching that line silently unmatchable. */
 function detectEncoding(first: Buffer): { encoding: DetectedEncoding; bomBytes: number } {
   if (first.length >= 3 && first[0] === 0xef && first[1] === 0xbb && first[2] === 0xbf) return { encoding: "utf8", bomBytes: 3 };
@@ -728,11 +728,13 @@ function looksLikeGlob(value: string): boolean {
   return /[*?[\]]/.test(value);
 }
 
-function matchesInclude(include: string, fileName: string, relPath: string): boolean {
-  if (!looksLikeGlob(include)) return fileName.includes(include) || relPath.includes(include);
+/** A test for file_search's `include`, compiled once per search. */
+function includeFilter(include: string | undefined): (fileName: string, relPath: string) => boolean {
+  if (!include) return () => true;
+  if (!looksLikeGlob(include)) return (fileName, relPath) => fileName.includes(include) || relPath.includes(include);
   const regex = globToRegex(include);
   // A bare `*.ts` should match at any depth, so test the basename too, not just the full path.
-  return regex.test(relPath) || regex.test(fileName);
+  return (fileName, relPath) => regex.test(relPath) || regex.test(fileName);
 }
 
 const SEARCH_MAX_FILE_BYTES = 512 * 1024;
@@ -744,7 +746,7 @@ export type SearchOutputMode = "content" | "files_with_matches" | "count";
 
 export interface SearchFilesOptions extends ExclusionOptions {
   caseSensitive?: boolean;
-  /** Glob (`*.ts`, `**​/*.spec.ts`) or plain substring — see matchesInclude. */
+  /** A glob (`*.ts`, or a path glob such as `src/*.spec.ts`) or a plain substring; see includeFilter. */
   include?: string;
   maxResults?: number;
   /** Lines of surrounding context to attach to each match (0-10). content mode only. */
@@ -812,6 +814,9 @@ export function searchFiles(
   } catch (err) {
     return { ok: false, error: `Invalid pattern: ${err instanceof Error ? err.message : String(err)}` };
   }
+  let included: (fileName: string, relPath: string) => boolean;
+  try { included = includeFilter(options.include); }
+  catch (err) { return { ok: false, error: `Invalid include: ${err instanceof Error ? err.message : String(err)}` }; }
   // `g` makes .test/.exec stateful via lastIndex; reset per use rather than per file so a match
   // in one file can never cause a false negative in the next.
   const matches = (text: string): boolean => { regex.lastIndex = 0; return regex.test(text); };
@@ -889,7 +894,7 @@ export function searchFiles(
       } else if (entry.isFile()) {
         const filePath = path.join(dir, entry.name);
         const rel = path.relative(resolved, filePath).replace(/\\/g, "/");
-        if (options.include && !matchesInclude(options.include, entry.name, rel)) continue;
+        if (!included(entry.name, rel)) continue;
         scanFile(filePath, resolved);
       }
     }

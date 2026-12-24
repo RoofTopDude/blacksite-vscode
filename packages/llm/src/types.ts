@@ -278,6 +278,12 @@ export interface ProviderTurnUsageEvent {
    * Undefined means unknown, and the cost estimate falls back to the session's configured TTL.
    */
   cacheWrite1hTokens?: number;
+  /**
+   * Tokens in the context of the last request, when that is not what the counts above add up to: a
+   * route that makes several requests for one step reports what they cost together, which is no
+   * measure of how full the window is.
+   */
+  contextTokens?: number;
   /** Searches the provider ran itself during this request. Billed per search, not per token. */
   webSearchRequests?: number;
   /** The processing tier that actually served the request, as echoed back by the provider —

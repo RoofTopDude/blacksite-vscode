@@ -4,7 +4,7 @@ import * as http from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser, type Page } from "playwright-core";
 
-/* A running shell command's output, live, in the built chat webview: the live-action strip
+/* A running shell command's output, live, in the built chat webview: the status bar
    shows its newest line and opens straight to the terminal; the terminal redraws progress
    lines in place and reports how the command ended. */
 
@@ -61,10 +61,9 @@ describe("built chat webview — live terminal output", () => {
     ] });
     await post({ type: "stream_tool_output", id: TURN, toolCallId: "sh-1", chunks: [{ stream: "stdout", text: "\x1b[32m✓\x1b[39m 2034 modules transformed.\n" }, { stream: "stderr", text: "(!) large chunk\n" }] });
 
-    /* The strip names the command and carries its newest line. */
-    const strip = page.locator("button.live-action");
-    await strip.getByText("(!) large chunk").waitFor({ timeout: 5000 });
-    await strip.click();
+    /* The status bar names the command and carries its newest line. */
+    await page.locator(".status-detail", { hasText: "(!) large chunk" }).waitFor({ timeout: 5000 });
+    await page.locator("button.status-now", { hasText: "npm run build" }).click();
 
     const terminal = page.getByRole("log", { name: "Output of npm run build" });
     await terminal.waitFor({ timeout: 5000 });

@@ -194,13 +194,15 @@ describe("toolResultPresentation", () => {
     const p = toolResultPresentation("code_navigate", {
       ok: true, kind: "definition", locations: [], notice: "No definition provider for .py files. Is the ms-python.python extension installed?",
     });
-    expect(p.state).toBe("fail");
+    // Looking and finding nothing is an answer, not a failure.
+    expect(p.state).toBe("ok");
     expect(p.preview).toContain("ms-python.python");
   });
 
-  it("falls back to the bare kind when code_navigate is empty with no notice", () => {
+  it("says nothing was found when code_navigate is empty with no notice", () => {
     const p = toolResultPresentation("code_navigate", { ok: true, kind: "references", locations: [] });
-    expect(p.preview).toBe("references");
+    expect(p).toMatchObject({ state: "ok", preview: "nothing found" });
+    expect(toolResultPresentation("code_navigate", { ok: false, kind: "references", locations: [] }).state).toBe("fail");
   });
 
   it("handles code_inlay_hints with hints", () => {
@@ -305,7 +307,15 @@ describe("toolResultPresentation", () => {
   it("handles question_card answered result (single question)", () => {
     const p = toolResultPresentation("question_card", { answers: [{ question: "Continue?", selectedKeys: ["yes"], selectedLabels: ["yes"] }] });
     expect(p.state).toBe("ok");
-    expect(p.label).toContain('"yes" selected');
+    expect(p.label).toBe("yes");
+  });
+
+  it("shows a ranking, a value, typed words and a skip for what they are", () => {
+    const label = (answer: Record<string, unknown>) => toolResultPresentation("question_card", { answers: [{ question: "Q", ...answer }] }).label;
+    expect(label({ ranking: ["Speed", "Size"] })).toContain("Speed");
+    expect(label({ value: 6 })).toContain("6");
+    expect(label({ text: "Neither, keep the old one" })).toContain("Neither");
+    expect(label({ declined: true })).toMatch(/skipped|no answer/i);
   });
 
   it("handles question_card answered result (multiple questions)", () => {
@@ -316,7 +326,7 @@ describe("toolResultPresentation", () => {
       ],
     });
     expect(p.state).toBe("ok");
-    expect(p.label).toBe("2 questions answered");
+    expect(p.label).toBe("2 answers");
   });
 
   it("handles subagent_spawn success", () => {
@@ -426,6 +436,15 @@ describe("toolResultPresentation", () => {
     const p = toolResultPresentation("file_read", JSON.stringify({ path: "x.ts", sizeBytes: 100, content: "hi" }));
     expect(p.state).toBe("ok");
     expect(p.label).toContain("x.ts");
+  });
+});
+
+describe("loading tools", () => {
+  it("names the tools instead of showing the raw result", () => {
+    const shown = toolResultPresentation("tool_search", { ok: true, loaded: [{ name: "web_search", summary: "Search the web." }, { name: "file_read", summary: "Read a file." }], message: "Loaded 2 tools; call them directly from now on." });
+    expect(shown.label).toBe("2 tools");
+    expect(shown.preview).toMatch(/^[^{[]+, [^{[]+$/);
+    expect(toolResultPresentation("tool_search", { ok: false, error: "Nothing new was loaded." }).state).toBe("fail");
   });
 });
 
@@ -548,6 +567,11 @@ describe("toolIntentPhrase", () => {
     expect(toolIntentPhrase("file_write", { path: "a/b/store.ts" })).toEqual({ verb: "Writing", target: "store.ts" });
   });
 
+  it("calls the root of the project what it is", () => {
+    for (const input of [{ path: "." }, { path: "./" }, {}]) expect(toolIntentPhrase("file_list", input)).toEqual({ verb: "Listing", target: "the project root" });
+    expect(toolIntentPhrase("file_list", { path: "src/graph" }).target).toBe("graph");
+  });
+
   it("summarizes a batch edit by file count rather than a path", () => {
     expect(toolIntentPhrase("file_edit_batch", { edits: [{ path: "a" }, { path: "b" }] })).toEqual({ verb: "Editing", target: "2 files" });
   });
@@ -555,7 +579,7 @@ describe("toolIntentPhrase", () => {
   it("surfaces the command for shell runs", () => {
     const p = toolIntentPhrase("shell_run", { command: "npm", args: ["run", "test", "extra"] });
     expect(p.verb).toBe("Running");
-    expect(p.target).toBe("npm run test");
+    expect(p.target).toBe("npm run test extra");
   });
 
   it("shows the git op and the search pattern", () => {

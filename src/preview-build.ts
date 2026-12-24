@@ -385,6 +385,28 @@ function codeResolveDir(workspaceRoot: string, resolveFrom?: string): { dir?: st
  * is the entry itself; esbuild still resolves its static package/relative imports, imported CSS,
  * shaders, images, fonts, media, and model assets into a self-contained sandbox module.
  */
+/** Serves the authored code as a module of its own, so the harness around it can import it. */
+function authoredModulePlugin(code: string, resolveDir: string): import("esbuild").Plugin {
+  return {
+    name: "blacksite-preview-authored",
+    setup(build) {
+      build.onResolve({ filter: new RegExp(`^${AUTHORED_PREVIEW_FILE.replace(/\./g, "\\.")}$`) }, () => ({ path: AUTHORED_PREVIEW_FILE, namespace: "authored" }));
+      build.onLoad({ filter: /.*/, namespace: "authored" }, () => ({ contents: code, loader: "tsx", resolveDir }));
+    },
+  };
+}
+
+/** Code that exports a component is asking to be rendered; do that rather than leave the frame
+ *  empty because nothing called createRoot. */
+const AUTHORED_COMPONENT_HARNESS = [
+  `import { createElement, isValidElement } from "react";`,
+  `import { createRoot } from "react-dom/client";`,
+  `import view from "${AUTHORED_PREVIEW_FILE}";`,
+  `const host = document.createElement("div");`,
+  `document.body.appendChild(host);`,
+  `createRoot(host).render(isValidElement(view) ? view : createElement(view));`,
+].join("\n");
+
 export async function buildCodePreview(
   workspaceRoot: string,
   preview: PreviewCode,
@@ -416,16 +438,17 @@ export async function buildCodePreview(
     };
   }
 
+  const exportsComponent = /\bexport\s+default\b/.test(code);
   const fallback = reactFallback(resolved.dir);
   try {
     const result = await esbuild.build({
       absWorkingDir: workspaceRoot,
       stdin: {
-        contents: code,
+        contents: exportsComponent ? AUTHORED_COMPONENT_HARNESS : code,
         resolveDir: resolved.dir,
         // TSX is a permissive authored-preview surface: it accepts JS, TypeScript, JSX, and TSX.
         loader: "tsx",
-        sourcefile: AUTHORED_PREVIEW_FILE,
+        sourcefile: exportsComponent ? "preview-harness.tsx" : AUTHORED_PREVIEW_FILE,
       },
       nodePaths: fallback ? [fallback] : [],
       metafile: !!fallback,
@@ -441,7 +464,7 @@ export async function buildCodePreview(
       loader: VISUAL_ASSET_LOADERS,
       define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
       logLevel: "silent",
-      plugins: [workspaceBoundaryPlugin(workspaceRoot)],
+      plugins: [workspaceBoundaryPlugin(workspaceRoot), ...(exportsComponent ? [authoredModulePlugin(code, resolved.dir)] : [])],
     });
     const js = result.outputFiles?.find((file) => file.path.endsWith(".js"));
     const css = result.outputFiles?.find((file) => file.path.endsWith(".css"));

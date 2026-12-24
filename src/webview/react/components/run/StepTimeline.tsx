@@ -6,6 +6,7 @@ import type { PlanRunView } from "@/lib/protocol";
 import { formatRunDuration } from "@/lib/run-format";
 import { formatClock } from "@/lib/format";
 import { EvidenceChips, StepStatusIcon } from "./bits";
+import { Unfold } from "@/components/ui/unfold";
 
 /**
  * Every phase and step of the plan with when it ran, how long it took, how often it was tried
@@ -41,7 +42,7 @@ function Phase({ run, phase, index }: { run: PlanRunView; phase: PlanRunView["ph
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={phase.title}>{phase.title}</span>
         <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{done}/{phase.steps.length}</span>
       </button>
-      {open && (
+      <Unfold open={open}>
         <ul className="ml-3 flex flex-col border-l border-border pl-2">
           {phase.steps.map((step) => {
             const current = run.currentStep?.phaseId === phase.id && run.currentStep.stepId === step.id;
@@ -80,7 +81,7 @@ function Phase({ run, phase, index }: { run: PlanRunView; phase: PlanRunView["ph
             );
           })}
         </ul>
-      )}
+      </Unfold>
     </div>
   );
 }

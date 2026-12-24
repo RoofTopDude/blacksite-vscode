@@ -29,15 +29,11 @@ export interface OrchestrationFlags {
   /** #21. In graph scheduling, hold a ticket whose contract consumes what other open work has said
    *  it will produce, until that work is verified or closed and its output matches the pin. */
   integrationGate: boolean;
-  /** #15 follow-up. Release review/closed tickets from explicit-ID loop queues. */
-  explicitQueueStatusGuard: boolean;
   /** #16. The conductor may propose replans, delegation, verification or a block at milestones.
    *  Proposals are shown and deferred or rejected by the host; none is applied by the model. */
   strategicConductor: boolean;
   /** #17. Explicit read/write access to typed artifact exchange records. */
   artifactExchange: boolean;
-  /** #20. Ignore volatile timing metadata when detecting duplicate tool rounds. */
-  normalizeToolRounds: boolean;
   /** #11. `observe` records contracts and receipts without changing behaviour; `enforce` adds
    *  scope gates and lets receipts decide loop outcomes. */
   workContracts: WorkContractsMode;
@@ -111,28 +107,12 @@ export const ORCHESTRATION_FLAGS: readonly OrchestrationFlagSpec[] = [
     rollback: "Set to false. The conductor returns to continue, halt and ask only; proposals already shown stay in the transcript and are not acted on.",
   },
   {
-    id: "explicitQueueStatusGuard",
-    setting: "blacksite.orchestration.explicitQueueStatusGuard",
-    values: [true, false],
-    baseline: false,
-    issue: 15,
-    rollback: "Set to false. Explicit-ID queues return to their original status-blind membership; no ticket state is rewritten.",
-  },
-  {
     id: "artifactExchange",
     setting: "blacksite.orchestration.artifactExchange",
     values: [true, false],
     baseline: false,
     issue: 17,
     rollback: "Set to false. Exchange reads and writes stop; immutable records stay under .blacksite/orchestration/artifact-exchange.",
-  },
-  {
-    id: "normalizeToolRounds",
-    setting: "blacksite.orchestration.normalizeToolRounds",
-    values: [true, false],
-    baseline: false,
-    issue: 20,
-    rollback: "Set to false. Duplicate-round detection uses the original unnormalized results again; no durable state changes.",
   },
   {
     id: "workContracts",
@@ -186,9 +166,7 @@ export const BASELINE_ORCHESTRATION_FLAGS: OrchestrationFlags = Object.freeze({
   verificationReviewer: false,
   integrationGate: false,
   strategicConductor: false,
-  explicitQueueStatusGuard: false,
   artifactExchange: false,
-  normalizeToolRounds: false,
   workContracts: "off",
   workGraph: false,
   signals: "off",

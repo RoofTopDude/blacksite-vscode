@@ -362,7 +362,7 @@ Headed is the better default. An agent driving a browser invisibly is an agent y
 
 | Tool | Purpose |
 | --- | --- |
-| `question_card` | Ask a structured question with options, implications, and optional previews |
+| `question_card` | Ask up to six questions on one card: choose, rank, scale or free text, each option with an optional preview |
 | `ui_design_tokens` | List the project stylesheet's tokens, component classes and font stacks for use in previews |
 | `ui_preview_render` | Render a preview headlessly at the frame size it will be shown at, and return the screenshot |
 

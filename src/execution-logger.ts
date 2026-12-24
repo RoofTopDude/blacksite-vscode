@@ -253,7 +253,7 @@ export class ExecutionLogger {
         break;
 
       case "question_card_result":
-        this._write(`${p}   → Selected: ${event.answers.map((keys) => `"${keys.join(", ")}"`).join(", ")}`);
+        this._write(`${p}   → Answered: ${event.described.map((answer) => `"${answer}"`).join(", ")}`);
         break;
 
       case "steer_delivered":

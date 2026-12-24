@@ -149,8 +149,6 @@ export interface LoopSchedulingContext {
 }
 
 export interface LoopSupervisorOptions {
-  /** Read independently of the graph so graph failures do not disable the status guard. */
-  explicitQueueStatusGuard?: () => boolean;
   scheduling?: (record: LoopRecord) => LoopSchedulingContext;
   /** #18. Undefined, or returning undefined, means the lane's result stands as it is. */
   verification?: () => LoopVerification | undefined;
@@ -407,7 +405,6 @@ export class LoopSupervisor {
     }
     const state = new Map(record.ticketState.map((entry) => [entry.ticketId, entry] as const));
     const base = {
-      explicitQueueStatusGuard: this._options.explicitQueueStatusGuard?.() === true,
       tickets: this._tickets.tickets(),
       spec: record.definition.queue,
       state,

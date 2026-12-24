@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { actions } from "@/lib/store";
-import type { DeferredDecisionView, PlanRunView } from "@/lib/protocol";
+import type { DeferredDecisionView, PlanRunView, QuestionAnswer } from "@/lib/protocol";
+import { QuestionForm } from "@/components/question/QuestionForm";
 import { formatRunDuration, runIsOver } from "@/lib/run-format";
 import { StatusPill } from "@/components/chat/signal";
 
@@ -50,7 +51,7 @@ function DecisionRow({ decision, over }: { decision: DeferredDecisionView; over:
       <div className="text-xs text-muted-foreground">
         {decision.stepTitle ? `During “${decision.stepTitle}” · ` : ""}{age} ago{decision.tier ? ` · ${decision.tier} operation` : ""}
       </div>
-      {open && !over && (decision.kind === "question" ? <QuestionAnswer decision={decision} /> : (
+      {open && !over && (decision.kind === "question" ? <LateAnswer decision={decision} /> : (
         <div className="flex flex-wrap gap-1">
           <button type="button" className={cn(button, "border-primary/40 text-primary")} onClick={() => actions.answerRunDecision(decision.id, "approve")}
             title="The agent may repeat exactly this, once. It is told you approved it.">
@@ -68,46 +69,18 @@ function DecisionRow({ decision, over }: { decision: DeferredDecisionView; over:
   );
 }
 
-function QuestionAnswer({ decision }: { decision: DeferredDecisionView }) {
+/** The question as the agent asked it, answered late. */
+function LateAnswer({ decision }: { decision: DeferredDecisionView }) {
   const questions = decision.questions ?? [];
-  const [chosen, setChosen] = useState<string[][]>(() => questions.map(() => []));
-  const complete = questions.length > 0 && chosen.every((keys) => keys.length > 0);
-
-  function pick(index: number, key: string, multi: boolean): void {
-    setChosen((current) => current.map((keys, at) => {
-      if (at !== index) return keys;
-      if (!multi) return [key];
-      return keys.includes(key) ? keys.filter((entry) => entry !== key) : [...keys, key];
-    }));
-  }
-
+  const [drafts, setDrafts] = useState<Array<QuestionAnswer | null>>(() => questions.map(() => null));
+  if (!questions.length) return null;
   return (
-    <div className="flex flex-col gap-1.5">
-      {questions.map((question, index) => (
-        <div key={index} className="flex flex-col gap-1">
-          {questions.length > 1 && <div className="text-xs">{question.question}</div>}
-          <div className="flex flex-wrap gap-1" role={question.multiSelect ? "group" : "radiogroup"} aria-label={question.question}>
-            {question.options.map((option) => {
-              const selected = chosen[index]?.includes(option.key) ?? false;
-              return (
-                <button key={option.key} type="button" aria-pressed={selected} onClick={() => pick(index, option.key, !!question.multiSelect)}
-                  className={cn(button, selected && "border-primary/50 bg-primary/15 text-foreground")} title={option.description}>
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      <div className="flex flex-wrap gap-1">
-        <button type="button" className={cn(button, "border-primary/40 text-primary")} disabled={!complete} onClick={() => actions.answerRunDecision(decision.id, "answer", chosen)}>
-          Send answer
-        </button>
-        <button type="button" className={button} onClick={() => actions.answerRunDecision(decision.id, "decline")}
-          title="The agent chooses what is easiest to change later and says what it chose.">
-          Let it decide
-        </button>
-      </div>
-    </div>
+    <QuestionForm
+      questions={questions}
+      drafts={drafts}
+      onDraft={(index, draft) => setDrafts((current) => current.map((entry, at) => (at === index ? draft : entry)))}
+      onSubmit={(answers) => actions.answerRunDecision(decision.id, "answer", answers)}
+      onSkip={() => actions.answerRunDecision(decision.id, "decline")}
+    />
   );
 }

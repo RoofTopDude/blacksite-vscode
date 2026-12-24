@@ -10,7 +10,7 @@ const container = document.getElementById("root");
 if (container) {
   createRoot(container).render(
     <StrictMode>
-      <WorkspaceBar current="hooks" />
+      <WorkspaceBar current="hooks" standalone />
       <HooksApp />
     </StrictMode>,
   );
