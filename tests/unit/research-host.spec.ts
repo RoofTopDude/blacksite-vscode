@@ -16,7 +16,7 @@ import { stripMediaForPersistence } from "../../src/agent-session.js";
 import type { BrowserGateEvent } from "../../src/browser/research-host.js";
 import type { ResearchUiState } from "../../src/browser/approval-types.js";
 
-function setup() {
+function setup(bypass?: () => boolean) {
   environment.config.clear();
   const secrets = new Map<string, string>();
   let state!: ResearchUiState;
@@ -25,7 +25,7 @@ function setup() {
     get: async (key: string) => secrets.get(key),
     store: async (key: string, value: string) => { secrets.set(key, value); },
     delete: async (key: string) => { secrets.delete(key); },
-  } } as any, "workspace", message => { state = (message as { state: ResearchUiState }).state; }, () => true, { decide: async () => "{}" }, undefined, event => { gates.push(event); });
+  } } as any, "workspace", message => { state = (message as { state: ResearchUiState }).state; }, () => true, { decide: async () => "{}" }, undefined, event => { gates.push(event); }, bypass);
   return { host, state: () => state, gates };
 }
 
@@ -34,6 +34,98 @@ const anchored = (over: Record<string, unknown> = {}) => ({
   title: "docs.org", document: "", purpose: "Read source page", fields: [],
   anchor: { toolCallId: "tc-1", toolName: "web_read" }, ...over,
 });
+describe("with permissions bypassed", () => {
+  const typed = { kind: "input" as const, operation: "fill", origin: "https://example.com", url: "https://example.com/f", title: "Form", document: "doc", purpose: "Fill", fields: [{ target: "q", label: "query", type: "text", mode: "replace" as const, value: "x" }] };
+  const route = { label: "Claude" } as never;
+
+  it("asks for nothing, and leaves nothing approved once it is off", async () => {
+    let on = true;
+    const { host, state, gates } = setup(() => on);
+    try {
+      await host.handle({ type: "research_get" });
+      expect(await host.coordinator.access("https://unknown.org/a", "Read")).toBeUndefined();
+      expect((await host.coordinator.approve(typed)).fields[0]!.value).toBe("x");
+      await host.coordinator.approve({ ...typed, kind: "script", operation: "evaluate" });
+      expect(gates).toEqual([]);
+      expect(state().audits.map((audit) => audit.approver)).toEqual(["bypass", "bypass"]);
+
+      on = false;
+      expect(host.policy.status("https://unknown.org/a")).toBe("ask");
+      expect(host.policy.domains).toEqual([]);
+      void host.coordinator.approve(typed).catch(() => undefined);
+      await vi.waitFor(() => expect(state().pending).toHaveLength(1));
+    } finally { host.dispose(); }
+  });
+
+  it("does not open a denied site, or any unknown one when those are denied", async () => {
+    const { host } = setup(() => true);
+    try {
+      await host.handle({ type: "research_save", policy: { allowedDomains: [], deniedDomains: ["blocked.org"], unknownDomainPolicy: "ask", searchProvider: "none" } });
+      await expect(host.coordinator.access("https://blocked.org/a", "Read")).rejects.toThrow("denied for blocked.org");
+      await host.handle({ type: "research_save", policy: { allowedDomains: [], deniedDomains: [], unknownDomainPolicy: "deny", searchProvider: "none" } });
+      await expect(host.coordinator.access("https://unknown.org/a", "Read")).rejects.toThrow("deny every site");
+    } finally { host.dispose(); }
+  });
+
+  it("turns the provider's search on without a card, only for as long as it lasts", async () => {
+    let on = true;
+    const { host, state } = setup(() => on);
+    try {
+      expect(await host.dispatch("search", { query: "q" }, undefined, undefined, { hostedRoute: route })).toMatchObject({ ok: true, enabled: "Claude" });
+      expect(host.hostedSearch()).toBeDefined();
+      expect(state().hostedSession).toBe(true);
+      expect(environment.config.has("research.searchProvider")).toBe(false);
+      on = false;
+      expect(host.hostedSearch()).toBeUndefined();
+    } finally { host.dispose(); }
+  });
+
+  it("searches everywhere while it is on, even with search limited to approved sites and none approved", async () => {
+    let on = false;
+    const { host } = setup(() => on);
+    try {
+      await host.handle({ type: "research_save", policy: { allowedDomains: [], deniedDomains: ["blocked.org"], unknownDomainPolicy: "ask", searchProvider: "hosted", searchScope: "approved" } });
+      expect(host.hostedSearch()).toBeUndefined();
+      on = true;
+      expect(host.hostedSearch()).toEqual({ scope: "any", allowedDomains: [], deniedDomains: ["blocked.org"] });
+      await host.handle({ type: "research_save", policy: { allowedDomains: [], deniedDomains: [], unknownDomainPolicy: "deny", searchProvider: "hosted", searchScope: "approved" } });
+      expect(host.hostedSearch()).toBeUndefined();
+    } finally { host.dispose(); }
+  });
+
+  it("does not let a delegation rest on a site only bypass allows, since the delegation would outlast it", async () => {
+    const { host, state } = setup(() => true);
+    const delegation = (domain: string) => ({ type: "research_delegate", delegation: { intent: "Check the docs", model: "m", domains: [domain], operations: ["search"] } });
+    try {
+      await host.handle({ type: "research_save", policy: { allowedDomains: ["approved.org"], deniedDomains: [], unknownDomainPolicy: "ask", searchProvider: "none" } });
+      await host.handle(delegation("unknown.org"));
+      expect(state().error).toContain("Delegate only approved domains");
+      expect(state().delegation).toBeUndefined();
+      await host.handle(delegation("approved.org"));
+      expect(state().delegation?.domains).toEqual(["approved.org"]);
+    } finally { host.dispose(); }
+  });
+
+  it("lets what was already waiting go ahead when it is turned on", async () => {
+    let on = false;
+    const { host, state } = setup(() => on);
+    try {
+      await host.handle({ type: "research_get" });
+      const input = host.coordinator.approve(typed);
+      const site = host.coordinator.access("https://unknown.org/a", "Read");
+      await vi.waitFor(() => expect(host.waiting).toBe(2));
+      on = true;
+      host.allowWaiting();
+      expect((await input).fields[0]!.value).toBe("x");
+      expect((await site)?.domains).toEqual(["unknown.org"]);
+      expect(state().pending).toHaveLength(0);
+      on = false;
+      // One page, not the site: a card answered this way grants no more than it has to.
+      expect(host.policy.status("https://unknown.org/b")).toBe("ask");
+    } finally { host.dispose(); }
+  });
+});
+
 describe("trusted browser host UI", () => {
   it("file edits cannot widen grants, remove a deny, or restore revoked permission", async () => {
     const { host, state } = setup();

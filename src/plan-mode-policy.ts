@@ -42,6 +42,12 @@ export function planModeWithholds(toolName: string): boolean {
 const PLAN_MODE_EXIT_HINT =
   "Plan mode is read-only. Finish the plan and tell the user it is ready; they can switch the request mode to carry it out.";
 
+/** For an MCP tool its server marks destructive, whichever way the call was made. An approval used to
+ *  be what stood in front of it, and with permissions bypassed there is none. */
+export function planModeMcpRefusal(toolName: string): string {
+  return `The MCP server marks "${toolName}" as destructive, so it is unavailable in plan mode. ${PLAN_MODE_EXIT_HINT}`;
+}
+
 /**
  * Why this call may not run in plan mode, or null when it may. Covers the withheld tools (a call
  * the model should never have been able to make) and the argument-dependent cases: a shell or

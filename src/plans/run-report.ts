@@ -33,6 +33,7 @@ const AUTO_ALLOWED_BY: Record<string, string> = {
   charter: "your permission",
   reviewer: "reviewer",
   earlier_answer: "your earlier answer",
+  bypass: "Bypass permissions",
 };
 
 function when(ms: number | undefined): string {
@@ -123,7 +124,7 @@ export function buildRunReport(run: PlanRun, plan: TaskPlan | undefined, extras:
     const by = (kind: string): number => allowed.filter((entry) => entry.by === kind).length;
     lines.push("## Approved without asking you");
     lines.push("");
-    lines.push(`${allowed.length} operation${allowed.length === 1 ? "" : "s"}: ${by("charter")} under the permissions you gave the run, ${by("reviewer")} by the approval reviewer, ${by("earlier_answer")} you had approved from the queue. Check these if anything looks off.`);
+    lines.push(`${allowed.length} operation${allowed.length === 1 ? "" : "s"}: ${by("charter")} under the permissions you gave the run, ${by("reviewer")} by the approval reviewer, ${by("earlier_answer")} you had approved from the queue${by("bypass") ? `, ${by("bypass")} because permissions were bypassed` : ""}. Check these if anything looks off.`);
     lines.push("");
     for (const entry of allowed.slice(-MAX_ALLOWED_LISTED)) {
       lines.push(`- ${when(entry.at)} — ${AUTO_ALLOWED_BY[entry.by] ?? entry.by}: ${cell(entry.description.split("\n")[0] ?? "").slice(0, 180)} (${cell(entry.reason).slice(0, 160)})`);

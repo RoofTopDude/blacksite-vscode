@@ -13,6 +13,12 @@ export interface BrowserApprovalHost {
   persistDomains?(domains: string[], scope: "workspace" | "global"): Promise<void>;
   audit?(event: BrowserAudit): void;
   reviewer?: ContinuationModel;
+  /** Whether the user has permissions bypassed, so nothing is put to them. */
+  bypass?(): boolean;
+}
+/** The answer bypass gives: the narrowest one that lets the operation go ahead. */
+export function bypassDecision(kind: BrowserProposal["kind"]): BrowserDecision["decision"] {
+  return kind === "domain" ? "page" : kind === "search" ? "session" : "allow";
 }
 export interface AccessOptions {
   anchor?: BrowserAnchor;
@@ -61,10 +67,14 @@ export class BrowserApprovalCoordinator {
       cancelled(signal);
       if (epoch !== this.epoch || proposal.session !== this.session || proposal.version !== this.policy.version || Date.now() >= proposal.expiresAt) throw new BrowserPolicyError("stale_target", "Approval expired or policy/delegation changed. Request a fresh proposal.");
     };
-    let approver: "human" | "reviewer" = "human";
+    let approver: BrowserAudit["approver"] = "human";
     let reason = "Human decision";
     let decision: BrowserDecision | undefined;
-    if (this.delegation && this.host.reviewer && withinDelegation(proposal, this.delegation)) {
+    if (this.host.bypass?.()) {
+      approver = "bypass";
+      reason = "Permissions bypassed";
+      decision = { id: proposal.id, decision: bypassDecision(proposal.kind) };
+    } else if (this.delegation && this.host.reviewer && withinDelegation(proposal, this.delegation)) {
       const review = await reviewInput(this.host.reviewer, proposal, this.delegation, signal);
       assertCurrent();
       reason = review.reason;

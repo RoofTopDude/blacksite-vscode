@@ -389,6 +389,8 @@
 .composer-controls .bls-select { width: auto; flex: none; }
 .composer-controls .bls-select-trigger { height: 26px; gap: 4px; border: 0; padding: 0 6px; background: transparent; color: var(--muted-foreground); font-size: var(--text-xs); }
 .composer-controls .bls-select-trigger:hover:not(:disabled), .composer-controls .bls-select-trigger[aria-expanded="true"] { background: var(--secondary); color: var(--foreground); }
+/* Bypass is the one choice that has to be noticed while it is on. */
+.composer-controls .bls-select.is-bypassed .bls-select-trigger, .composer-controls .bls-select.is-bypassed .bls-select-trigger:hover:not(:disabled) { color: var(--s-warn); }
 .composer-controls .bls-select-option { font-size: var(--text-sm); }
 /* In a narrow side bar the words go first to the model, then to the two modes. */
 @container (max-width: 320px) {

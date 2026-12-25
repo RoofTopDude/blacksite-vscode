@@ -146,6 +146,13 @@ what an answer covers, and `src/approval-gate.ts` is the one place consent is as
 | `review` | installs, network, unknown programs | Asks, or goes to the reviewer in Auto-approve |
 | `irreversible` | force push, `rm -rf`, publish | Always asks, whatever was allowed before |
 
+With Bypass permissions on (`src/bypass-permissions.ts`) none of these ask. The chat provider answers
+in three places: the session's gate through `_approvalReviewer`, edits through
+`createAutoModeEditProvider`, and browser proposals through `BrowserApprovalCoordinator`.
+`_createApprovalPromise` is the backstop: every chat card goes through it. Refusals are decided
+before a gate is reached, so bypass never sees them. A new kind of approval must go through one of
+these.
+
 A command that can't be fully read is `review` at least. New rules belong in `command-effects.ts`,
 with a case in `tests/unit/command-effects.spec.ts`.
 

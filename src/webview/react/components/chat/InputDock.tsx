@@ -17,7 +17,7 @@ import { Select } from "@/components/ui/select";
 import type { StarterPrompt } from "./StarterPrompts";
 import { QuickSettings } from "./QuickSettings";
 import { SlashHelp } from "./SlashHelp";
-import type { ReferenceAttachmentInfo, RequestMode } from "@/lib/protocol";
+import type { ApprovalMode, ReferenceAttachmentInfo, RequestMode } from "@/lib/protocol";
 
 interface MentionState { open: boolean; query: string; start: number; active: number; }
 
@@ -30,11 +30,12 @@ const MODE_OPTIONS: ReadonlyArray<{ id: RequestMode; label: string; title: strin
   { id: "debug", label: "Debug", title: "Reproduce, isolate root cause, fix, and validate" },
 ];
 
-/** blacksite.permissions.approvalMode. The labels stand on their own, so neither reads as the
- *  request profile's own "Auto" beside it. */
-const APPROVAL_MODE_OPTIONS: ReadonlyArray<{ id: "ask" | "auto"; label: string; title: string }> = [
+/** How approvals are handled. The labels stand on their own, so none reads as the request profile's
+ *  own "Auto" beside it. */
+const APPROVAL_MODE_OPTIONS: ReadonlyArray<{ id: ApprovalMode; label: string; hint?: string; title: string }> = [
   { id: "ask", label: "Ask first", title: "Approvals: Blacksite asks before a command or change it can't clear by itself." },
   { id: "auto", label: "Auto-approve", title: "Approvals: a reviewer model answers routine requests and brings you only what it won't clear. Anything that can't be undone always comes to you." },
+  { id: "bypass", label: "Bypass", hint: "permissions", title: "Approvals: bypassed in this project. The agent acts without asking, even when it can't be undone. Commands and sites you blocked stay blocked." },
 ];
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -489,8 +490,9 @@ export function InputDock({ starter }: { starter: StarterPrompt | null }) {
               ariaLabel="Approvals"
               title={APPROVAL_MODE_OPTIONS.find(({ id }) => id === store.approvalMode)?.title}
               side="top"
-              options={APPROVAL_MODE_OPTIONS.map(({ id, label }) => ({ value: id, label }))}
-              onChange={(mode) => actions.setApprovalMode(mode === "auto" ? "auto" : "ask")}
+              className={store.approvalMode === "bypass" ? "is-bypassed" : undefined}
+              options={APPROVAL_MODE_OPTIONS.map(({ id, label, hint }) => ({ value: id, label, hint }))}
+              onChange={(mode) => actions.setApprovalMode(mode as ApprovalMode)}
             />
           </QuickSettings>
           <span className="ml-auto flex shrink-0 items-center gap-1">

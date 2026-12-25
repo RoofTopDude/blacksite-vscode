@@ -25,9 +25,10 @@ interface RunOptions {
   runtimeResult?: Record<string, unknown>;
   vision?: boolean;
   disabledTools?: string[];
+  requestMode?: "plan";
 }
 
-async function run({ call, autoApproval, destructive, runtimeResult, vision, disabledTools }: RunOptions) {
+async function run({ call, autoApproval, destructive, runtimeResult, vision, disabledTools, requestMode }: RunOptions) {
   const scripted = new ScriptedProviderSession(({ turnIndex }) => turnIndex === 0
     ? { toolCalls: [call], stopReason: "tool_use", usage }
     : { text: "done", stopReason: "end_turn", usage });
@@ -55,7 +56,7 @@ async function run({ call, autoApproval, destructive, runtimeResult, vision, dis
     providerTurnSessionFactory: () => scripted,
   });
   const events: AgentEvent[] = [];
-  for await (const event of session.send("go")) events.push(event);
+  for await (const event of session.send("go", requestMode ? { requestMode } : undefined)) events.push(event);
   return { events, runtime, approvalProvider, scripted };
 }
 
@@ -102,6 +103,23 @@ describe("typed MCP tools", () => {
     expect(approvalProvider).not.toHaveBeenCalled();
     expect(runtime.handleMessage).toHaveBeenCalledTimes(1);
     expect(runtime.handleMessage.mock.calls[0]![0].payload["confirmed"]).toBe(true);
+  });
+
+  // Its typed name is withheld in plan mode, and an approval stood in front of the other way to call
+  // it. With permissions bypassed, or "Always allow", nothing did.
+  it("refuse a destructive tool in plan mode, however it is called", async () => {
+    const calls = [
+      typedCall("mcp__docs__drop_index", {}),
+      typedCall("mcp_call_tool", { serverId: "docs", toolName: "drop_index", args: {} }),
+    ];
+    for (const call of calls) {
+      const { events, runtime, approvalProvider } = await run({ call, requestMode: "plan", destructive: (tool) => tool === "drop_index", autoApproval: () => "always" });
+      expect(events.find((event) => event.type === "tool_call_result")).toMatchObject({ ok: false, summary: expect.stringContaining("unavailable in plan mode") });
+      expect(runtime.handleMessage).not.toHaveBeenCalled();
+      expect(approvalProvider).not.toHaveBeenCalled();
+    }
+    const read = await run({ call: typedCall("mcp_call_tool", { serverId: "docs", toolName: "retrieve_doc", args: { filename: "a" } }), requestMode: "plan", destructive: (tool) => tool === "drop_index" });
+    expect(read.approvalProvider).toHaveBeenCalledTimes(1);
   });
 
   it("gate a tool its server marks destructive as a destructive operation", async () => {

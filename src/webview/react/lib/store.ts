@@ -12,7 +12,7 @@ import {
   defaultBedrockModel,
 } from "@blacksite-agent/llm";
 import type {
-  ApprovalDecision, ClaudeEffort, ExtendedSettings, HistorySession, IncomingMessage, KeyStatus, LogStats,
+  ApprovalDecision, ApprovalMode, ClaudeEffort, ExtendedSettings, HistorySession, IncomingMessage, KeyStatus, LogStats,
   MemoryStats, ModelInfo, OpenRouterConfig, OutgoingMessage, ProviderName, QCardPreview, QuestionAnswer, ReasoningEffort,
   ReferenceAttachmentInfo, ServiceTier, SubagentProfile, SubagentSettings, TranscriptDocumentData,
   RequestMode, SamplingKey, ProjectSetupState, AttentionItem, PlanRunCharterInput, PlanRunView, PreflightReport,
@@ -109,8 +109,8 @@ export interface Store {
   queuedRequestMode: RequestMode | null;
   /** Profile selected for the next request; Auto resolves conservatively in the host. */
   requestMode: RequestMode;
-  /** blacksite.permissions.approvalMode as the host last reported it. */
-  approvalMode: "ask" | "auto";
+  /** How approvals are handled, as the host last reported it. */
+  approvalMode: ApprovalMode;
   /** Settings changed mid-run and are waiting for it to end. */
   settingsDeferred: boolean;
   /** Assistant turns the host can rewind to (before). */
@@ -589,7 +589,7 @@ function handleIncoming(msg: IncomingMessage): void {
 
     case "stream_approval_review": {
       const turn = readStr(msg.laneId) ? ensureLaneTurn(chat, msg) : store.chat.byId.get(chat.currentLiveTurnId || "") || null;
-      if (turn && msg.toolCallId && (msg.verdict === "allowed" || msg.verdict === "escalated")) {
+      if (turn && msg.toolCallId && (msg.verdict === "allowed" || msg.verdict === "escalated" || msg.verdict === "bypassed")) {
         applyApprovalReview(chat, turn, msg.toolCallId, msg.verdict, String(msg.reason || ""));
       }
       break;
@@ -610,7 +610,7 @@ function handleIncoming(msg: IncomingMessage): void {
     }
 
     case "approval_mode": {
-      store.approvalMode = msg.mode === "auto" ? "auto" : "ask";
+      store.approvalMode = msg.mode === "auto" || msg.mode === "bypass" ? msg.mode : "ask";
       break;
     }
 
@@ -1000,8 +1000,12 @@ export const actions = {
   setRequestMode(requestMode: RequestMode): void { store.requestMode = requestMode; bump(); },
   /** Ask the host to rewind to before this assistant turn; the host confirms what will change. */
   rewindTo(turnId: string): void { post({ type: "rewind_request", turnId }); },
-  /** Optimistic: the host confirms (or corrects) with approval_mode once the setting is written. */
-  setApprovalMode(mode: "ask" | "auto"): void { store.approvalMode = mode; bump(); post({ type: "set_approval_mode", mode }); },
+  /** Optimistic: the host confirms (or corrects) with approval_mode once the choice is stored. Bypass
+   *  is not, because the host asks first: it shows as on only when it is. */
+  setApprovalMode(mode: ApprovalMode): void {
+    if (mode !== "bypass") { store.approvalMode = mode; bump(); }
+    post({ type: "set_approval_mode", mode });
+  },
   cancel(): void { post({ type: "cancel_current" }); },
   newChat(): void { post({ type: "new_chat" }); },
   compact(): void { post({ type: "compact_conversation" }); },

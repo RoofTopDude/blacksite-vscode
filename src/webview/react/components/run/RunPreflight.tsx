@@ -29,6 +29,12 @@ export function RunPreflight() {
   return <Dialog key={report.planId} report={report} />;
 }
 
+const APPROVAL_CHOICES = [
+  { id: "ask", label: "Ask first", title: "Ask before every gated operation. A run in this mode stops at each one until you answer." },
+  { id: "auto", label: "Auto-approve", title: "Routine operations are approved by a separate reviewer; the rest still ask." },
+  { id: "bypass", label: "Bypass", title: "Nothing asks, including what can't be undone. You are asked to confirm this before it is turned on." },
+] as const;
+
 /** What each permission covers, in the words the tooltip uses. Matched exactly by the harness. */
 const PERMISSION_HINTS: Record<RunPermissionValue, string> = {
   install_dependencies: "npm ci, pnpm install, uv sync, pip install -r requirements.txt and the like. Never adds a package by name, never a global install or another registry.",
@@ -64,12 +70,14 @@ function Dialog({ report }: { report: PreflightReport }) {
     if (blocked === "pause" && Number.isFinite(away) && away > 0) charter.pauseWhenBlockedMinutes = away;
     if (blocked === "defer") charter.deferAfterMinutes = Number.isFinite(grace) && grace >= 0 ? grace : 2;
     // Pushing needs a branch of the run's own, which only an isolated copy has.
-    charter.allow = allow.filter((permission) => isolated || permission !== "push_run_branch");
+    // With permissions bypassed nothing was ticked, so nothing stays allowed if bypass is turned off.
+    charter.allow = bypassed ? [] : allow.filter((permission) => isolated || permission !== "push_run_branch");
     if (isolated && report.isolation.available) charter.isolated = true;
     actions.startPlanRun(report.planId, charter);
   }
 
   const iso = report.isolation;
+  const bypassed = store.approvalMode === "bypass";
 
   const warnings = report.findings.filter((finding) => finding.level === "warn");
   const notes = report.findings.filter((finding) => finding.level === "info");
@@ -175,14 +183,13 @@ function Dialog({ report }: { report: PreflightReport }) {
 
         <section aria-label="What you are agreeing to" className="flex flex-col gap-2 rounded-lg border border-border bg-white/[0.02] p-3">
           <div className="text-xs font-semibold text-muted-foreground">While it runs</div>
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span title="Destructive operations, service changes and anything outside the workspace always ask, whatever this is set to.">Approvals</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm">
+            <span title="With Ask first and Auto-approve, destructive operations and service changes always come to you.">Approvals</span>
             <div className="inline-flex overflow-hidden rounded-md border border-border" role="group" aria-label="Approval mode">
-              {(["ask", "auto"] as const).map((mode) => (
-                <button key={mode} type="button" aria-pressed={store.approvalMode === mode} onClick={() => actions.setApprovalMode(mode)}
-                  className={cn("px-2.5 py-1 text-xs font-medium", store.approvalMode === mode ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:text-foreground")}
-                  title={mode === "ask" ? "Ask before every gated operation. A run in this mode stops at each one until you answer." : "Routine operations are approved by a separate reviewer; the rest still ask."}>
-                  {mode === "ask" ? "Ask first" : "Auto-approve"}
+              {APPROVAL_CHOICES.map(({ id, label, title }) => (
+                <button key={id} type="button" aria-pressed={store.approvalMode === id} onClick={() => actions.setApprovalMode(id)} title={title}
+                  className={cn("whitespace-nowrap px-1.5 py-1 text-xs font-medium min-[360px]:px-2.5", store.approvalMode === id ? "bg-primary/20 text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                  {label}
                 </button>
               ))}
             </div>
@@ -195,10 +202,10 @@ function Dialog({ report }: { report: PreflightReport }) {
             <span>Stop after</span>
             <span className="inline-flex items-center gap-1"><input className={field} inputMode="numeric" value={maxMinutes} placeholder="none" onChange={(event) => setMaxMinutes(event.target.value)} aria-label="Time limit in minutes" />min</span>
           </label>
-          <div className="flex items-center justify-between gap-3 text-sm" title="What happens when the run needs an approval or an answer and you are not there. Queued decisions wait under Decisions on the run bar; nothing queued ever runs without you.">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm" title="What happens when the run needs an approval or an answer and you are not there. Queued decisions wait under Decisions on the run bar; nothing queued ever runs without you.">
             <span>If it needs me</span>
-            <span className="inline-flex items-center gap-1.5">
-              <select className="h-7 rounded-md border border-input bg-popover px-1.5 text-sm" value={blocked} onChange={(event) => setBlocked(event.target.value as WhenBlocked)} aria-label="When blocked on you">
+            <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
+              <select className="h-7 min-w-0 rounded-md border border-input bg-popover px-1.5 text-sm" value={blocked} onChange={(event) => setBlocked(event.target.value as WhenBlocked)} aria-label="When blocked on you">
                 <option value="defer">Queue it and carry on after</option>
                 <option value="pause">Pause after</option>
                 <option value="wait">Keep waiting</option>
@@ -211,9 +218,9 @@ function Dialog({ report }: { report: PreflightReport }) {
             <span>Pause if something looks wrong</span>
             <input type="checkbox" className="size-4 accent-[color:var(--primary)]" checked={tripwires} onChange={(event) => setTripwires(event.target.checked)} aria-label="Tripwires" />
           </label>
-          <div className="flex items-center justify-between gap-3 text-sm" title="How loudly to tell you outside the chat. Nothing is shown while you are looking at it.">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-sm" title="How loudly to tell you outside the chat. Nothing is shown while you are looking at it.">
             <span>Tell me</span>
-            <select className="h-7 rounded-md border border-input bg-popover px-1.5 text-sm" value={notifications} onChange={(event) => setNotifications(event.target.value as "attention" | "all" | "off")} aria-label="Notifications">
+            <select className="h-7 min-w-0 max-w-full rounded-md border border-input bg-popover px-1.5 text-sm" value={notifications} onChange={(event) => setNotifications(event.target.value as "attention" | "all" | "off")} aria-label="Notifications">
               <option value="attention">When it needs me or finishes</option>
               <option value="all">About every wait and pause</option>
               <option value="off">Never</option>
@@ -223,7 +230,8 @@ function Dialog({ report }: { report: PreflightReport }) {
 
         <section aria-label="What it may do without asking" className="flex flex-col gap-1.5 rounded-lg border border-border bg-white/[0.02] p-3">
           <div className="text-xs font-semibold text-muted-foreground" title="Matched exactly against each command, for this run only. Destructive operations, external services, anything outside the workspace and anything else always follow the approval mode.">It may, without asking</div>
-          {RUN_PERMISSION_VALUES.map((permission) => {
+          {bypassed && <div className="text-sm">Anything, including what can't be undone. Permissions are bypassed.</div>}
+          {!bypassed && RUN_PERMISSION_VALUES.map((permission) => {
             const needsCopy = permission === "push_run_branch" && !isolated;
             return (
               <label key={permission} className={cn("flex items-start gap-2 text-sm", needsCopy && "opacity-40")} title={needsCopy ? "Only an isolated copy has a branch of its own to push." : PERMISSION_HINTS[permission]}>
@@ -232,7 +240,7 @@ function Dialog({ report }: { report: PreflightReport }) {
               </label>
             );
           })}
-          <div className="text-xs text-muted-foreground">Destructive operations, external services and anything outside the workspace always ask, whatever is ticked.</div>
+          <div className="text-xs text-muted-foreground">{bypassed ? "The limits above still stop it, and so do commands and sites you have blocked." : "Destructive operations, external services and anything outside the workspace always ask, whatever is ticked."}</div>
         </section>
 
         <div className="flex items-center justify-end gap-2">

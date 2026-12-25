@@ -83,14 +83,16 @@ file read, run **Blacksite: Rebuild Codebase Map Index**.
 
 ### It keeps asking for approvals
 
-Three things cut this down, from least to most hands-off:
+Four things cut this down, from least to most hands-off:
 
 1. Choose **Always run this project's checks** the first time it asks. Tests, builds and linters stop
    asking in this project.
 2. Choose **Allow similar this turn**, or **Always allow** for a command you use often.
 3. Switch the chat to **Auto-approve**. Edits apply, and a reviewer settles ordinary commands for you.
+4. Switch it to **Bypass permissions** and nothing asks. Read
+   [what that covers](approvals-and-safety.html#bypass-permissions) first.
 
-Commands that can't be undone keep asking in every mode. See
+Commands that can't be undone keep asking with the first three. See
 [Approvals & Safety](approvals-and-safety.html#gate-2-commands).
 
 ### It refuses to run a command

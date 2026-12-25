@@ -136,6 +136,7 @@ function ChangeDetail({ call, change }: { call: ToolCall; change: ToolChange }) 
 function approvalOutcome(call: ToolCall): string {
   if (call.approvalState === "denied") return "You denied this.";
   if (call.approvalState !== "granted") return "";
+  if (call.approvalReview?.verdict === "bypassed") return "Not asked: permissions are bypassed.";
   if (call.approvalReview?.verdict === "allowed") return `Auto mode allowed this${call.approvalReview.reason ? `: ${call.approvalReview.reason}` : "."}`;
   if (call.approvalDecision === "allow_all") return "Allowed for this turn.";
   if (call.approvalDecision === "allow_always") return "Always allowed.";
@@ -149,7 +150,7 @@ function PendingApproval({ call }: { call: ToolCall }) {
     const proposal = gates.find((gate) => gate.proposal.id === call.browserProposalId)?.proposal;
     return proposal ? <BrowserProposalBody key={proposal.id} proposal={proposal} /> : <BrowserProposalPlaceholder />;
   }
-  const review = call.approvalReview?.reason;
+  const review = call.approvalReview?.verdict === "escalated" ? call.approvalReview.reason : "";
   return (
     <div className="flex flex-col gap-2">
       <div className="text-xs leading-snug text-muted-foreground">

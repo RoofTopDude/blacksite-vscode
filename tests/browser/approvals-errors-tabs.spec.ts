@@ -138,6 +138,51 @@ describe("built webviews — approvals, failures, tabs", () => {
     await page.context().close();
   });
 
+  it("asks the host for bypass, and shows it as on only when the host says so", async () => {
+    const page = await open();
+    const approvals = page.getByRole("button", { name: "Approvals", exact: true });
+    const colour = () => approvals.evaluate((el) => getComputedStyle(el).color);
+    const quiet = await colour();
+    await approvals.click();
+    await page.getByRole("option", { name: "Bypass permissions" }).waitFor();
+    await shot(page, "bypass-choices");
+    await page.getByRole("option", { name: "Bypass permissions" }).click();
+    expect(await sent(page)).toContainEqual({ type: "set_approval_mode", mode: "bypass" });
+    // The host asks in a dialog of its own first. Declined, the choice has never moved. The wait is
+    // longer than the store takes to draw a change, so a change would have shown.
+    await page.waitForTimeout(200);
+    expect(await approvals.textContent()).toBe("Ask first");
+
+    await post(page, { type: "approval_mode", mode: "bypass" });
+    await page.waitForFunction(() => [...document.querySelectorAll(".composer-controls .bls-select")].some((el) => el.textContent === "Bypass"));
+    await page.mouse.move(0, 0);
+    await page.waitForTimeout(300);
+    expect(await colour()).not.toBe(quiet);
+    await shot(page, "bypass-on");
+
+    await approvals.click();
+    await page.getByRole("option", { name: "Ask first" }).click();
+    await page.waitForFunction(() => [...document.querySelectorAll(".composer-controls .bls-select")].some((el) => el.textContent === "Ask first"));
+    expect(await sent(page)).toContainEqual({ type: "set_approval_mode", mode: "ask" });
+    await page.context().close();
+  });
+
+  it("says in the step's details that a call ran without being asked about", async () => {
+    const page = await open();
+    await post(page, { type: "approval_mode", mode: "bypass" });
+    await post(page, { type: "stream_start", id: "turn-1" });
+    await post(page, { type: "stream_tool_call", toolCallId: "call-1", toolName: "shell_run", input: { command: "git push --force" } });
+    await post(page, { type: "stream_approval_review", toolCallId: "call-1", verdict: "bypassed", reason: "Bypass permissions was on." });
+    await post(page, { type: "stream_approval_result", toolCallId: "call-1", granted: true, decision: "allow" });
+    expect(await page.getByRole("button", { name: /^Allow/ }).count()).toBe(0);
+    await page.locator("[data-tool-call-id], .work-row, .step-row").first().waitFor({ timeout: 2_000 }).catch(() => undefined);
+    await page.getByText("git push --force").first().click();
+    await page.getByText("Not asked: permissions are bypassed.").first().waitFor();
+    expect(await page.getByText("Auto mode allowed this").count()).toBe(0);
+    await shot(page, "bypass-step");
+    await page.context().close();
+  });
+
   it("shows one row of tabs, and a second only for the pages inside Work and Library", async () => {
     const page = await open("tickets");
     const top = page.locator(".workspace-pages button");

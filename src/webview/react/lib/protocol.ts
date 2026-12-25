@@ -321,6 +321,8 @@ import type { QCardQuestion, QuestionAnswer } from "../../../shared/questions";
 export type { QCardOption, QCardPreview, QCardQuestion, QuestionAnswer } from "../../../shared/questions";
 
 export type ApprovalDecision = "allow" | "allow_all" | "allow_always" | "deny";
+export type ApprovalMode = "ask" | "auto" | "bypass";
+export type ApprovalVerdict = "allowed" | "escalated" | "bypassed";
 
 export interface HistorySession {
   sessionId: string;
@@ -429,10 +431,11 @@ export type IncomingMessage =
       /** Which answers the card offers (ApprovalChoices in agent-session.ts). */
       irreversible?: boolean; similar?: string; rule?: string }
   | { type: "stream_approval_result"; id: string; toolCallId?: string; granted?: boolean; decision?: ApprovalDecision; laneId?: string }
-  /** Auto mode's decision on a gated call: "allowed" ran it, "escalated" is asking the user next. */
-  | { type: "stream_approval_review"; id: string; toolCallId?: string; verdict?: "allowed" | "escalated"; reason?: string; laneId?: string }
-  /** blacksite.permissions.approvalMode, as the host reads it (user settings only). */
-  | { type: "approval_mode"; mode?: "ask" | "auto" }
+  /** The approval mode's decision on a gated call: auto mode "allowed" it or "escalated" it to the
+   *  user, or it ran because permissions are "bypassed". */
+  | { type: "stream_approval_review"; id: string; toolCallId?: string; verdict?: ApprovalVerdict; reason?: string; laneId?: string }
+  /** How approvals are handled here: bypass for this project, else blacksite.permissions.approvalMode. */
+  | { type: "approval_mode"; mode?: ApprovalMode }
   /** Settings changed while a run was going; it keeps the ones it started with. */
   | { type: "settings_deferred"; waiting?: boolean }
   /** Assistant turns of the active conversation that can be rewound (see src/rewind.ts). */
@@ -543,7 +546,7 @@ export type OutgoingMessage =
   | { type: "set_reasoning_effort"; provider: ProviderName; effort: ReasoningEffort }
   | { type: "set_service_tier"; provider: ProviderName; tier: ServiceTier }
   | { type: "set_base_url"; provider: ProviderName; baseUrl: string }
-  | { type: "set_approval_mode"; mode: "ask" | "auto" }
+  | { type: "set_approval_mode"; mode: ApprovalMode }
   | { type: "rewind_request"; turnId: string }
   | { type: "set_cache_ttl"; provider: ProviderName; ttl: "5m" | "1h" }
   | { type: "set_fast_mode"; provider: ProviderName; enabled: boolean }

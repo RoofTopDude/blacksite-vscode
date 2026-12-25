@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { createHash } from "node:crypto";
-import { BrowserApprovalCoordinator } from "./approval-coordinator.js";
+import { BrowserApprovalCoordinator, bypassDecision } from "./approval-coordinator.js";
 import { BrowserPolicyError, type BrowserAnchor, type BrowserAudit, type BrowserDecision, type BrowserDelegation, type BrowserProposal, type ResearchUiState, type SearchProvider } from "./approval-types.js";
 import { type HostedSearchPolicy, type SearchScope } from "@blacksite-agent/llm";
 import { DomainPolicy, EMPTY_POLICY, normalizeDomain, normalizePolicy, readPolicy, redactedUrl, type ResearchPolicy } from "./domain-policy.js";
@@ -58,12 +58,15 @@ export class ResearchHost {
   private hostedGrant = false;
   /** Hosted search declined for this chat session; web_search stops asking until it is reset. */
   private hostedDeclined = false;
+  private hostedByBypass = false;
   private readonly attestation: string;
   private ready: Promise<void>;
   private configSubscription: vscode.Disposable;
-  constructor(private context: vscode.ExtensionContext, workspace: string, private post: (message: unknown) => void, private visible: () => boolean, reviewer: ContinuationModel, private onRevoke?: () => void, private onGate?: (event: BrowserGateEvent) => void) {
+  constructor(private context: vscode.ExtensionContext, workspace: string, private post: (message: unknown) => void, private visible: () => boolean, reviewer: ContinuationModel, private onRevoke?: () => void, private onGate?: (event: BrowserGateEvent) => void, private bypass: () => boolean = () => false) {
     this.attestation = `research.policy.${createHash("sha256").update(workspace).digest("hex")}`;
+    this.policy.bypass = () => this.bypass();
     this.coordinator = new BrowserApprovalCoordinator(this.policy, {
+      bypass: () => this.bypass(),
       ask: (p, signal) => this.ask(p, signal),
       persistDomains: async (domains, scope) => { const policy = structuredClone(this.policy.settings); policy.allowedDomains.push(...domains); await this.save(policy, scope); },
       audit: event => { this.audits = [...this.audits.slice(-99), event]; void this.send(); },
@@ -137,8 +140,10 @@ export class ResearchHost {
   async dispatch(action: string, payload: Record<string, unknown>, signal?: AbortSignal, anchor?: BrowserAnchor, context?: ResearchContext): Promise<unknown> { await this.ready; return this.service.dispatch(action, payload, signal, anchor, context); }
   private hostedEnabled(): boolean {
     const provider = this.policy.settings.searchProvider;
-    return provider === "hosted" || (provider === "none" && this.hostedGrant);
+    return provider === "hosted" || (provider === "none" && this.hostedForSession());
   }
+  /** Allowed by the user for this session, or turned on under bypass and only as long as that lasts. */
+  private hostedForSession(): boolean { return this.hostedGrant || (this.hostedByBypass && this.bypass()); }
   /**
    * The provider's own search, when it is on for this chat: what a session needs to declare it.
    * Undefined when it is off — and when it is limited to approved sites but none are, since a
@@ -146,7 +151,8 @@ export class ResearchHost {
    */
   hostedSearch(): HostedSearchPolicy | undefined {
     if (!this.hostedEnabled()) return undefined;
-    const scope = this.policy.settings.searchScope ?? "any";
+    // With permissions bypassed any site not denied may be read, so there is no list to search within.
+    const scope = this.policy.open ? "any" : this.policy.settings.searchScope ?? "any";
     const allowedDomains = this.policy.domains;
     if (scope === "approved" && !allowedDomains.length) return undefined;
     return { scope, allowedDomains, deniedDomains: [...this.policy.settings.deniedDomains] };
@@ -160,7 +166,8 @@ export class ResearchHost {
    * session's domain grants mid-run.
    */
   private async enableHosted(scope: "session" | "global"): Promise<void> {
-    this.hostedGrant = true;
+    if (scope === "session" && this.bypass()) this.hostedByBypass = true;
+    else this.hostedGrant = true;
     if (scope === "global") {
       const next = normalizePolicy({ ...structuredClone(this.policy.settings), searchProvider: "hosted" });
       this.saving = true;
@@ -191,7 +198,7 @@ export class ResearchHost {
         if (!d || !d.intent?.trim() || !d.model?.trim() || !Array.isArray(d.domains) || !Array.isArray(d.operations) || d.operations.some(o => !["search", "fill"].includes(o))) throw new Error("Delegation needs your task, reviewer model, explicit domains and operation classes.");
         const isLocal = (domain: string) => ["localhost", "127.0.0.1", "[::1]"].includes(domain);
         const domains = d.domains.map(domain => isLocal(domain) ? domain : normalizeDomain(domain));
-        if (!domains.length || domains.some(domain => !isLocal(domain) && domain !== "api.search.brave.com" && this.policy.status(`https://${domain}/`) !== "allow")) throw new Error("Delegate only approved domains or explicit local testing hosts. Brave query review may include api.search.brave.com.");
+        if (!domains.length || domains.some(domain => !isLocal(domain) && domain !== "api.search.brave.com" && (this.policy.status(`https://${domain}/`) !== "allow" || !this.policy.granted(`https://${domain}/`)))) throw new Error("Delegate only approved domains or explicit local testing hosts. Brave query review may include api.search.brave.com.");
         this.delegation = { ...d, domains };
         this.coordinator.delegate(this.delegation);
       } else if (message.type === "research_revoke") this.reset();
@@ -204,7 +211,7 @@ export class ResearchHost {
     let configured = EMPTY_POLICY;
     try { configured = this.configured(); } catch { /* readPolicy does not throw; kept so a future change cannot break the panel */ }
     const preference = vscode.workspace.getConfiguration("blacksite").get<string>("browser.inputApprovalMode", "human");
-    const state: ResearchUiState = { policy: this.policy.settings, configured, hostedSession: this.hostedGrant, delegation: this.delegation, inputApprovalPreference: preference === "reviewer" ? "reviewer" : "human", keyConfigured: !!await Promise.resolve(this.context.secrets.get("blacksite.research.braveKey")).catch(() => undefined), pending: [...this.pending.values()].map(p => p.proposal), audits: this.audits, error: error ?? this.policy.loadError ?? (this.loadNotes.length ? this.loadNotes.join(" ") : undefined) };
+    const state: ResearchUiState = { policy: this.policy.settings, configured, hostedSession: this.hostedForSession(), delegation: this.delegation, inputApprovalPreference: preference === "reviewer" ? "reviewer" : "human", keyConfigured: !!await Promise.resolve(this.context.secrets.get("blacksite.research.braveKey")).catch(() => undefined), pending: [...this.pending.values()].map(p => p.proposal), audits: this.audits, error: error ?? this.policy.loadError ?? (this.loadNotes.length ? this.loadNotes.join(" ") : undefined) };
     this.post({ type: "research_state", state });
   }
   private async ask(proposal: BrowserProposal, signal?: AbortSignal): Promise<BrowserDecision> {
@@ -248,10 +255,15 @@ export class ResearchHost {
       }
     });
   }
+  /** How many requests are waiting for the user. */
+  get waiting(): number { return this.pending.size; }
+  /** Bypass was just turned on: what is already waiting goes ahead too. */
+  allowWaiting(): void { for (const [id, p] of [...this.pending]) p.resolve({ id, decision: bypassDecision(p.proposal.kind) }); }
   reset(): void {
     for (const [id, p] of this.pending) p.resolve({ id, decision: "deny" }, "Browser authorization was revoked before this request was answered. Nothing was sent.");
     this.delegation = undefined;
     this.hostedGrant = false;
+    this.hostedByBypass = false;
     this.hostedDeclined = false;
     this.coordinator.reset();
     this.onRevoke?.();

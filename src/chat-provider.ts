@@ -69,6 +69,7 @@ import { WorkspaceEditApplier, type EditApprovalRequest } from "./workspace-edit
 import {
   createAutoModeEditProvider,
   createAutoModeLspProvider,
+  type AutoModeEditDeps,
   triageAutoApproval,
   type ApprovalMode,
 } from "./auto-approval-policy.js";
@@ -106,6 +107,7 @@ import { readContextFlags, staticPromptOptions } from "./context/flags.js";
 import type { McpServerInfo } from "./workspace-context.js";
 import { McpRegistry, toolIsDestructive } from "./mcp-registry.js";
 import { buildMcpToolCatalog, type McpTypedTool } from "./mcp-tool-catalog.js";
+import { BYPASS_CONTEXT_NOTE, BYPASS_REASON, bypassEnabled, confirmBypass, setBypass } from "./bypass-permissions.js";
 import { confirmProjectAutoApprove, readCommandPolicy, setProjectTrusted } from "./command-policy.js";
 import { describeRunProblem } from "./run-problem.js";
 import { clearCheckpoint } from "./checkpoint.js";
@@ -380,7 +382,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _editService: DiffEditService;
   private _lspService: LspService;
   /** The same services behind chat auto mode (see auto-approval-policy.ts). They behave exactly
-   *  like the plain ones in ask mode, so chat sessions and chat lanes always use these. */
+   *  like the plain ones in ask mode, so chat sessions always use these. A chat lane has its own
+   *  pair, which stops with the lane. */
+  private _autoEditDeps: AutoModeEditDeps;
   private _autoEditService: EditProvider;
   private _autoLspService: LspProvider;
   /** A rewind point per turn of the active conversation (see rewind.ts). */
@@ -550,8 +554,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         if (!await this._modelCredential(provider, false)) throw new Error("Configure reviewer provider credentials first.");
         return this._generateAssistantText(system, user, { providerOverride: provider, modelOverride: this._research.reviewerModel });
       },
-    }, () => { void this._chromium.dispose(); }, (event) => this._onBrowserGate(event));
-    this._chromium.setApprovalCoordinator(this._research.coordinator);
+    }, () => { void this._chromium.dispose(); }, (event) => this._onBrowserGate(event), () => this._approvalMode() === "bypass");
+    this._chromium.setApprovalCoordinator(() => this._research.coordinator);
     this._context.subscriptions.push({ dispose: () => this._research.dispose() });
     this._context.subscriptions.push({ dispose: () => this._diagramChecker?.dispose() });
     this._applier = new WorkspaceEditApplier(_workspaceRoot);
@@ -559,12 +563,16 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._applier.setApprovalProvider((req) => this._requestEditApproval(req));
     this._editService = new DiffEditService(_workspaceRoot, this._applier);
     this._lspService = new LspService(_workspaceRoot, this._applier, () => this._runtime.toolchainRoots().readable);
-    const autoEditDeps = {
+    this._autoEditDeps = {
       mode: () => this._approvalMode(),
+      signal: () => this._runner.signal,
       escalate: (request: EditApprovalRequest) => this._requestEditApproval(request),
+      onBypassed: (request: EditApprovalRequest) => this.runs.service?.noteAutoAllowed({
+        by: "bypass", toolName: "file_edit", description: request.summary, reason: BYPASS_REASON,
+      }),
     };
-    this._autoEditService = createAutoModeEditProvider(this._editService, autoEditDeps);
-    this._autoLspService = createAutoModeLspProvider(this._lspService, autoEditDeps);
+    this._autoEditService = createAutoModeEditProvider(this._editService, this._autoEditDeps);
+    this._autoLspService = createAutoModeLspProvider(this._lspService, this._autoEditDeps);
     this._editDiffs = new EditDiffJournal(_workspaceRoot);
     this._logger = new ExecutionLogger(_workspaceRoot, _context);
     this._questionPanel = new QuestionPanel(_context, {
@@ -772,10 +780,6 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     return { decide: (system, user) => this._generateAssistantText(system, user) };
   }
 
-  /**
-   * `blacksite.permissions.approvalMode`, from user settings only. A repository's workspace
-   * settings must not be able to switch a user into auto mode, so any workspace value is ignored.
-   */
   /** Which turns of the active conversation can be rewound, for the rewind control on each
    *  user message. Empty while a run is live: rewinding under a running turn is refused. */
   private _postRewindPoints(): void {
@@ -849,15 +853,56 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._post({ type: "approval_mode", mode: this._approvalMode() });
   }
 
+  /**
+   * Bypass when the user has it on for this project, and otherwise
+   * `blacksite.permissions.approvalMode` from user settings only. A repository's workspace settings
+   * must not be able to switch a user into auto mode, so any workspace value is ignored.
+   */
   private _approvalMode(): ApprovalMode {
+    if (bypassEnabled(this._context.workspaceState)) return "bypass";
     const inspected = vscode.workspace.getConfiguration("blacksite.permissions").inspect<string>("approvalMode");
     return inspected?.globalValue === "auto" ? "auto" : "ask";
   }
 
+  /** Change how approvals are handled. Any other choice turns bypass off before anything else. */
+  private async _setApprovalMode(requested: unknown): Promise<void> {
+    const state = this._context.workspaceState;
+    if (requested === "bypass") {
+      if (!bypassEnabled(state) && await confirmBypass(this._pendingApprovals.size + this._research.waiting + this.runs.queuedApprovals().length)) {
+        await setBypass(state, true);
+        this._allowWaitingApprovals();
+      }
+    } else {
+      await setBypass(state, false);
+      try {
+        // User settings only (see _approvalMode).
+        await vscode.workspace.getConfiguration("blacksite.permissions")
+          .update("approvalMode", requested === "auto" ? "auto" : "ask", vscode.ConfigurationTarget.Global);
+      } catch (err) {
+        void vscode.window.showWarningMessage(`Blacksite: could not change the approval mode. ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    // Always: the choice may have been declined, or have changed nothing in settings.
+    this._postApprovalMode();
+    await this._research.send();
+  }
+
+  /** Bypass was just turned on: everything already waiting is answered, as its dialog said. */
+  private _allowWaitingApprovals(): void {
+    for (const [toolCallId, resolve] of [...this._pendingApprovals]) {
+      this._pendingApprovals.delete(toolCallId);
+      this._liveGates.delete(toolCallId);
+      resolve("allow");
+    }
+    this._research.allowWaiting();
+    this.runs.approveQueued();
+  }
+
   /**
-   * Auto mode's decision for a runtime-confirmed call (see auto-approval-policy.ts): the fixed rules
-   * first, the model reviewer only for what they leave open. Null in ask mode, which leaves the
-   * ordinary approval path in charge. Read per call, so switching modes applies at once.
+   * The approval mode's decision for a runtime-confirmed call. Bypass allows it. Auto mode (see
+   * auto-approval-policy.ts) applies the fixed rules first and the model reviewer only for what they
+   * leave open. Null in ask mode, which leaves the ordinary approval path in charge. Read per call,
+   * so switching modes applies at once.
    */
   private _approvalReviewer(): (request: ApprovalReviewRequest) => Promise<ApprovalReviewVerdict | null> {
     return async (request) => {
@@ -872,8 +917,16 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           return { action: "allow", reason: settled.reason };
         }
       }
-      if (this._approvalMode() !== "auto") return null;
+      const mode = this._approvalMode();
+      if (mode === "ask") return null;
       const triage = triageAutoApproval(request);
+      if (mode === "bypass") {
+        // The run's report lists what somebody would otherwise have looked at.
+        if (triage.action !== "allow") {
+          this.runs.service?.noteAutoAllowed({ by: "bypass", toolName: request.toolName, description: request.description, reason: BYPASS_REASON });
+        }
+        return { action: "allow", reason: BYPASS_REASON, bypassed: true };
+      }
       if (triage.action !== "review") return triage;
       const untrusted = request.untrustedSources ?? [];
       // Unattended, after reading content someone else wrote: a model does not get to approve
@@ -1246,7 +1299,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    * git/diagnostics, plans, instructions, and architecture are current without invalidating
    * the cached static prompt.
    */
-  private async _buildWorkspaceContextBlock(): Promise<WorkspaceContextParts> {
+  /** `chatApprovals`: false for a lane whose gates have a reviewer of their own, not the chat's. */
+  private async _buildWorkspaceContextBlock(chatApprovals = true): Promise<WorkspaceContextParts> {
     const [snapshot, architectureSummary] = await Promise.all([
       gatherWorkspaceSnapshot(this._workspaceRoot, this._runtime),
       this._graphAnnotations?.workspaceOverview?.() ?? Promise.resolve(""),
@@ -1263,14 +1317,19 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     snapshot.toolchainSummary = this._buildToolchainSummary(focusFiles);
     const parts = buildWorkspaceContextParts(snapshot);
     const runSummary = this._sequences?.buildWorkspaceContextSummary?.() ?? "";
-    if (!runSummary) return parts;
-    // Runs change as they progress, so they belong to the live half.
-    const runs = `Execution Runs (up to three context-relevant retained runs; inspect by run ID instead of rerunning):\n${runSummary}`;
+    // Runs change as they progress and the user can turn bypass off at any moment, so both belong to
+    // the live half.
+    const added = [
+      ...(runSummary ? [{ key: "executionRuns", text: `Execution Runs (up to three context-relevant retained runs; inspect by run ID instead of rerunning):\n${runSummary}` }] : []),
+      ...(chatApprovals && this._approvalMode() === "bypass" ? [{ key: "approvals", text: BYPASS_CONTEXT_NOTE }] : []),
+    ];
+    if (!added.length) return parts;
+    const text = added.map((section) => section.text).join("\n\n");
     return {
-      sections: [...(parts.sections ?? []), { key: "executionRuns", text: runs }],
-      combined: parts.combined ? `${parts.combined}\n\n${runs}` : runs,
+      sections: [...(parts.sections ?? []), ...added],
+      combined: parts.combined ? `${parts.combined}\n\n${text}` : text,
       stable: parts.stable,
-      live: parts.live ? `${parts.live}\n\n${runs}` : runs,
+      live: parts.live ? `${parts.live}\n\n${text}` : text,
     };
   }
 
@@ -2729,6 +2788,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const referenceProvider = this._buildReferenceToolProvider(request.parentSessionId);
     const transcriptDocumentProvider = this._buildTranscriptDocumentProvider(request.parentSessionId);
     const childChromium = new ChromiumRunner();
+    // Nobody answers a lane's browser cards, so without a coordinator it stops at the first input.
+    // With permissions bypassed there is no card, and it can carry on.
+    childChromium.setApprovalCoordinator(() => (!approvalPolicy && this._approvalMode() === "bypass" ? this._research.coordinator : undefined));
 
     const controller = new AbortController();
     const forwardAbort = (): void => {
@@ -2759,12 +2821,19 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     // Runtime confirmations already flow through approvalProvider below. Editor/LSP mutations
     // use WorkspaceEditApplier directly, so bind those shared services to this lane's reviewer
     // as well; otherwise they fall back to a native VS Code modal with nobody present.
+    // Hoisted so the finally below can always unregister it from the live-session set,
+    // even when the lane exits via an exception mid-run.
+    let liveChild: AgentSession | null = null;
+    // A follow-up gives the session a signal of its own, and this lane's may have been aborted by
+    // then: what the lane is asked for belongs to whichever run is under way.
+    const laneSignal = (): AbortSignal => (liveChild as AgentSession | null)?.signal ?? controller.signal;
+    const laneEditDeps: AutoModeEditDeps = { ...this._autoEditDeps, signal: laneSignal };
     const laneEditProvider = laneApprovalPolicy
       ? createLoopEditProvider(this._editService, laneApprovalPolicy)
-      : this._autoEditService;
+      : createAutoModeEditProvider(this._editService, laneEditDeps);
     const reviewedLspProvider = laneApprovalPolicy
       ? createLoopLspProvider(this._lspService, laneApprovalPolicy)
-      : this._autoLspService;
+      : createAutoModeLspProvider(this._lspService, laneEditDeps);
     // Edits under a contract: the files an edit actually touches are checked against the
     // territory, and anything outside it goes to this lane's approver like any other gate.
     const scopeGate: ScopeGate = async (toolName, description) => {
@@ -2774,7 +2843,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         toolName,
         description,
         "scope",
-        controller.signal,
+        laneSignal(),
       );
       return decision !== "deny";
     };
@@ -2797,9 +2866,6 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const claimedEditProvider = laneClaims && contractEditProvider ? createClaimEditProvider(contractEditProvider, laneClaims) : contractEditProvider;
     const laneLspProvider = laneClaims && contractLspProvider ? createClaimLspProvider(contractLspProvider, laneClaims) : contractLspProvider;
 
-    // Hoisted so the finally below can always unregister it from the live-session set,
-    // even when the lane exits via an exception mid-run.
-    let liveChild: AgentSession | null = null;
     try {
       const childSession = new AgentSession({
         progressSignals: this._progressSignalsOption(),
@@ -2855,7 +2921,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         maxIterations: budget.maxIterations,
         disabledTools: Array.from(new Set([...(settings.disabledTools ?? []), ...DELEGATED_TOOL_NAMES])),
         configuredServices: new Set(),
-        workspaceContextProvider: () => this._buildWorkspaceContextBlock(),
+        workspaceContextProvider: () => this._buildWorkspaceContextBlock(!laneApprovalPolicy),
         contextLength: subContextLength,
         browserRunner: {
           managedApprovals: true,
@@ -2891,7 +2957,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           : (toolCallId, questions) => this._createQuestionCardPromise(
             `${laneId}:${toolCallId}`,
             questions,
-            controller.signal,
+            laneSignal(),
           ),
         approvalProvider: async (toolCallId, toolName, description, tier) => {
           // An unattended lane must never raise a modal nobody is there to answer. The policy
@@ -2903,7 +2969,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
             toolName,
             description,
             tier,
-            controller.signal,
+            laneSignal(),
           );
         },
         memoryProvider: {
@@ -3130,17 +3196,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         break;
       }
 
-      case "set_approval_mode": {
-        const mode = msg.mode === "auto" ? "auto" : "ask";
-        // User settings only (see _approvalMode); the change event re-posts the mode.
-        await vscode.workspace.getConfiguration("blacksite.permissions")
-          .update("approvalMode", mode, vscode.ConfigurationTarget.Global)
-          .then(undefined, (err: unknown) => {
-            void vscode.window.showWarningMessage(`Blacksite: could not change the approval mode. ${err instanceof Error ? err.message : String(err)}`);
-            this._postApprovalMode();
-          });
+      case "set_approval_mode":
+        await this._setApprovalMode(msg.mode);
         break;
-      }
 
       case "request_files": {
         const query = String(msg.query ?? "");
@@ -5301,6 +5359,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    * allow / allow_all / deny back to the applier's apply / all / reject.
    */
   private async _requestEditApproval(req: { summary: string; fileCount: number; rationale?: string; previews?: DiffPreview[] }): Promise<"apply" | "all" | "reject" | null> {
+    // Turned on after this edit was sent off to be asked about.
+    if (this._approvalMode() === "bypass") return this._runner.signal?.aborted ? "reject" : "apply";
     const turnId = this._liveTurnId;
     if (!turnId) return null; // no live turn — let the applier fall back to the modal
     const approvalId = `edit_approval_${++this._editApprovalSeq}`;
@@ -5379,6 +5439,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     tier: string,
     signal: AbortSignal | undefined = this._runner.signal,
   ): Promise<ApprovalDecision> {
+    // Everything that reaches a card comes through here, so this is what makes bypass hold for a
+    // gate that has no reviewer in front of it, or that was raised just before it was turned on.
+    if (!signal?.aborted && this._approvalMode() === "bypass") return Promise.resolve("allow");
     return new Promise<ApprovalDecision>((resolve, reject) => {
       let stopClock = (): void => undefined;
       const onAbort = (): void => {

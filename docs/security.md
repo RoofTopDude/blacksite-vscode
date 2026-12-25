@@ -76,6 +76,11 @@ including each part of a shell line and what a wrapper such as `npx` or `timeout
 - Commands that lose work or act outside the machine in a way that can't be taken back always go to
   the user. No earlier answer, saved rule or reviewer covers them.
 
+The user can turn all of this off for one project with Bypass permissions
+(`src/bypass-permissions.ts`). It takes a native dialog to turn on, is kept in VS Code's own storage
+for that project, and is not a setting, so neither a repository nor a file the agent writes can turn
+it on. It answers approvals; refused commands, denied sites and manual-only fields stay refused.
+
 A command that can't be fully read is never treated as safer than "everything else".
 
 ## Unattended plan runs

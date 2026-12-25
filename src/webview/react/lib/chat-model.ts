@@ -10,7 +10,7 @@ import {
 } from "./format";
 import { toolInputPreview, toolResultPresentation, parseToolResult } from "./tool-presentation";
 import { appendTerminalOutput, createTerminalOutput, settleTerminalOutput, terminalFromResult, type TerminalOutput } from "./terminal-output";
-import type { ApprovalDecision, ChatMessage, DiffPreview, QCardQuestion, QuestionAnswer, RunProblem, SessionRuntime, SteerState, ToolDiffInfo } from "./protocol";
+import type { ApprovalDecision, ApprovalVerdict, ChatMessage, DiffPreview, QCardQuestion, QuestionAnswer, RunProblem, SessionRuntime, SteerState, ToolDiffInfo } from "./protocol";
 import type { BrowserProposal } from "../../../browser/approval-types";
 
 /** "expired" means the host is no longer waiting on this gate — the run was cancelled, the
@@ -57,9 +57,10 @@ export interface ToolCall {
   approvalUnrecognized: boolean;
   /** Which answers the approval offers, beyond Allow and Deny. */
   approvalChoices: ApprovalChoices;
-  /** Auto mode's decision on this call, when auto mode reviewed it: "allowed" ran it without a
-   *  prompt, "escalated" is why the user is being asked. Null in ask mode. */
-  approvalReview: { verdict: "allowed" | "escalated"; reason: string } | null;
+  /** The approval mode's decision on this call: auto mode "allowed" it without a prompt or
+   *  "escalated" it, which is why the user is being asked, or permissions were "bypassed". Null in
+   *  ask mode. */
+  approvalReview: { verdict: ApprovalVerdict; reason: string } | null;
   /** Set when this call's gate is a browser/research proposal. The decision buttons and the
    *  exact values it is asking about live on the ephemeral research channel, keyed by this id
    *  — never in the transcript, which is persisted. */
@@ -861,7 +862,7 @@ export function truncateTurnsFrom(state: ChatState, assistantTurnId: string): st
 }
 
 export function applyApprovalReview(
-  state: ChatState, turn: Turn, toolCallId: string, verdict: "allowed" | "escalated", reason: string,
+  state: ChatState, turn: Turn, toolCallId: string, verdict: ApprovalVerdict, reason: string,
 ): void {
   const call = ensureToolCall(state, turn, { toolCallId, toolName: "approval", input: {} });
   call.approvalReview = { verdict, reason };

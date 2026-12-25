@@ -69,7 +69,9 @@ the run's limits:
   minutes, or keep waiting.
 - **Pause if something looks wrong**: the tripwires described below. On by default.
 - **Tell me**: when it needs you or finishes, about every wait as well, or never.
-- **Approvals**: Ask first or Auto-approve, the same setting as the composer. Destructive operations always ask.
+- **Approvals**: Ask first, Auto-approve or Bypass, the same choice as in the composer. Destructive
+  operations always ask, except with [Bypass permissions](approvals-and-safety.html#bypass-permissions),
+  where nothing does.
   In Ask mode every edit waits for you, so an unattended run would queue most of its work; the
   preflight says so.
 - **It may, without asking**: a few kinds of routine work the run may do on its own, matched

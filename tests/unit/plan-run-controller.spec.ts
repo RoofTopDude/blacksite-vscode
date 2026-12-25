@@ -98,6 +98,23 @@ describe("an answer to a queued decision", () => {
     expect(runs.takeDecisionNotes()).toBe("");
   });
 
+  it("approves every queued command and edit at once when bypass is turned on, and leaves questions", async () => {
+    const queued = [command, { ...command, id: "D2", kind: "question", fingerprint: undefined }, { ...command, id: "D3", kind: "edit", description: "Apply changes to 1 file(s)", fingerprint: "fp3" }];
+    const { runs, sent, resolved, service } = setup({ run: { status: "waiting_user" } });
+    service.openDecisions = () => queued;
+    expect(runs.queuedApprovals().map((decision) => decision.id)).toEqual(["D1", "D3"]);
+    runs.approveQueued();
+    expect(resolved.map(([id, status]) => [id, status])).toEqual([["D1", "approved"], ["D3", "approved"]]);
+    // One turn for all of them: a second launch would run beside the first.
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.content).toContain("The user approved: npm publish");
+    expect(sent[0]!.content).toContain("Make the same edit again");
+    expect([runs.takePreapproval("fp1"), runs.takePreapproval("fp3")]).toEqual(["D1", "D3"]);
+
+    service.active = undefined;
+    expect(runs.queuedApprovals()).toEqual([]);
+  });
+
   it("says so when the decision has gone or was already answered", async () => {
     const gone = setup({ run: { status: "running" } });
     await gone.runs.decide("D9", "approve", []);

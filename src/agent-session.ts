@@ -128,7 +128,7 @@ import {
   TurnApprovalGrants,
   type ApprovalScope,
 } from "./approval-scope.js";
-import { planModeRefusal, planModeWithholds } from "./plan-mode-policy.js";
+import { planModeMcpRefusal, planModeRefusal, planModeWithholds } from "./plan-mode-policy.js";
 import { mutationTargets, outOfScope, scopeGateDescription } from "./orchestration/contract-scope.js";
 import type { CheckEvidence, ObservedChange } from "./orchestration/work-receipt.js";
 import { isMcpTypedToolName, type McpTypedTool } from "./mcp-tool-catalog.js";
@@ -868,6 +868,9 @@ export class AgentSession {
       ? opts.providerTurnSessionFactory(this)
       : this._createBuiltinProviderTurnSession();
   }
+
+  /** What stops the run under way. A lane's follow-up attaches a new one. */
+  get signal(): AbortSignal | undefined { return this._signal; }
 
   /** Attach (or replace) the abort signal used to cancel in-flight requests and tool calls. */
   attachSignal(signal: AbortSignal): void {
@@ -2400,7 +2403,8 @@ export class AgentSession {
     // Integrations last, and only the configured ones.
     all.push(...this._advertisedServiceTools());
     // Then the user's MCP servers, each admitted tool under its own typed name. Plan mode keeps
-    // the ones that do not declare themselves destructive; its approval gates still apply.
+    // the ones that do not declare themselves destructive (and refuses those through
+    // mcp_call_tool too, see _runToolCall); its approval gates still apply.
     if (this.opts.mcpServerProvider) {
       for (const typed of this._mcpTypedTools().values()) {
         if (this._activeRequestMode === "plan" && typed.destructive) continue;
@@ -2957,7 +2961,8 @@ export class AgentSession {
         ...(this._untrustedSources.size ? { untrustedSources: [...this._untrustedSources] } : {}),
       });
     if (review) {
-      yield { type: "approval_review", toolCallId: tc.id, verdict: review.action === "allow" ? "allowed" : "escalated", reason: review.reason };
+      const verdict = review.bypassed ? "bypassed" : review.action === "allow" ? "allowed" : "escalated";
+      yield { type: "approval_review", toolCallId: tc.id, verdict, reason: review.reason };
     }
     if (this._approvalGrants.has(scope)) {
       decision = "allow_all";
@@ -4017,6 +4022,9 @@ export class AgentSession {
     if (runtimeType.startsWith("mcp.")) {
       const mcp = await this._resolveMcpCall(runtimeType, payload);
       if ("error" in mcp) return yield* this._refuseCall(tc, mcp, startedAt);
+      if (mcp.destructive && this._activeRequestMode === "plan") {
+        return yield* this._refuseCall(tc, { ok: false, error: planModeMcpRefusal(String(payload["toolName"] ?? "")) }, startedAt);
+      }
       payload = mcp.payload;
       mcpDestructive = mcp.destructive;
     }

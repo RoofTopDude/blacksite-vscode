@@ -98,16 +98,26 @@ export class DomainPolicy {
   /** Set when the policy could not be loaded and research is shut off as a result, so a denial can
    *  say why instead of blaming the site. */
   loadError?: string;
+  /** Whether the user has permissions bypassed (see bypass-permissions.ts). */
+  bypass?: () => boolean;
   private sessions = new Set<string>();
   private pages = new Set<string>();
   constructor(public settings: ResearchPolicy = { ...EMPTY_POLICY }) { this.replace(settings); }
   replace(settings: ResearchPolicy): void { this.settings = normalizePolicy(settings); this.revoke(); }
   revoke(): void { this.version++; this.sessions.clear(); this.pages.clear(); }
+  /** Unknown sites need no approval right now. Read live and never stored as a grant, so nothing is
+   *  left approved once bypass is off. A deny, for a site or for every unknown one, still stands. */
+  get open(): boolean { return this.settings.unknownDomainPolicy === "ask" && this.bypass?.() === true; }
   status(raw: string): "allow" | "ask" | "deny" {
     const url = researchUrl(raw);
     if (this.settings.deniedDomains.some(d => matchesDomain(url.hostname, d))) return "deny";
-    if (this.pages.has(url.href) || [...this.settings.allowedDomains, ...this.sessions].some(d => matchesDomain(url.hostname, d))) return "allow";
-    return this.settings.unknownDomainPolicy;
+    return this.open || this.granted(raw) ? "allow" : this.settings.unknownDomainPolicy;
+  }
+  /** Whether the user approved this address, whatever bypass allows for now. Anything that outlasts
+   *  bypass has to rest on this and not on status(). */
+  granted(raw: string): boolean {
+    const url = researchUrl(raw);
+    return this.pages.has(url.href) || this.domains.some(d => matchesDomain(url.hostname, d));
   }
   /** Whether a deny rule names this host, as opposed to the host being unknown while unknown sites are denied. */
   explicitlyDenied(raw: string): boolean {

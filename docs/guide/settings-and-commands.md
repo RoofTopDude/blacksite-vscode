@@ -77,12 +77,13 @@ them per workspace.
 | `blacksite.permissions.allowedCommands` | `[]` | Extra terminal binaries the agent may run, added to the built-in allowlist. Compared by command name, case-insensitive |
 | `blacksite.permissions.deniedCommands` | `[]` | Binaries the agent may **never** run. Overrides both the allowlist and auto-approve |
 | `blacksite.permissions.autoApprove` | `[]` | Commands that run without asking: a program (`docker`) or a program and its first arguments (`git push`). Filled in by "Always allow" on an approval; remove entries with **Manage Saved Approvals**. Commands that can't be undone always ask. Workspace entries apply only once confirmed on this machine |
+| `blacksite.permissions.approvalMode` | `ask` | `ask` or `auto` (Auto-approve), the same choice as below the message box. User settings only. [Bypass permissions](approvals-and-safety.html#bypass-permissions) is chosen there too, but is kept per project and can't be set here |
 | `blacksite.permissions.allowEvalFlags` | `false` | ⚠️ Runs inline code (`node -e`, `python -c`, `ruby -e`, …) without asking. By default it always shows an approval prompt with the code, even for programs you always allow. Also permits arguments that make a program launch another one (`find -exec`, `node -r`, …), which are otherwise refused. User settings only |
 | `blacksite.permissions.readToolchains` | `true` | Lets the agent read installed toolchains outside the workspace (`PATH` directories and their installs' library folders) without asking. Anything else outside the workspace always asks |
 | `blacksite.permissions.readableRoots` | `[]` | Extra folders outside the workspace the agent may read without asking. User settings only |
 
-**Deny beats everything.** If a binary is in `deniedCommands`, no allowlist entry and no auto-approve
-decision will let it run.
+**Deny beats everything.** If a binary is in `deniedCommands`, no allowlist entry, no auto-approve
+decision and no bypass will let it run.
 
 `allowEvalFlags` deserves its warning. Enabling it lets the agent execute arbitrary code passed
 directly on a command line — which routes around the tool-level gating entirely, because the shell

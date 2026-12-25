@@ -19,6 +19,7 @@ import type { AgentSession } from "../agent-session.js";
 import type { AgentEvent, TurnOrigin } from "../agent/contracts.js";
 import { outstandingFiles } from "../agent/verification-ledger.js";
 import type { ApprovalMode } from "../auto-approval-policy.js";
+import { handBypassToCopy, setBypass, takeBypassForCopy } from "../bypass-permissions.js";
 import type { BackgroundRunner } from "../background-runner.js";
 import type { ExtendedSettings, ProviderSettings } from "./settings-schema.js";
 import { loadCheckpoint } from "../checkpoint.js";
@@ -27,7 +28,7 @@ import type { EditDiffJournal } from "../edit-diff-journal.js";
 import type { GraphAnnotationProvider } from "../graph-annotation-store.js";
 import type { LaneContracts } from "../orchestration/lane-contracts.js";
 import type { PlanningProvider, PlanningStore, StepEvidence, TaskPlan } from "../planning-store.js";
-import type { PlanRun, PlanRunCharter, PlanRunIsolation, PlanRunTurnOrigin, PlanRunView } from "../plans/plan-run-model.js";
+import type { DeferredDecision, PlanRun, PlanRunCharter, PlanRunIsolation, PlanRunTurnOrigin, PlanRunView } from "../plans/plan-run-model.js";
 import type { PlanRunHost, PlanRunService, SnapshotOutcome } from "../plans/plan-run-service.js";
 import { buildHandoff, handoffForNextTurn, type HandoffChange } from "../plans/run-handoff.js";
 import {
@@ -112,6 +113,11 @@ export interface RunControllerHost {
     media: undefined,
     request: { requestMode?: RequestMode; preserveRequestMode?: boolean; userText?: string; origin?: TurnOrigin; seam?: string },
   ): Promise<void>;
+}
+
+/** The line that names what a queued decision is about. */
+function decisionSummary(decision: DeferredDecision): string {
+  return (decision.description.split("\n").find((line) => line.trim()) ?? decision.description).trim().slice(0, 240);
 }
 
 /** The agent's last paragraph, trimmed, for a note about where it stopped. */
@@ -679,6 +685,8 @@ export class PlanRunController {
     };
     try {
       writeRunHandoff(copy.copyRoot, handoff);
+      // Bypass belongs to a project, and the copy opens as a new one. The run was started with it.
+      if (this._host.approvalMode() === "bypass") await handBypassToCopy(this._host.context.globalState, copy.worktreePath);
     } catch (error) {
       return notice(`The copy was made at ${copy.worktreePath}, but the run could not be handed to it: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -712,6 +720,10 @@ export class PlanRunController {
     if (this.service?.active) {
       void vscode.window.showWarningMessage("Blacksite: this copy already has an open plan run, so the handed-over run was not started.");
       return;
+    }
+    if (await takeBypassForCopy(this._host.context.globalState, this._host.workspaceRoot)) {
+      await setBypass(this._host.context.workspaceState, true);
+      this._host.post({ type: "approval_mode", mode: "bypass" });
     }
     await this.start(handoff.planId, handoff.charter, isolation);
     if (!this.service?.active) {
@@ -774,7 +786,7 @@ export class PlanRunController {
     const notice = (message: string): void => { this._host.post({ type: "plan_run_notice", level: "error", message }); };
     if (!runs || !decision || !outcome) return notice("That decision is no longer waiting.");
     if (decision.status !== "open") return notice(`${id} has already been answered.`);
-    const summary = (decision.description.split("\n").find((line) => line.trim()) ?? decision.description).trim().slice(0, 240);
+    const summary = decisionSummary(decision);
     let note: string;
     if (decision.kind === "question") {
       if (outcome !== "answer") {
@@ -789,16 +801,35 @@ export class PlanRunController {
         note = `[Decision ${id} answered] The user answered your question: ${answerText}. Carry on with the step that was waiting on it (mark it in_progress again).`;
       }
     } else if (outcome === "approve") {
-      if (decision.fingerprint) this._preapprovals.set(decision.fingerprint, id);
-      runs.resolveDecision(id, "approved", "Approved");
-      note = decision.kind === "edit"
-        ? `[Decision ${id} answered] The user approved the edit you queued (${summary}). Make the same edit again; it will apply without asking this once. Then carry on with the step that was waiting on it.`
-        : `[Decision ${id} answered] The user approved: ${summary}. Run it again exactly as before; it will go through without asking this once. Then carry on with the step that was waiting on it.`;
+      note = this._approve(runs, decision, "Approved");
     } else {
       runs.resolveDecision(id, "declined", "Declined");
       note = `[Decision ${id} answered] The user declined: ${summary}. Do not run it or reach the same result another way. Change the approach, or leave the step blocked with a note saying what it needs.`;
     }
     this._deliverDecisionNote(note);
+  }
+
+  /** Settle one queued command or edit as approved. Returns what the agent is told. */
+  private _approve(runs: PlanRunService, decision: DeferredDecision, answer: string): string {
+    const { id } = decision;
+    const summary = decisionSummary(decision);
+    if (decision.fingerprint) this._preapprovals.set(decision.fingerprint, id);
+    runs.resolveDecision(id, "approved", answer);
+    return decision.kind === "edit"
+      ? `[Decision ${id} answered] The user approved the edit you queued (${summary}). Make the same edit again; it will apply without asking this once. Then carry on with the step that was waiting on it.`
+      : `[Decision ${id} answered] The user approved: ${summary}. Run it again exactly as before; it will go through without asking this once. Then carry on with the step that was waiting on it.`;
+  }
+
+  /** The commands and edits the open run has queued. Questions are not approvals, so not those. */
+  queuedApprovals(): DeferredDecision[] {
+    return this.service?.active ? this.service.openDecisions().filter((decision) => decision.kind !== "question") : [];
+  }
+
+  /** Bypass was just turned on: what the run queued goes ahead. One message, so one turn at most. */
+  approveQueued(): void {
+    const runs = this.service;
+    const notes = runs ? this.queuedApprovals().map((decision) => this._approve(runs, decision, "Approved by turning on Bypass permissions")) : [];
+    if (notes.length) this._deliverDecisionNote(notes.join("\n\n"));
   }
 
   /**

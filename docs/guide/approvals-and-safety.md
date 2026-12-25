@@ -1,7 +1,8 @@
 # Approvals & Safety
 
 Browser input and research use separate, structured approvals. Generic Allow All, terminal
-auto-approval and loop reviewers cannot grant browser input or domain access. See
+auto-approval and loop reviewers cannot grant browser input or domain access; only
+[Bypass permissions](#bypass-permissions) does away with those cards too. See
 [Browser & Research](browser-research.md) for exact-value review, explicit reviewer delegation,
 domain policy, privacy and the public-rendering limitation.
 
@@ -54,6 +55,8 @@ such as `npx`, and sorts it by what it does:
 | **Anything else**: installs, network access, unknown programs, inline code | Asks, or goes to the reviewer in Auto-approve |
 | **Can't be undone**: force pushes, `rm -rf` on your files, `git reset --hard`, publishing, deploying | Always asks, whatever you allowed before |
 
+[Bypass permissions](#bypass-permissions) is the one exception: while it is on, nothing in this table asks.
+
 A command Blacksite can't fully read, such as one that builds its own arguments, is never treated as
 safer than "anything else". A command that reaches files outside the project always asks and names them.
 
@@ -82,6 +85,50 @@ checks run, and a separate reviewer with no tools of its own looks at the other 
 only what is clearly part of your request, for that one call, and passes the rest to you with its
 reason. It never denies on your behalf. Commands that can't be undone, external-service changes,
 recorded sequences and protected paths always come to you.
+
+### Bypass permissions
+
+Bypass permissions lets the agent act without asking at all, for as long as you leave it on. Choose
+it where you choose Ask first and Auto-approve, below the message box, and confirm the dialog. The
+choice stays amber while it is on. Pick either of the others to turn it off, which takes effect at
+the next operation.
+
+While it is on, none of these ask:
+
+- file edits, including deletes, overwrites and protected paths such as `.git` and CI files;
+- commands, **including the ones that can't be undone**, inline code, and commands or reads that reach
+  outside the project;
+- MCP tools, connected services (GitHub, GitLab, Jira and the rest) and recorded sequences;
+- the browser: reading new sites, typing into pages, clicking, scripts, and turning on the model
+  provider's own web search, which some providers bill for.
+
+It covers the chat, its subagents and plan runs. **Requests already waiting when you turn it on are
+allowed**, including the commands and edits a plan run has queued under Decisions. The dialog says how
+many there are.
+
+It answers approvals and nothing else. These still hold:
+
+- Commands in `deniedCommands`, sites on your denied list, and arguments Blacksite refuses to run.
+- Passwords, one-time codes and payment fields in the browser, which you always enter yourself.
+- Database writes, which the agent cannot execute at all.
+- Plan mode, which stays read-only: no edits, no commands that change anything, and no MCP tool its
+  server marks as destructive.
+- Hooks, spending limits, and a plan run's limits and tripwires.
+- Questions. The agent still asks when a choice is yours to make.
+- Ticket Loops, which keep their own reviewer.
+
+Before you use it:
+
+- **Nothing checks what the agent has read.** A web page, an issue or a file can contain text written
+  to steer it, and with no approval in between it could act on that text: send a file somewhere, or
+  run what it was told to. Use bypass where a mistake costs little, such as a container, a virtual
+  machine, a throwaway clone, or a plan run in an isolated copy.
+- **Rewind undoes edits, not commands.** Commit or push what matters first.
+
+It belongs to one project on one computer. It is deliberately not a setting: a settings file can
+arrive with a repository, and the agent could write to one. Every call that ran this way says so in
+its details, and a plan run's report lists the ones that would otherwise have been looked at. A plan
+run you start in an isolated copy with bypass on opens the copy with it on.
 
 ### Ticket Loops: approvals while you are away
 
@@ -315,6 +362,7 @@ How MCP approvals work:
   honestly.
 - A tool the server marks **destructive** is gated as a destructive operation, and auto mode never
   approves it on its own.
+- With [Bypass permissions](#bypass-permissions) on, no MCP call asks.
 - Listing a server's tools or resources is not gated: it sends only the request, and Blacksite
   lists enabled servers in the background anyway so the agent knows what each one offers.
 

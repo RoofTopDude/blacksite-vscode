@@ -207,6 +207,42 @@ describe("built chat webview — plan runs", () => {
     await dialog.waitFor({ state: "detached" });
   });
 
+  it("lists no permissions to tick while they are bypassed, and sends none", async () => {
+    await post({ type: "approval_mode", mode: "bypass" });
+    await post({ type: "plan_run_preflight", report: {
+      planId: "plan_3", planTitle: "Ship invoices", stepsOpen: 2, stepsTotal: 2, phaseCount: 1, findings: [], projects: [], moreProjects: 0,
+      approvalMode: "bypass", canStart: true, isolation: { available: false, reason: "No git.", dirtyFiles: 0, notes: [] },
+    } });
+    const dialog = page.getByRole("dialog", { name: "Start a plan run" });
+    await dialog.waitFor();
+    expect(await dialog.getByRole("button", { name: "Bypass" }).getAttribute("aria-pressed")).toBe("true");
+    expect(await dialog.textContent()).toContain("Anything, including what can't be undone. Permissions are bypassed.");
+    expect(await dialog.textContent()).not.toContain("always ask");
+    expect(await dialog.getByRole("checkbox", { name: /install the dependencies/i }).count()).toBe(0);
+    // VS Code's default side bar: every choice whole, on one line, inside the card.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 298, height: 900 });
+    await page.waitForTimeout(400);
+    if (process.env.BLACKSITE_SHOTS) await page.screenshot({ path: path.join(process.env.BLACKSITE_SHOTS, "bypass-preflight.png") });
+    const group = dialog.getByRole("group", { name: "Approval mode" });
+    const fit = await group.evaluate((el) => ({
+      right: el.getBoundingClientRect().right, limit: el.closest("section")!.getBoundingClientRect().right,
+      heights: [...el.children].map((child) => child.getBoundingClientRect().height),
+      clipped: [...el.children].some((child) => child.scrollWidth > child.clientWidth) || el.scrollWidth > el.clientWidth,
+      controls: [...el.closest("section")!.querySelectorAll("select, input")].map((control) => control.getBoundingClientRect().right),
+    }));
+    expect(fit.right).toBeLessThanOrEqual(fit.limit);
+    expect(Math.max(...fit.heights)).toBeLessThan(30);
+    expect(fit.clipped).toBe(false);
+    expect(Math.max(...fit.controls)).toBeLessThanOrEqual(fit.limit);
+    await page.setViewportSize(size);
+    await dialog.getByRole("button", { name: "Start run" }).click();
+    await dialog.waitFor({ state: "detached" });
+    const start = (await sent()).filter((message) => message.type === "plan_run_start").at(-1) as { charter?: Record<string, unknown> } | undefined;
+    expect(start?.charter?.allow).toEqual([]);
+    await post({ type: "approval_mode", mode: "ask" });
+  });
+
   it("lists queued decisions and sends the user's answers", async () => {
     await post({
       type: "plan_run_state",

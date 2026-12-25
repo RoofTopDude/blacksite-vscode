@@ -208,7 +208,7 @@ export interface PreflightProject {
   issues: string[];
 }
 
-export type PreflightApprovalMode = "ask" | "auto";
+export type PreflightApprovalMode = "ask" | "auto" | "bypass";
 
 export interface PreflightReport {
   planId: string;

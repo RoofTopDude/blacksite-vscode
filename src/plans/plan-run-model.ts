@@ -137,7 +137,7 @@ export interface DeferredDecision {
   answer?: string;
 }
 
-export type AutoAllowedBy = "reviewer" | "charter" | "earlier_answer";
+export type AutoAllowedBy = "reviewer" | "charter" | "earlier_answer" | "bypass";
 
 /** An operation that ran without the user being asked, and on whose say-so. */
 export interface AutoAllowedRecord {

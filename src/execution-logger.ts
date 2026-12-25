@@ -245,7 +245,9 @@ export class ExecutionLogger {
         break;
 
       case "approval_review":
-        this._write(`${p}   ⚖ Auto mode ${event.verdict === "allowed" ? "approved" : "escalated to you"}: ${event.reason}  [${event.toolCallId.slice(-6)}]`);
+        this._write(event.verdict === "bypassed"
+          ? `${p}   ⚖ Not asked: ${event.reason}  [${event.toolCallId.slice(-6)}]`
+          : `${p}   ⚖ Auto mode ${event.verdict === "allowed" ? "approved" : "escalated to you"}: ${event.reason}  [${event.toolCallId.slice(-6)}]`);
         break;
 
       case "question_card_pending":

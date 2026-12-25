@@ -175,14 +175,15 @@ export class ResearchService {
   private async search(query: string, signal?: AbortSignal, anchor?: BrowserAnchor): Promise<unknown> {
     const policy = this.approvals.policy;
     if (policy.settings.searchProvider !== "brave") throw new Error("Configure Brave and its API key in Browser & Research settings. web_read works without a search key.");
-    const domains = policy.domains;
-    if (!domains.length) throw new BrowserPolicyError("denied", "No approved source domains. Request source access before searching.");
+    // With permissions bypassed any site not denied may be read, so there is no list to search within.
+    const domains = policy.open ? [] : policy.domains;
+    if (!domains.length && !policy.open) throw new BrowserPolicyError("denied", "No approved source domains. Request source access before searching.");
     if (!query.trim() || query.length > 4000) throw new Error("Search query must contain 1–4000 characters.");
     const key = await this.key();
     if (!key) throw new Error("Set the Brave API key in Browser & Research settings.");
     if (policy.settings.deniedDomains.some(d => matchesDomain("api.search.brave.com", d))) throw new BrowserPolicyError("denied", "The search provider domain is explicitly denied.");
     // The complete outbound query, including source restrictions, is reviewed before transmission.
-    const outgoing = `${query} (${domains.slice(0, 30).map(d => `site:${d}`).join(" OR ")})`;
+    const outgoing = domains.length ? `${query} (${domains.slice(0, 30).map(d => `site:${d}`).join(" OR ")})` : query;
     const proposal = await this.approvals.approve({ kind: "input", operation: "search", origin: "https://api.search.brave.com", url: "https://api.search.brave.com/res/v1/web/search", title: "Brave Search API", document: "search-api", purpose: "Send this exact query to Brave; return snippets only from approved sources.", fields: [{ target: "query", label: "Outbound search query", type: "search", mode: "replace", value: outgoing }], ...(anchor ? { anchor } : {}) }, signal);
     const version = policy.version;
     if (policy.settings.searchProvider !== "brave") throw new BrowserPolicyError("denied", "Search provider authorization was revoked.");

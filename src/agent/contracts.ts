@@ -78,9 +78,10 @@ export type BaseAgentEvent =
   | { type: "tool_call_result"; toolCallId: string; toolName: string; ok: boolean; summary: string; result: unknown; elapsedMs: number; diffs?: ToolDiffSummary[] }
   | ({ type: "approval_pending"; toolCallId: string; description: string; tier: string; unrecognizedCommand?: boolean } & ApprovalChoices)
   | { type: "approval_result"; toolCallId: string; granted: boolean; decision: ApprovalDecision; deferred?: boolean }
-  /** Auto mode's decision on a gated call, before (or instead of) asking the user. "allowed" runs
-   *  the call once; "escalated" means the user is asked next, with this reason. */
-  | { type: "approval_review"; toolCallId: string; verdict: "allowed" | "escalated"; reason: string }
+  /** The approval mode's decision on a gated call, before (or instead of) asking the user. "allowed"
+   *  runs the call once; "escalated" means the user is asked next, with this reason; "bypassed" ran
+   *  it because the user has permissions bypassed. */
+  | { type: "approval_review"; toolCallId: string; verdict: "allowed" | "escalated" | "bypassed"; reason: string }
   | { type: "question_card_pending"; toolCallId: string; questions: QCardQuestion[] }
   /** `described` is each answer in words, with option labels in place of keys. */
   | { type: "question_card_result"; toolCallId: string; answers: QuestionAnswer[]; described: string[] }
@@ -274,7 +275,8 @@ export interface ApprovalBatchContext {
   untrustedSources: string[];
 }
 
-export type ApprovalReviewVerdict = { action: "allow" | "escalate"; reason: string };
+/** `bypassed`: nothing was reviewed, because the user has permissions bypassed. */
+export type ApprovalReviewVerdict = { action: "allow" | "escalate"; reason: string; bypassed?: true };
 
 export interface ApprovalBatchCandidate {
   toolCallId: string;
@@ -395,7 +397,7 @@ export interface AgentSessionOptions {
   /** Directory under which this session's tool-result archive lives (one subdirectory per
    *  session id). Absent: results are archived in memory only. */
   contextArchiveRoot?: string;
-  /** Chat auto mode (see auto-approval-policy.ts). Consulted by the approval gate before anyone is
+  /** Chat's approval mode (see auto-approval-policy.ts). Consulted by the approval gate before anyone is
    *  prompted: "allow" runs the call once, "escalate" asks the user with the reason, null (ask
    *  mode) leaves the ordinary path in charge. Never consulted for a covered "Allow all" grant. */
   approvalReviewer?: (request: ApprovalReviewRequest) => Promise<ApprovalReviewVerdict | null>;

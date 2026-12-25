@@ -575,7 +575,7 @@
           ],
           "default": "ask",
           "scope": "application",
-          "markdownDescription": "How chat approvals are handled. **Ask** leaves every decision to you. **Auto** has a reviewer settle the ordinary ones and hands you the rest; it never denies on your behalf, and what it allows is allowed once. Read from user settings only, so a repository cannot switch it on. Toggle it from the chat input as well."
+          "markdownDescription": "How chat approvals are handled. **Ask** leaves every decision to you. **Auto** has a reviewer settle the ordinary ones and hands you the rest; it never denies on your behalf, and what it allows is allowed once. Read from user settings only, so a repository cannot switch it on. Toggle it from the chat input as well, which also offers **Bypass permissions**: that is kept per project and is not a setting, so no file can turn it on."
         },
         "blacksite.permissions.allowEvalFlags": {
           "type": "boolean",

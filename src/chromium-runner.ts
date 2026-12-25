@@ -434,13 +434,14 @@ export class ChromiumRunner implements BrowserRunner {
   constructor(private readonly _launch: (headless: boolean) => Promise<Browser> = launchChromium) {}
 
   readonly managedApprovals = true;
-  private _approvals?: BrowserApprovalCoordinator;
-  private readonly _structured = new StructuredBrowser(() => this._approvals);
+  private _approvals: () => BrowserApprovalCoordinator | undefined = () => undefined;
+  private readonly _structured = new StructuredBrowser(() => this._approvals());
   private _queue: Promise<unknown> = Promise.resolve();
   private _generation = 0;
   private _localOrigins = new Set<string>();
   private _tabIds = new WeakMap<Page, string>();
-  setApprovalCoordinator(coordinator: BrowserApprovalCoordinator): void { this._approvals = coordinator; }
+  /** Asked for at every step that needs approval, so one call can outlive the approver it started with. */
+  setApprovalCoordinator(coordinator: () => BrowserApprovalCoordinator | undefined): void { this._approvals = coordinator; }
   private _tabId(page: Page): string { if (!this._tabIds.has(page)) this._tabIds.set(page, randomUUID()); return this._tabIds.get(page)!; }
 
   /** Local preview is not an OS sandbox. Public rendering remains unavailable. */

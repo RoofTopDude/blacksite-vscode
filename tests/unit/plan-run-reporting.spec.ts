@@ -183,6 +183,15 @@ describe("buildRunReport", () => {
     expect(text).toContain("The last step deleted 31 files. (e.g. src/a.ts)");
   });
 
+  it("says what ran because permissions were bypassed", () => {
+    const p = plan([["completed"]]);
+    const run = createPlanRun({ id: "r", plan: p, sessionId: "s", now: 0, charter: normalizeCharter({}) });
+    applyPlanRunEvent(run, { type: "auto_allowed", at: 1_000, by: "bypass", toolName: "shell_run", description: "Run `git push --force`", reason: "Bypass permissions was on." });
+    const text = buildRunReport(run, p, { filesChanged: [], unverifiedNow: [] });
+    expect(text).toContain("0 you had approved from the queue, 1 because permissions were bypassed.");
+    expect(text).toContain("Bypass permissions: Run `git push --force`");
+  });
+
   it("gives the report a title that sorts by start time", () => {
     const { run } = finishedRun();
     expect(runReportTitle(run)).toBe("Run report 2026-10-09 10:00");

@@ -6,6 +6,8 @@ An allowed hostname includes its dot-delimited descendants. `docs.example.com` d
 
 Editing settings files can restrict access but cannot create new grants, remove an effective deny, enable a search provider or delegate review. Confirm widening in this panel. Human-confirmed policy is attested in SecretStorage for the workspace. On a different workspace, confirm that workspace's effective policy again. Session grants, delegated review and pending approvals do not survive restart or a chat change.
 
+While [Bypass permissions](approvals-and-safety.html#bypass-permissions) is on, none of the approvals on this page are asked for: any site that isn't denied can be read and searched, even with search limited to approved sites, and queries, form values, clicks and scripts go ahead. Nothing is saved as a grant, so turning it off restores the approvals below. Denied sites, *deny unknown sites* and manual-only fields still apply.
+
 ## Research tools
 
 | Tool | Behavior |

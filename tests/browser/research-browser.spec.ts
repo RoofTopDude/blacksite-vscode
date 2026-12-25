@@ -29,7 +29,8 @@ describe("real Chromium shared approval boundary", () => {
     vi.spyOn(workspace, "getConfiguration").mockReturnValue({ get: (key: string) => key === "browserHeadless" ? true : undefined } as never);
     runner = new ChromiumRunner();
     decide = async p => ({ id: p.id, decision: "allow" });
-    runner.setApprovalCoordinator(new BrowserApprovalCoordinator(new DomainPolicy(), { ask: p => decide(p) }));
+    const coordinator = new BrowserApprovalCoordinator(new DomainPolicy(), { ask: p => decide(p) });
+    runner.setApprovalCoordinator(() => coordinator);
   });
   afterAll(async () => { await runner?.dispose(); await Promise.all([server, deniedServer].map(s => new Promise<void>(r => s?.close(() => r())))); });
   const dispatch = async (action: string, payload: Record<string, unknown>) => runner.dispatch(action, payload, undefined, { localOnly: true, allowedOrigins: [origin] }) as Promise<any>;
@@ -64,6 +65,22 @@ describe("real Chromium shared approval boundary", () => {
     expect(result).toMatchObject({ ok: false, skipped: [1], stepCount: 1 });
     expect(await dispatch("key", { key: "Control+V" })).toMatchObject({ ok: false, code: "denied" });
     expect(await dispatch("evaluate", { script: "document.querySelector('#q').value='bypass'" })).toMatchObject({ ok: false, code: "denied" });
+  });
+  it("stops a batch at the next input once its approver is gone", async () => {
+    // A delegated lane has an approver only while permissions are bypassed, and that can end mid-call.
+    const lane = new ChromiumRunner();
+    let bypassed = true;
+    const asked = vi.fn(async (p: BrowserProposal): Promise<BrowserDecision> => ({ id: p.id, decision: "allow" }));
+    const approver = new BrowserApprovalCoordinator(new DomainPolicy(), { ask: asked, bypass: () => bypassed, audit: () => { bypassed = false; } });
+    lane.setApprovalCoordinator(() => (bypassed ? approver : undefined));
+    const scope = { localOnly: true, allowedOrigins: [origin] };
+    try {
+      expect(await lane.dispatch("navigate", { url: origin }, undefined, scope)).toMatchObject({ ok: true });
+      const result = await lane.dispatch("run_script", { steps: [{ action: "type", selector: "#q", text: "first" }, { action: "type", selector: "#notes", text: "second" }] }, undefined, scope);
+      expect(result).toMatchObject({ ok: false });
+      expect(JSON.stringify(result)).toContain("approval_required");
+      expect(asked).not.toHaveBeenCalled();
+    } finally { await lane.dispose(); }
   });
   it("rejects a node replaced while approval is pending", async () => {
     decide = async p => ({ id: p.id, decision: "allow" });

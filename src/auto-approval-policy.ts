@@ -14,6 +14,8 @@
  *    and are untouched by auto mode.
  *
  * An auto approval is one-shot. It never becomes an "Allow all" grant or an always-allow rule.
+ *
+ * "bypass" settles everything, these included (see bypass-permissions.ts).
  */
 
 import { isProtectedPath } from "@blacksite/local-runtime";
@@ -24,7 +26,7 @@ import type { EditApprovalProvider, EditApprovalRequest } from "./workspace-edit
 
 export { isProtectedPath };
 
-export type ApprovalMode = "ask" | "auto";
+export type ApprovalMode = "ask" | "auto" | "bypass";
 
 /** The workspace paths a runtime-confirmed file tool writes, read from its arguments. */
 export function runtimeEditTargets(toolName: string, input: Record<string, unknown>): string[] {
@@ -95,13 +97,30 @@ export interface AutoModeEditDeps {
   mode: () => ApprovalMode;
   /** The person, for everything auto mode will not settle: the chat's own approval card. */
   escalate: EditApprovalProvider;
+  /** Bypass applied an edit that auto mode would have brought to the user. */
+  onBypassed?: (request: EditApprovalRequest) => void;
+  /** Aborted when the run the edit belongs to is stopped. */
+  signal?: () => AbortSignal | undefined;
 }
 
 function autoModeOptions<T extends EditProviderOptions | LspContext>(options: T, deps: AutoModeEditDeps): T {
-  // Ask mode, or an "Allow all this turn" the user already gave: the ordinary path applies.
-  if (deps.mode() !== "auto" || options.autoApprove) return options;
+  // Ask mode, or an "Allow all this turn" the user already gave: the ordinary path applies. That
+  // grant leaves out deletes and overwrites, which bypass covers, so bypass is not taken here.
+  const mode = deps.mode();
+  if (mode === "ask" || (mode === "auto" && options.autoApprove)) return options;
+  // The mode is read again for each edit: an edit can wait behind others, and turning bypass off
+  // has to count for the ones that have not been applied yet.
+  const signal = deps.signal?.();
   const approvalProvider: EditApprovalProvider = async (request) => {
+    // Edits are applied one at a time, so this one may only get its turn after Stop.
+    if (signal?.aborted) return "reject";
+    const now = deps.mode();
     const triage = triageAutoEdit(request);
+    if (now === "bypass") {
+      if (triage.action === "escalate") deps.onBypassed?.(request);
+      return "apply";
+    }
+    if (now === "ask") return deps.escalate(request);
     if (triage.action === "allow") return "apply";
     return deps.escalate({ ...request, summary: `${request.summary}\n\nAuto mode: ${triage.reason}` });
   };
@@ -109,7 +128,10 @@ function autoModeOptions<T extends EditProviderOptions | LspContext>(options: T,
     ...options,
     approvalProvider,
     // Preview only what a person will be asked about; automatic edits would otherwise flash tabs.
-    shouldPreview: (request: EditApprovalRequest) => triageAutoEdit(request).action === "escalate",
+    shouldPreview: (request: EditApprovalRequest) => {
+      const now = deps.mode();
+      return now === "ask" || (now === "auto" && triageAutoEdit(request).action === "escalate");
+    },
   };
 }
 

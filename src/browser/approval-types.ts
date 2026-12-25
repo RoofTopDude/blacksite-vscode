@@ -81,7 +81,8 @@ export interface BrowserAudit {
   digest: string;
   kind: BrowserProposal["kind"];
   operation: string;
-  approver: "human" | "reviewer";
+  /** "bypass": nobody was asked, because the user has permissions bypassed. */
+  approver: "human" | "reviewer" | "bypass";
   decision: string;
   reason: string;
   model?: string;
