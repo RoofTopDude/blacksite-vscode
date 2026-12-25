@@ -3,6 +3,44 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 2.2.0
+
+Stable release. You can now let the agent work without asking for permission, for as long as you
+choose.
+
+### Added
+
+- **Bypass permissions.** A third choice beside Ask first and Auto-approve, below the message box.
+  While it is on, nothing the agent does waits for your approval: edits, commands, the browser, MCP
+  tools and connected services, for the chat, its subagents and plan runs. **That includes things
+  that can't be undone**, such as deletes, force pushes and deployments.
+  - Turning it on takes a confirmation, and the choice stays amber until you turn it off. Turning it
+    off counts from the next operation.
+  - Requests already waiting when you turn it on are allowed. The dialog says how many there are.
+  - It belongs to one project on one computer. It is not a setting, so a repository can't turn it on
+    for you, and neither can the agent.
+  - What you have blocked stays blocked: denied commands and sites, passwords and payment fields,
+    hooks, spending limits and a plan run's tripwires. Plan mode stays read-only, questions still
+    come to you, and Ticket Loops keep their own reviewer.
+  - Each call that ran this way says so in its details, and a plan run's report lists the ones you
+    would otherwise have been asked about.
+
+  Text in a web page or a file can try to steer the agent, and with bypass on there is no approval in
+  between. Read [what it covers](https://rooftopdude.github.io/blacksite-vscode/docs/approvals-and-safety.html#bypass-permissions)
+  before you use it on something that matters.
+
+### Changed
+
+- **Plan mode refuses MCP tools their server marks as destructive.** They were already left out of
+  the agent's tool list, but it could still reach one by another route and ask you to approve it.
+
+### Fixed
+
+- Stopping a run also stops its edits that were still waiting for their turn to be applied.
+- When the agent went back to a subagent that had timed out or been stopped, that subagent's
+  approvals and questions were cancelled before you could answer them.
+- The dialog that starts a plan run fits a narrow side bar.
+
 ## 2.1.1
 
 Stable release, and the first of the 2.1 series: 2.1.0 was tagged but never published.
