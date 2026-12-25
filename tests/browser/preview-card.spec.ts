@@ -133,9 +133,11 @@ describe("a preview with a timeline, on a question card", () => {
     await ask({ question: "Which opening?", options: [{ key: "a", label: "Slow", preview: scene }, { key: "b", label: "None" }] });
     await expect.poll(() => time("Slow"), { timeout: 15_000 }).toBeGreaterThan(0.2);
     await page.getByRole("button", { name: "Pause Slow" }).click();
+    // The scene says where it stopped, and only then does the button offer to play again.
+    await page.getByRole("button", { name: "Play Slow" }).waitFor();
     const held = await time("Slow");
     await page.waitForTimeout(250);
-    expect(await time("Slow")).toBeCloseTo(held, 1);
+    expect(await time("Slow")).toBe(held);
     await position("Slow").fill("3.5");
     await page.locator(".transport-shot", { hasText: "Push in" }).waitFor();
     // Three shots, of which the first starts where the line does.
