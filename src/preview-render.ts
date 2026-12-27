@@ -297,7 +297,8 @@ async function previewPage(built: Extract<BuiltPreview, { ok: true }>, projectCs
   return { page: framePage(document, nonce, tools), policy: framePolicy(nonce) };
 }
 
-/** Open a built preview out of sight and work with it while `use` runs. */
+/** Open a built preview out of sight and work with it while `use` runs. When the graphics process
+ *  dropped it on the way, everything `use` saw may be blank, so it is opened and used once more. */
 export async function withPreview<T>(
   runner: BrowserRunner,
   built: Extract<BuiltPreview, { ok: true }>,
@@ -309,7 +310,15 @@ export async function withPreview<T>(
   const { page, policy } = await previewPage(built, options.projectCss ?? "", await runtimeScript("capture"));
   const server = await servePage(page, policy);
   try {
-    return await runner.withDocument({ url: server.url, ...view }, use, options.signal);
+    const open = () => runner.withDocument!({ url: server.url, ...view }, async (document) => {
+      const outcome = await use(document).then((value) => ({ value }), (error: unknown) => ({ error }));
+      const lost = await document.evaluate("window.__previewGraphicsLost === true", "frame").catch(() => false);
+      return { outcome, lost: lost === true };
+    }, options.signal);
+    let seen = await open();
+    if (seen.lost) seen = await open();
+    if ("error" in seen.outcome) throw seen.outcome.error;
+    return seen.outcome.value;
   } finally {
     await server.close().catch(() => undefined);
   }

@@ -121,7 +121,8 @@ describe("a question in the chat", () => {
     // One key at a time: fill() sets the whole text at once and hid that letters were being lost.
     await page.keyboard.type("flat file");
     expect(await box.inputValue()).toBe("flat file");
-    await box.press("Home");
+    // Home does not move the caret on a Mac, where ⌘← does.
+    await box.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
     await page.keyboard.type("a big ");
     expect(await box.inputValue()).toBe("a big flat file");
     await page.keyboard.press("Enter");

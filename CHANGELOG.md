@@ -28,6 +28,8 @@ and a more accurate Codebase Map. Blacksite also now does the same things on a M
   - The suggested commands for installing Rust, Make and Docker are ones that work today.
 - **Codex installed while VS Code is open is found on Windows** without a restart, as on a Mac.
 - File patterns ignore upper and lower case on a Mac, as they do on Windows.
+- **The first 3D scene on Windows is no longer checked as blank pictures.** Windows can drop the graphics
+  when a scene is the first thing drawn. It is now drawn again, and if that fails too, the agent is told why.
 
 ### Added
 

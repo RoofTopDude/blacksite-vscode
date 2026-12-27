@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { browserExecutableCandidates, ChromiumRunner } from "../../src/chromium-runner.js";
+import { browserExecutableCandidates, ChromiumRunner, type BrowserRunner } from "../../src/chromium-runner.js";
 import { Library, LIBRARY_DIR } from "../../src/library/library.js";
 import { exportPreview, type PreviewExportRequest } from "../../src/preview-export.js";
 import { buildSandboxPreview, renderPreview } from "../../src/preview-render.js";
@@ -362,11 +362,57 @@ async function play(file: string): Promise<{ seconds: number; width: number; hei
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
       const pen = canvas.getContext("2d")!;
-      pen.drawImage(video, 0, 0);
-      return { seconds: video.duration, width: video.videoWidth, height: video.videoHeight, middle: [...pen.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data] };
+      // A slow machine says it has moved before it has the picture, and draws nothing until then.
+      let middle = [0, 0, 0, 0];
+      for (let tries = 0; tries < 100 && !middle[3]; tries++) {
+        if (tries) await new Promise((resolve) => { setTimeout(resolve, 50); });
+        pen.drawImage(video, 0, 0);
+        middle = [...pen.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data];
+      }
+      return { seconds: video.duration, width: video.videoWidth, height: video.videoHeight, middle };
     }, `data:video/${path.extname(file).slice(1)};base64,${fs.readFileSync(file).toString("base64")}`);
   } finally { await browser.close(); }
 }
+
+describe("a graphics card that drops what it was drawing", () => {
+  /** The runner, with the first `times` previews losing their graphics as they are looked at. */
+  const dropping = (times: number): { opened: () => number; runner: BrowserRunner } => {
+    let opened = 0;
+    return {
+      opened: () => opened,
+      runner: {
+        dispatch: runner.dispatch.bind(runner), dispose: async () => undefined,
+        withDocument: (request, use, signal) => runner.withDocument(request, async (document) => {
+          const drop = opened++ < times;
+          const page = Object.create(document) as typeof document;
+          page.screenshot = async (how) => {
+            if (drop) await document.evaluate("new Promise(function (done) { var canvas = document.querySelector('canvas'); canvas.addEventListener('webglcontextlost', function () { setTimeout(done, 50); }); (canvas.getContext('webgl2').getExtension('WEBGL_lose_context') || { loseContext: done }).loseContext(); setTimeout(done, 1000); })", "frame");
+            return document.screenshot(how);
+          };
+          return use(page);
+        }, signal),
+      },
+    };
+  };
+  const look = (on: BrowserRunner) => renderPreview(on, { type: "script", content: SCENE, moments: ["1", "4"] }, { workspaceRoot: workspace });
+
+  it("is asked again, and nobody hears of it", async () => {
+    const once = dropping(1);
+    const result = await look(once.runner);
+    expect(once.opened()).toBe(2);
+    expect(result).toMatchObject({ ok: true });
+    expect(result.findings).toBeUndefined();
+    expect(result.previewWarnings).toBeUndefined();
+    expect(result.moments![1]!.changed).toBeGreaterThan(0.05);
+  });
+
+  it("is named when it does it again", async () => {
+    const always = dropping(Infinity);
+    const result = await look(always.runner);
+    expect(always.opened()).toBe(2);
+    expect(result.previewWarnings?.join()).toContain("graphics card dropped this preview");
+  });
+});
 
 describe("saving a preview to a file", () => {
   const save = async (preview: Parameters<typeof buildSandboxPreview>[1], request: Omit<PreviewExportRequest, "file">, name: string) => {

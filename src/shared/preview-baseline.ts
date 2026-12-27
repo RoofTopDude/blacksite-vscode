@@ -412,6 +412,33 @@ const EMPTY_SHELL = `${HEAD}</head><body></body></html>`;
 const WHOLE_PAGE = /<(?:!doctype|html|head|body)\b/i;
 
 /**
+ * Notices when the graphics process drops what was being drawn, which leaves a canvas blank for good.
+ * It happens when a graphics driver resets, and on Windows to the first scene after a cold start.
+ */
+const WATCH_GRAPHICS = `(function () {
+  function lost() {
+    if (window.__previewGraphicsLost) return;
+    window.__previewGraphicsLost = true;
+    parent.postMessage({ __qcardPreview: true, status: 'warning', message: 'The graphics card dropped this preview while it was being drawn, so a canvas in it may be blank. That is usually the computer and not the code.' }, '*');
+  }
+  var getContext = HTMLCanvasElement.prototype.getContext;
+  var watched = new WeakSet();
+  HTMLCanvasElement.prototype.getContext = function (kind) {
+    var context = getContext.apply(this, arguments);
+    if (context && /^(experimental-)?webgl/.test(kind) && !watched.has(this)) { watched.add(this); this.addEventListener('webglcontextlost', lost); }
+    return context;
+  };
+  if (typeof GPUAdapter === 'undefined') return;
+  var requestDevice = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = function () {
+    return requestDevice.apply(this, arguments).then(function (device) {
+      device.lost.then(function (why) { if (why.reason !== 'destroyed') lost(); });
+      return device;
+    });
+  };
+})();`;
+
+/**
  * Assemble the full preview document.
  *
  * Shared because every surface that renders these previews — the chat, the editor view, and the
@@ -432,7 +459,7 @@ export function buildPreviewDocument(parts: PreviewDocumentParts): string {
   const authored = nonceAttr ? markup.replace(/<script\b(?![^>]*\snonce=)/gi, (tag) => `${tag}${nonceAttr}`) : markup;
   const base = !markup ? EMPTY_SHELL : fragment ? `${HEAD}</head><body>${authored}</body></html>` : authored;
 
-  const boot = BOOT_OPEN + "\n" + (parts.capture ? "window.__previewCapture = true;\n" : "") + buildPreviewBoot() + "\n" + CLOSE;
+  const boot = BOOT_OPEN + "\n" + (parts.capture ? "window.__previewCapture = true;\n" + WATCH_GRAPHICS + "\n" : "") + buildPreviewBoot() + "\n" + CLOSE;
   const styles = (markup ? `<style>${PREVIEW_KIT_CSS}</style>` : "")
     + (parts.projectCss ? `<style>${parts.projectCss}</style>` : "")
     + `<style>${parts.baselineCss}${fragment ? "body{padding:14px;}" : ""}</style>`
