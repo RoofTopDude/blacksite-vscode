@@ -6,7 +6,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "c8aaf595be280587",
+    "bodySha256": "ea145541d80db2c3",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -109,7 +109,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "94cfd81261ff80e3"
+        "sha256": "050595b65e7e7643"
       },
       "stream": true,
       "thinking": {

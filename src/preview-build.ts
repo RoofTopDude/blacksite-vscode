@@ -2,7 +2,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { createRequire } from "module";
 import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
-import { missingModuleHint, noModulesUsed, previewModuleNotes, previewModulesPlugin, type PreviewModulesUsed } from "./preview-modules.js";
+import { buildWithOneThree, missingModuleHint, noModulesUsed, previewModuleNotes, previewModulesPlugin, type PreviewModulesUsed } from "./preview-modules.js";
 
 /**
  * Compiles a question-card preview out of the project's *real* component source.
@@ -464,7 +464,8 @@ export async function buildCodePreview(
   const fallback = reactFallback(resolved.dir);
   const used = noModulesUsed();
   try {
-    const result = await esbuild.build({
+    const contextDir = resolved.dir;
+    const result = await buildWithOneThree(used, contextDir, () => esbuild.build({
       absWorkingDir: workspaceRoot,
       stdin: {
         contents: exportsComponent ? AUTHORED_COMPONENT_HARNESS : code,
@@ -487,8 +488,8 @@ export async function buildCodePreview(
       loader: VISUAL_ASSET_LOADERS,
       define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
       logLevel: "silent",
-      plugins: [workspaceBoundaryPlugin(workspaceRoot), previewModulesPlugin(workspaceRoot, resolved.dir, used), ...(exportsComponent ? [authoredModulePlugin(code, resolved.dir)] : [])],
-    });
+      plugins: [workspaceBoundaryPlugin(workspaceRoot), previewModulesPlugin(workspaceRoot, contextDir, used), ...(exportsComponent ? [authoredModulePlugin(code, contextDir)] : [])],
+    }));
     const js = result.outputFiles?.find((file) => file.path.endsWith(".js"));
     const css = result.outputFiles?.find((file) => file.path.endsWith(".css"));
     if (!js) return { ok: false, error: "Preview code build produced no JavaScript output." };
@@ -592,7 +593,8 @@ export async function buildMountPreview(
   const fallback = reactFallback(path.dirname(entryPath));
   const used = noModulesUsed();
   try {
-    const result = await esbuild.build({
+    const contextDir = path.dirname(entryPath);
+    const result = await buildWithOneThree(used, contextDir, () => esbuild.build({
       absWorkingDir: workspaceRoot,
       stdin: {
         contents: buildHarness(entrySpecifier, mount, renderer),
@@ -618,8 +620,8 @@ export async function buildMountPreview(
       define: { "process.env.NODE_ENV": '"development"', global: "globalThis" },
       logLevel: "silent",
       // The boundary runs first so a patched overlay can never stand in for an outside file.
-      plugins: [workspaceBoundaryPlugin(workspaceRoot), previewModulesPlugin(workspaceRoot, path.dirname(entryPath), used), overlayPlugin],
-    });
+      plugins: [workspaceBoundaryPlugin(workspaceRoot), previewModulesPlugin(workspaceRoot, contextDir, used), overlayPlugin],
+    }));
 
     const js = result.outputFiles?.find((file) => file.path.endsWith(".js"));
     const css = result.outputFiles?.find((file) => file.path.endsWith(".css"));

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { onMessage, post } from "@/lib/bridge";
 import { PreviewHostContext, type PreviewHost } from "@/components/question/preview-host";
-import { PreviewOverlay } from "@/components/question/PreviewOverlay";
 import { QuestionForm } from "@/components/question/QuestionForm";
-import type { QCardPreview, QCardQuestion, QuestionAnswer } from "../../../../shared/questions";
+import type { QCardQuestion, QuestionAnswer } from "../../../../shared/questions";
 
 interface Asked { questions: QCardQuestion[]; projectCss: string }
 
@@ -11,7 +10,6 @@ interface Asked { questions: QCardQuestion[]; projectCss: string }
 export function QuestionApp() {
   const [asked, setAsked] = useState<Asked | null>(null);
   const [drafts, setDrafts] = useState<Array<QuestionAnswer | null>>([]);
-  const [expanded, setExpanded] = useState<{ label: string; preview: QCardPreview } | null>(null);
 
   useEffect(() => {
     const stop = onMessage((message) => {
@@ -27,7 +25,6 @@ export function QuestionApp() {
 
   const host = useMemo<PreviewHost>(() => ({
     projectCss: asked?.projectCss ?? "",
-    expand: (label, preview) => setExpanded({ label, preview }),
     openFile: (path) => post({ type: "open_file", path }),
   }), [asked?.projectCss]);
 
@@ -46,7 +43,6 @@ export function QuestionApp() {
           onProblem={(questionIndex, optionKey, message) => post({ type: "question_preview_problem", questionIndex, ...(optionKey ? { optionKey } : {}), message })}
         />
       </main>
-      {expanded && <PreviewOverlay label={expanded.label} preview={expanded.preview} onClose={() => setExpanded(null)} />}
     </PreviewHostContext.Provider>
   );
 }

@@ -31,7 +31,7 @@ const MAX_CHOICES = 12;
 const MAX_PASSED_OVER = 60;
 
 /** How a preview is written down: everything but the source, which is a file of its own. */
-type KeptPreview = Omit<QCardPreview, "content" | "code" | "mountCss" | "src" | "problem" | "expandHint" | "library"> & { type: QCardPreviewType };
+type KeptPreview = Omit<QCardPreview, "content" | "code" | "mountCss" | "src" | "poster" | "problem" | "expandHint" | "library"> & { type: QCardPreviewType };
 
 interface ItemFile {
   title: string;
@@ -94,7 +94,7 @@ export function kindOfPreview(preview: QCardPreview): LibraryKind {
   if (type === "colors") return "palette";
   const source = type === "script" ? preview.content ?? preview.code ?? "" : "";
   if (/from\s+["']blacksite\/stage["']/.test(source) && !/\bstage\s*\(/.test(source)) return "sound";
-  if (/from\s+["'](?:blacksite\/(?:stage|models)|three(?:\/[^"']*)?)["']/.test(source)) return "scene";
+  if (/from\s+["'](?:blacksite\/(?:stage|models|look)|three(?:\/[^"']*)?)["']/.test(source)) return "scene";
   return "interface";
 }
 
@@ -192,6 +192,7 @@ export class Library {
       ...(missing.length ? { missing } : {}),
       ...(picture ? { picture: this.relative(picture) } : {}),
       ...(source && /\.tsx$/.test(source) ? this.exportsOf(source) : {}),
+      ...(kept.preview?.direction ? { direction: kept.preview.direction } : {}),
       choices: kept.choices ?? [],
       created: kept.created,
       updated: kept.updated,
@@ -296,7 +297,7 @@ export class Library {
     if (this.read(name) && !request.replace) return { ok: false, error: `"${name}" is already in the library. Pass \`replace: true\` to put this in its place, or use another name.` };
     if (!isKeepable(request.preview)) return { ok: false, error: `A ${previewType(request.preview)} is not something the library keeps. Save a diagram with diagram_save.` };
 
-    const { content, code, mountCss: _css, src: _src, problem: _problem, expandHint: _hint, library: _library, ...how } = request.preview;
+    const { content, code, mountCss: _css, src: _src, poster: _poster, problem: _problem, expandHint: _hint, library: _library, ...how } = request.preview;
     const type = previewType(request.preview);
     const written = content ?? code ?? request.preview.html ?? "";
     const now = stamp();
@@ -424,7 +425,9 @@ export class Library {
     }
     const item = readItemFile(path.join(this.directory, name, ITEM_FILE));
     if (!item) return undefined;
-    const next = { ...item, choices: [choice, ...(item.choices ?? [])].slice(0, MAX_CHOICES), updated: stamp() };
+    // The same scene as before, set up differently: the user's latest settings are the ones to keep.
+    const set = preview.direction && item.preview ? { preview: { ...item.preview, direction: preview.direction } } : {};
+    const next = { ...item, ...set, choices: [choice, ...(item.choices ?? [])].slice(0, MAX_CHOICES), updated: stamp() };
     this.put(name, next);
     items.set(name, next);
     return name;
@@ -449,8 +452,8 @@ export function fillFromLibrary(workspaceRoot: string, preview: QCardPreview): s
   if (!preview.library) return null;
   const found = new Library(workspaceRoot).preview(preview.library);
   if ("error" in found) return found.error;
-  const { width, height } = preview;
-  Object.assign(preview, found.preview, width ? { width } : {}, height ? { height } : {});
+  const { width, height, direction } = preview;
+  Object.assign(preview, found.preview, width ? { width } : {}, height ? { height } : {}, direction ? { direction } : {});
   return null;
 }
 

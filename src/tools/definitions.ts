@@ -2232,12 +2232,13 @@ const previewFields = () => ({
     + "- colors: one colour per line, optionally named (\"Accent: #7c5cff\"). - image: path of a picture in the workspace. - video: path of a video in the workspace.\n"
     + "- model: paths of 3D models (.glb, .gltf, .fbx, .obj, .stl, .ply), one per line, optionally named (\"Crate: assets/crate.glb\"). Several are shown apart and then to scale. - audio: paths of sounds, one per line, optionally named; several can be compared.\n"
     + "- script: JavaScript, TypeScript or JSX for something that moves, responds, or is 3D or heard. Draw into document.body, or `export default` a React component. Installed packages, CSS, images, models and sounds import normally, and so does anything in the library (`library/<name>`). "
-    + "`three` is always available. Put anything with a length on a timeline with `stage` or `sound` from \"blacksite/stage\", so that it can be played, scrubbed, looked at moment by moment and saved to a file; `loadModels` and `showModels` from \"blacksite/models\" take several models at once. The scenes-and-sound skill has the details.\n"
+    + "`three` is always available. Put anything with a length on a timeline with `stage` or `sound` from \"blacksite/stage\", so that it can be played, scrubbed, looked at moment by moment and saved to a file; `loadModels` and `showModels` from \"blacksite/models\" take several models at once. `film`, `surface` and `sculpt` from \"blacksite/look\" give a scene a camera's focus, glow and soft shadows, real materials, and smooth rounded forms, all made in code. The scenes-and-sound skill has the details.\n"
     + "- component: leave `content` out and fill in `mount`."),
   library: str("Show this item from the project's library, by name, instead of writing `content`."),
   mount: previewMount(),
   language: str("For code: the syntax to highlight."),
   resolveFrom: str("For script in a monorepo: the app or package directory whose dependencies the imports use, e.g. \"apps/web\"."),
+  direction: obj("For a scene on a stage: a camera and sliders to draw it with, over what its source says, as question_card returns them in `setByHand`: {\"cameras\":[{\"shot\":\"Reveal\",\"from\":{\"at\":[0,2,6],\"look\":[0,1,0],\"fov\":35},\"to\":{…}}],\"controls\":{\"sun\":4}}."),
   width: num("Lay the preview out at this width and scale it down to fit, for a whole page or screen (e.g. 1200). Left out, it uses the card's width, about 380px."),
   height: num("Fixed height in pixels (80-900). Left out, the frame fits its content; set it for a canvas or a scene."),
 });
@@ -2316,11 +2317,17 @@ export const UI_TOOLS: ToolDefinition[] = [
     "ui.preview_render",
     "Draw a preview out of sight and see it, exactly as question_card would show it. Takes the same fields as an option's `preview`. "
       + "question_card already checks that a preview works; use this when how it looks or sounds is worth checking first, as with a scene, a sound, a real component, or a design you mean to stand behind. Look at the image for layout, hierarchy, cropping and legibility, not only at `ok`. "
-      + "Something on a timeline comes back as a labelled sheet of moments, two per shot unless `at` names others. Its sound comes back as a waveform, a spectrogram and measurements, for the mix and for each track, and as sound when you can hear. A model comes back with its size, triangles, materials and animations. "
+      + "Something on a timeline comes back as a labelled sheet of moments, two per shot unless `at` names others. A sheet shows whether a scene works and is too small to show whether it is well made: `close` draws parts of it large, as they would be saved. Its sound comes back as a waveform, a spectrogram and measurements, for the mix and for each track, and as sound when you can hear. A model comes back with its size, triangles, materials and animations. "
       + "`findings` says what the pictures and samples show that you probably did not intend, `previewErrors` what went wrong inside, and `contentHeight` the height the card will give it. A video file in the workspace can be looked at the same way. Needs a local browser.",
     {
       ...previewFields(),
       at: arr(str(""), "Moments to look at, up to 12: seconds (\"2.5\"), how far through (\"50%\"), or a shot's name. Anything not on a timeline is played through to them, up to 30 seconds."),
+      close: arr(obj("", {
+        x: num("Left edge of the part, as a share of the picture (0 to 1)."),
+        y: num("Top edge, as a share of the picture."),
+        width: num("Width of the part, as a share of the picture (0.08 to 1)."),
+        at: str("The moment, as in `at`."),
+      }, ["x", "y", "width"]), "Up to four parts of a scene to see large instead of whole moments, for grain, joins, edges and faces."),
       width: num("Width to draw at. Defaults to 380, the card's width; use the preview's own `width` when it has one."),
       height: num("Height of the screenshot (default 320)."),
       settleMs: num("Milliseconds to wait before the screenshot (default 350, max 3000), for something that animates in."),
@@ -2343,6 +2350,7 @@ export const UI_TOOLS: ToolDefinition[] = [
       from: num("Where in the timeline to begin, in seconds."),
       to: num("Where to end, in seconds. Needed for a video of something that is not on a timeline."),
       at: str("For a still: the moment to save, as seconds, \"50%\", or a shot's name."),
+      samples: num("For a scene made with `film`: how many times each frame is drawn and averaged, 1 to 256. More is smoother and slower. Default 96 for a still, 24 for a video."),
     },
     ["path"],
   ),

@@ -161,6 +161,24 @@ the moment you mean and comment on it, and your comment reaches the agent with t
 shot. The button beside **Skip** opens the options side by side in an editor tab, where there is room for a whole
 page. You can answer in either place.
 
+### Directing a scene by hand
+
+"A bit lower and slower" is a hard way to describe a camera. On a preview of a 3D scene, press the
+camera button beside the timeline and frame the shot yourself:
+
+- drag to go round what the camera is looking at, right-drag to slide, and scroll to go closer;
+- with the keyboard, the arrow keys turn, Shift with an arrow slides, and + and - go closer or
+  further;
+- the slider sets the lens, from wide to long;
+- **Start** holds the camera still for that shot. Set an **End** as well and it moves between the two:
+  press play to see it;
+- the round arrow puts the agent's own camera back.
+
+Some scenes also have sliders of their own, for light, speed or whatever the agent thought worth
+trying. When you answer, the agent gets the exact camera position and settings for each shot, with a
+picture of the moment you were looking at. They are kept with the item in the library, and used when
+it is exported.
+
 Previews run in a sandbox with no network access. Each one is tried out of sight first, and one that
 fails goes back to the agent to fix rather than to you. If a preview still can't be drawn, the card
 says so and the question can be answered without it.

@@ -49,7 +49,8 @@ export interface DocumentPage {
   call(name: string, argument?: unknown): Promise<unknown>;
   /** Evaluate an expression in the document, or in the one frame it hosts. */
   evaluate(expression: string, where?: "document" | "frame"): Promise<unknown>;
-  screenshot(options?: { type?: "png" | "jpeg"; quality?: number }): Promise<Buffer>;
+  /** All of it, or one part of it in pixels. */
+  screenshot(options?: { type?: "png" | "jpeg"; quality?: number; clip?: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
   resize(width: number, height: number): Promise<void>;
   /** Let this much of a held clock pass, animations included. */
   advance(milliseconds: number): Promise<void>;
@@ -1602,9 +1603,9 @@ class IsolatedDocument implements DocumentPage {
     return frame.evaluate(expression);
   }
 
-  async screenshot(options: { type?: "png" | "jpeg"; quality?: number } = {}): Promise<Buffer> {
+  async screenshot({ type = "png", quality, clip }: Parameters<DocumentPage["screenshot"]>[0] = {}): Promise<Buffer> {
     this.check();
-    return this.page.screenshot({ type: options.type ?? "png", ...(options.quality ? { quality: options.quality } : {}), timeout: 20_000 });
+    return this.page.screenshot({ type, ...(quality ? { quality } : {}), ...(clip ? { clip } : {}), timeout: 20_000 });
   }
 
   async resize(width: number, height: number): Promise<void> {

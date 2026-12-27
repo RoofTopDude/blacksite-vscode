@@ -237,6 +237,12 @@ const RESULT_IMAGES: Readonly<Record<string, { field: string; describe: string; 
     field: "dataUrl",
     describe: "Describe this browser screenshot in detail — visible text, layout, UI elements, colors, and anything relevant to verifying the page rendered correctly.",
   },
+  // Only when the user framed a shot or moved a slider themselves.
+  question_card: {
+    field: "dataUrl",
+    optional: true,
+    describe: "This is a scene as the user framed it by hand. Describe the framing exactly: where the subject sits, how much of it is seen, the height and angle of the camera, and what is in front of and behind it.",
+  },
   // The whole point of this tool is that the agent *looks* at its own preview before the user does,
   // so the screenshot has to arrive as a real vision block.
   ui_preview_render: {

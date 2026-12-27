@@ -34,7 +34,8 @@ export interface PreviewPreparation {
   timeoutMs?: number;
 }
 
-const DEFAULT_TIMEOUT_MS = 15_000;
+/** Enough for a card of film scenes, which take a few seconds each to make their first picture. */
+const DEFAULT_TIMEOUT_MS = 25_000;
 /** Where a scene is looked at before the user sees it: enough to notice one that is dark throughout. */
 const CHECKED_MOMENTS = ["25%", "50%", "80%"];
 /** What one card may carry in all. Every preview on it is alive in the chat page at once. */
@@ -116,7 +117,10 @@ async function checkSandboxed(preview: QCardPreview, deps: PreviewPreparation, s
   if (shown.previewErrors?.length) return shown.previewErrors.slice(0, 3).join(" · ");
   if (shown.timeline?.kind === "sound" && shown.sound?.peakDb === -Infinity) return shown.findings![0]!;
   if (shown.blank && shown.findings?.length) return shown.findings[0]!;
-  if (shown.still && !shown.blank) onPicture(shown.still);
+  if (shown.still && !shown.blank) {
+    onPicture(shown.still);
+    if (shown.timeline?.kind === "scene") preview.poster = shown.still;
+  }
   if (shown.blank) return "It rendered nothing visible. A script has to draw into document.body, or `export default` a component.";
   return null;
 }
@@ -125,6 +129,7 @@ function drawBuilt(runner: BrowserRunner, preview: QCardPreview, built: BuiltPre
   return renderPreview(runner, {
     width: preview.width ?? CARD_PREVIEW_WIDTH,
     height: preview.height,
+    direction: preview.direction,
     ...(built.ok && built.timed ? { moments: CHECKED_MOMENTS } : {}),
   }, { projectCss, signal, built });
 }
@@ -173,7 +178,7 @@ export async function prepareQuestionPreviews(questions: QCardQuestion[], deps: 
   let carried = 0;
   jobs.forEach(({ where, preview }, at) => {
     if (problems[at]) return;
-    const size = [preview.content, preview.html, preview.code, preview.mountCss, preview.src].reduce((sum, part) => sum + (part?.length ?? 0), 0);
+    const size = [preview.content, preview.html, preview.code, preview.mountCss, preview.src, preview.poster].reduce((sum, part) => sum + (part?.length ?? 0), 0);
     if (carried + size <= MAX_CARD_CHARS) carried += size;
     else problems[at] = { where, problem: `The previews on this card come to more than ${MAX_CARD_CHARS / 1024 / 1024} MB together, and this one did not fit. Use smaller files, or ask in two cards.` };
   });
@@ -181,7 +186,7 @@ export async function prepareQuestionPreviews(questions: QCardQuestion[], deps: 
   problems.forEach((found, at) => {
     if (!found) return;
     const { preview } = jobs[at]!;
-    for (const key of ["content", "html", "code", "mountCss", "src", "mount"] as const) delete preview[key];
+    for (const key of ["content", "html", "code", "mountCss", "src", "mount", "poster", "direction"] as const) delete preview[key];
     preview.problem = found.problem;
   });
   return problems.filter((found): found is PreviewProblem => !!found);

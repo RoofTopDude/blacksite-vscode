@@ -9,6 +9,7 @@
 import type { DocumentPage } from "./chromium-runner.js";
 import { readPreviewTimeline, type PreviewTimeline } from "./shared/preview-baseline.js";
 import { listeningCopy, startsLate, type SoundFacts } from "./shared/sound-analysis.js";
+import type { PreviewDirection } from "./shared/preview-direction.js";
 import type { CaptureApi, SheetResult, SoundLane, SoundResult, SoundSource, TrackReport } from "./shared/preview-tools.js";
 
 /** A moment to look at: seconds, the name of a shot, or how far through ("50%"). */
@@ -20,7 +21,12 @@ export interface Moment {
   shot?: string;
 }
 
+/** A part of the picture to see large, as shares of it: `x` and `y` of its top left corner, and its width. */
+export interface CloseLook { x: number; y: number; width: number; at?: MomentRequest }
+
 export interface LookedAtMoment extends Moment {
+  /** The part of the picture this is, when it is not all of it. */
+  part?: string;
   /** The picture is this one flat colour. */
   flat?: string;
   /** How much of the picture differs from the moment before, 0 to 1. */
@@ -52,6 +58,10 @@ export interface Look {
 }
 
 export const MAX_MOMENTS = 12;
+export const MAX_CLOSE = 4;
+/** How wide a part of the picture comes out, and the widest the whole is drawn to get there. */
+const CLOSE_WIDTH = 760;
+const WIDEST = 2_560;
 /** Without a stage, time has to be played through to reach a moment. */
 const MAX_PLAYED_SECONDS = 30;
 const LOAD_TIMEOUT_MS = 20_000;
@@ -113,7 +123,7 @@ export function hearSound(document: DocumentPage, source: SoundSource, title: st
 }
 
 /** The preview's stage, once its first moment is drawn; undefined when it does not have one. */
-export async function openStage(document: DocumentPage): Promise<PreviewTimeline | undefined> {
+export async function openStage(document: DocumentPage, direction?: PreviewDirection): Promise<PreviewTimeline | undefined> {
   // A preview that loads its models first gets to its stage when they are read, not at once.
   for (const started = Date.now(); !await document.evaluate("!!window.__previewStage", "frame");) {
     // It failed before it got there. The error is already reported; what did draw can still be looked at.
@@ -121,6 +131,7 @@ export async function openStage(document: DocumentPage): Promise<PreviewTimeline
     if (failed || Date.now() - started > STAGE_TIMEOUT_MS) return undefined;
     await document.wait(30);
   }
+  if (direction) await document.evaluate(`window.__previewStage.direct(${JSON.stringify(direction)})`, "frame");
   const settled = await Promise.race([
     document.evaluate("window.__previewStage.ready.then(function () { return 'ready'; }, function (e) { return 'failed: ' + (e && e.message || e); })", "frame"),
     document.wait(LOAD_TIMEOUT_MS).then(() => "late"),
@@ -130,8 +141,11 @@ export async function openStage(document: DocumentPage): Promise<PreviewTimeline
   return readPreviewTimeline(await document.evaluate("window.__previewStage.info", "frame")) ?? undefined;
 }
 
-export function seekStage(document: DocumentPage, time: number, quality: "draft" | "final" = "draft"): Promise<unknown> {
-  return document.evaluate(`window.__previewStage.seek(${JSON.stringify({ time, quality })})`, "frame");
+/** How a moment is to be drawn: as it plays on a card, or as it is saved. */
+export interface StageTake { quality?: "draft" | "final"; still?: boolean; samples?: number }
+
+export function seekStage(document: DocumentPage, time: number, take: StageTake = {}): Promise<unknown> {
+  return document.evaluate(`window.__previewStage.seek(${JSON.stringify({ time, ...take })})`, "frame");
 }
 
 /** The finished mix, or one track of it. */
@@ -202,6 +216,12 @@ async function stageFacts(document: DocumentPage): Promise<unknown> {
   return written.length <= MAX_FACTS_CHARS ? JSON.parse(written) as unknown : `${written.slice(0, MAX_FACTS_CHARS)}… (cut)`;
 }
 
+/** What the scene itself says looks wrong, when it can. */
+async function stageNotes(document: DocumentPage): Promise<string[]> {
+  const notes = await document.evaluate("window.__previewStage.notes()", "frame").catch(() => []);
+  return (Array.isArray(notes) ? notes : []).slice(0, 8).map((note) => String(note).slice(0, 400));
+}
+
 /** Notes the models module leaves in its facts are things to act on, so they are said out loud. */
 function modelFindings(facts: unknown): string[] {
   const models = (facts as { models?: unknown } | undefined)?.models;
@@ -210,7 +230,8 @@ function modelFindings(facts: unknown): string[] {
 }
 
 /** Look at a preview that runs on a stage. */
-export async function lookAtStage(document: DocumentPage, timeline: PreviewTimeline, options: { width: number; height?: number; moments?: readonly MomentRequest[]; title?: string; listen?: boolean }): Promise<Look | { error: string }> {
+export async function lookAtStage(document: DocumentPage, timeline: PreviewTimeline, options: { width: number; height?: number; moments?: readonly MomentRequest[]; close?: readonly CloseLook[]; title?: string; listen?: boolean }): Promise<Look | { error: string }> {
+  if (options.close?.length && timeline.kind === "scene") return lookClosely(document, timeline, options.close, options.moments);
   const heard = timeline.sound ? await hearStage(document, timeline, options.title ?? (timeline.kind === "sound" ? "Sound" : "Soundtrack"), !!options.listen) : undefined;
   const facts = await stageFacts(document);
   const about = {
@@ -235,9 +256,42 @@ export async function lookAtStage(document: DocumentPage, timeline: PreviewTimel
   const seen = chosen.map((moment, index) => ({ ...moment, ...moments[index] }));
   return {
     dataUrl: sheet, still: jpegUrl(shots[shots.length >> 1]!.picture), moments: seen, ...about,
-    findings: [...momentFindings(seen, true), ...findings],
+    findings: [...momentFindings(seen, true), ...await stageNotes(document), ...findings],
     flat: seen.every((moment) => moment.flat),
   };
+}
+
+const share = (value: unknown, least: number, most: number): number => Math.min(most, Math.max(least, Number(value) || 0));
+
+/**
+ * Parts of the picture, large and drawn as they would be saved.
+ *
+ * A sheet of moments shows whether a scene works. It is too small to show whether it is well made:
+ * grain that runs the wrong way, a handle that stops short of the cup, a freckle the size of a coin.
+ */
+async function lookClosely(document: DocumentPage, timeline: PreviewTimeline, close: readonly CloseLook[], moments?: readonly MomentRequest[]): Promise<Look | { error: string }> {
+  const aspect = timeline.aspect ?? 16 / 9;
+  const shots: Array<Shot & { part: string }> = [];
+  for (const wanted of close.slice(0, MAX_CLOSE)) {
+    const part = { width: share(wanted.width, 0.08, 1), x: 0, y: 0 };
+    part.x = share(wanted.x, 0, 1 - part.width);
+    part.y = share(wanted.y, 0, 1 - part.width);
+    const chosen = chooseMoments(timeline, [wanted.at ?? moments?.[0] ?? timeline.shots.find((shot) => shot.at > 0)?.at ?? timeline.duration / 2]);
+    if ("error" in chosen) return chosen;
+    const width = Math.round(Math.min(WIDEST, CLOSE_WIDTH / part.width));
+    const height = Math.round(width / aspect);
+    await document.resize(width, height);
+    await seekStage(document, chosen[0]!.time, { quality: "final", still: true });
+    const picture = await document.screenshot({ type: "jpeg", quality: 92, clip: { x: Math.round(part.x * width), y: Math.round(part.y * height), width: Math.round(part.width * width), height: Math.round(part.width * height) } });
+    shots.push({ ...chosen[0]!, picture, part: `${Math.round(part.x * 100)}% across, ${Math.round(part.y * 100)}% down, ${Math.round(part.width * 100)}% wide` });
+  }
+  const { sheet, moments: measured } = await captureApi(document).sheet({
+    pictures: shots.map((shot) => ({ url: jpegUrl(shot.picture), label: `${momentLabel(shot)} · ${shot.part}` })),
+    columns: shots.length === 1 ? 1 : 2,
+    cell: CLOSE_WIDTH,
+  });
+  const seen = shots.map(({ time, shot, part }, index) => ({ time, ...(shot ? { shot } : {}), part, ...(measured[index]?.flat ? { flat: measured[index].flat } : {}) }));
+  return { dataUrl: sheet, timeline, moments: seen, findings: await stageNotes(document), flat: seen.every((moment) => moment.flat) };
 }
 
 const HAS_CANVAS = "!!document.querySelector('canvas')";

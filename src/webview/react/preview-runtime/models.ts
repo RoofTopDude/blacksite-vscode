@@ -188,9 +188,36 @@ export function modelFacts({ name, object, clips, size, center }: Model): ModelF
   };
 }
 
+/** three's exporter draws normal maps onto a canvas, which it cannot do with one held as numbers, as
+ *  every surface made in code is. Lends each such material a picture of it, and gives back the undoing. */
+function drawnNormals(object: THREE.Object3D): () => void {
+  const lent = new Map<THREE.MeshStandardMaterial, THREE.Texture>();
+  const pictures = new Map<THREE.Texture, THREE.Texture>();
+  object.traverse((one) => {
+    const { material } = one as THREE.Mesh;
+    for (const each of (Array.isArray(material) ? material : material ? [material] : []) as THREE.MeshStandardMaterial[]) {
+      const { normalMap } = each;
+      const { data, width, height } = (normalMap?.image ?? {}) as Partial<ImageData>;
+      if (!normalMap || !data || !width || !height || lent.has(each)) continue;
+      let picture = pictures.get(normalMap);
+      if (!picture) {
+        const canvas = Object.assign(document.createElement("canvas"), { width, height });
+        canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
+        picture = normalMap.clone();
+        picture.source = new THREE.Source(canvas);
+        pictures.set(normalMap, picture);
+      }
+      lent.set(each, normalMap);
+      each.normalMap = picture;
+    }
+  });
+  return () => { for (const [material, normalMap] of lent) material.normalMap = normalMap; };
+}
+
 /** One model as a `.glb`, in base64. */
 async function glb({ object, clips }: Model): Promise<string> {
-  const file = await new GLTFExporter().parseAsync(object, { binary: true, animations: clips }) as ArrayBuffer;
+  const undo = drawnNormals(object);
+  const file = await new GLTFExporter().parseAsync(object, { binary: true, animations: clips }).finally(undo) as ArrayBuffer;
   const bytes = new Uint8Array(file);
   let text = "";
   for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -206,6 +233,7 @@ export interface ShowOptions {
 /** Show models beside each other, turning. Accepts files and objects built in code alike. */
 export async function showModels(sources: Record<string, ModelSource>, options: ShowOptions = {}): Promise<Record<string, Model>> {
   const loaded = await loadModels(sources);
+  await window.__previewSurfaces?.();
   const models = Object.values(loaded);
   if (!models.length) throw new Error("showModels() was given no models.");
   const facts = models.map(modelFacts);

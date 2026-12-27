@@ -11,6 +11,8 @@
  * {@link repairQuestionInput} turns them into one instead of sending the agent round again.
  */
 
+import { describeDirection, readPreviewDirection, type PreviewDirection } from "./preview-direction.js";
+
 /** One in-memory edit applied while building a component preview. See src/preview-build.ts. */
 export interface QCardPreviewPatch {
   file: string;
@@ -56,7 +58,11 @@ export interface QCardPreview {
   mount?: QCardPreviewMount;
   /** Show this item from the project's library again (src/library/library.ts), in place of the rest. */
   library?: string;
+  /** Camera and sliders set by hand, for a scene on a stage. Drawn in place of what its source says. */
+  direction?: PreviewDirection;
 
+  /** Host-filled: how a scene looks, shown until the live one has drawn. */
+  poster?: string;
   /** Host-filled: CSS from a component build's imports. */
   mountCss?: string;
   /** Host-filled: the data URL an `image` or `video` preview shows. */
@@ -110,6 +116,8 @@ export interface QCardQuestion {
   preferenceKey?: string;
 }
 
+export interface AnswerDirection { key?: string; direction: PreviewDirection }
+
 /** What the user said to one question. */
 export interface QuestionAnswer {
   /** Chosen option keys; for a ranking, every key in order. */
@@ -118,6 +126,8 @@ export interface QuestionAnswer {
   text?: string;
   /** Position on a scale. */
   value?: number;
+  /** What the user set by hand on a preview: an option's, or without `key` the question's own. */
+  directions?: AnswerDirection[];
   /** The user chose not to answer. */
   declined?: boolean;
 }
@@ -361,10 +371,11 @@ function repairPreview(raw: unknown): QCardPreview | undefined {
     height: firstNumber(value, ["height"]),
     width: firstNumber(value, ["width"]),
     language: firstText(value, ["language", "lang"]) ?? named.language,
+    direction: readPreviewDirection(unwrap(value["direction"])),
   };
   const kept = firstText(value, ["library", "fromLibrary"])?.trim().replace(/^library\//, "")
     ?? (typeof value["content"] === "string" ? LIBRARY_REFERENCE.exec(value["content"].trim())?.[1] : undefined);
-  if (kept) return compact({ library: kept, height: shared.height, width: shared.width });
+  if (kept) return compact({ library: kept, height: shared.height, width: shared.width, direction: shared.direction });
   const mount = unwrap(value["mount"] ?? value["component"]);
   if (isRecord(mount) && typeof mount["entry"] === "string") {
     return compact({ type: "component" as const, mount: mount as unknown as QCardPreviewMount, height: shared.height, width: shared.width });
@@ -417,6 +428,7 @@ function repairPreview(raw: unknown): QCardPreview | undefined {
     width: shared.width,
     html: type === "script" ? shell : undefined,
     resolveFrom: type === "script" ? firstText(value, ["resolveFrom"]) : undefined,
+    direction: shared.direction,
   });
 }
 
@@ -587,11 +599,29 @@ export function toAnswer(value: QuestionAnswer | readonly string[] | null | unde
   return value as QuestionAnswer;
 }
 
+function readDirections(question: QCardQuestion, raw: unknown): AnswerDirection[] | undefined {
+  const directions = (Array.isArray(raw) ? raw : []).slice(0, MAX_OPTIONS + 1).flatMap((entry): AnswerDirection[] => {
+    const { key, direction } = isRecord(entry) ? entry : {};
+    const read = readPreviewDirection(direction);
+    const known = key === undefined ? question.preview : question.options.find((option) => option.key === key)?.preview;
+    return read && known ? [{ ...(key === undefined ? {} : { key: String(key) }), direction: read }] : [];
+  });
+  return directions.length ? directions : undefined;
+}
+
 /** Check an answer that crossed from a webview, returning it cleaned up, or null if it does not
  *  answer the question that was asked. */
 export function readAnswer(question: QCardQuestion, raw: unknown): QuestionAnswer | null {
   const source: Loose = Array.isArray(raw) ? { keys: raw } : isRecord(raw) ? raw : {};
   if (source["declined"] === true) return { keys: [], declined: true };
+  const directions = readDirections(question, source["directions"]);
+  const answer = readWords(question, source);
+  if (answer) return compact({ ...answer, directions });
+  // Setting the picture right is an answer to an open question about it.
+  return directions && questionKind(question) === "text" ? { keys: [], directions } : null;
+}
+
+function readWords(question: QCardQuestion, source: Loose): QuestionAnswer | null {
   const text = typeof source["text"] === "string" ? source["text"].trim().slice(0, MAX_ANSWER_CHARS) : "";
   const kind = questionKind(question);
   if (kind === "text") return text ? { keys: [], text } : null;
@@ -632,6 +662,10 @@ export function describeAnswer(question: QCardQuestion, answer: QuestionAnswer):
   }
   if (answer.value !== undefined) parts.push(formatScaleValue(question.scale, answer.value));
   if (answer.text) parts.push(answer.text);
+  for (const { key, direction } of answer.directions ?? []) {
+    const about = key !== undefined && !answer.keys.includes(key) ? `${labelsOf(question, { keys: [key] })[0]}: ` : "";
+    parts.push(about + describeDirection(direction));
+  }
   return parts.join(" — ") || "No answer";
 }
 
@@ -647,8 +681,13 @@ export function answerForAgent(question: QCardQuestion, answer: QuestionAnswer):
     ranking: ranked && labels.length ? labels : undefined,
     value: answer.value,
     text: answer.text,
+    setByHand: answer.directions?.map(({ key, direction }) => compact({ option: key === undefined ? undefined : labelsOf(question, { keys: [key] })[0], ...direction })),
+    aboutSetByHand: answer.directions && SET_BY_HAND,
   });
 }
+
+/** What the numbers in `setByHand` mean, said where they arrive. */
+const SET_BY_HAND = "The user set these on the preview themselves and saw the result, so put them into the source as they are. A camera stands `at`, facing `look`, `fov` degrees from top to bottom; with only `from` it holds still for the shot, and with `to` it moves between them, starting and stopping gently. `controls` are the sliders. `time` is the moment they were looking at.";
 
 // ── Colours ─────────────────────────────────────────────────────────────────────────────────────
 

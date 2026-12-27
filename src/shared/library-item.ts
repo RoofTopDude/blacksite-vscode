@@ -1,5 +1,6 @@
 /** What a library item is, for the host that keeps it (src/library/library.ts) and the page that
  *  shows it (src/webview/react/apps/library). */
+import type { PreviewDirection } from "./preview-direction.js";
 import type { PreviewAsset, QCardPreview } from "./questions.js";
 
 export const LIBRARY_DIR = ".blacksite/library";
@@ -36,6 +37,8 @@ export interface LibraryItem {
   /** Workspace-relative picture of how it looked when it was kept. */
   picture?: string;
   exports?: string[];
+  /** Camera and sliders the user set by hand. */
+  direction?: PreviewDirection;
   /** Newest first. */
   choices: LibraryChoice[];
   created: string;

@@ -1,11 +1,14 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { Maximize2 } from "lucide-react";
 import { Markdown } from "@/components/ui/markdown";
 import { cn } from "@/lib/utils";
 import { isDrawnPreview, parseSwatches, previewType, type QCardPreview } from "../../../../shared/questions";
-import { usePreviewHost } from "./preview-host";
+import type { PreviewDirection } from "../../../../shared/preview-direction";
+import { PreviewOverlay } from "./PreviewOverlay";
 import { SandboxFrame, type PreviewValue } from "./SandboxFrame";
 import type { OnMoment } from "./Transport";
+import type { OnDirect } from "./use-hands";
 import { VideoPreview } from "./VideoPreview";
 
 /** A fence longer than any inside the content, so nothing in it can close the block early. */
@@ -54,17 +57,20 @@ function DrawnPreview({ preview, label }: { preview: QCardPreview; label: string
  * One preview, whichever way it was written. A preview that cannot be shown takes up one quiet
  * line and says why on hover: the option it belongs to can still be chosen.
  */
-export function QuestionPreview({ preview, label, maxHeight, value, onMoment, onProblem, className }: {
+export function QuestionPreview({ preview, label, maxHeight, value, direction, onDirect, onMoment, onProblem, className }: {
   preview: QCardPreview;
   label: string;
   maxHeight?: number;
   value?: PreviewValue;
+  /** The camera and sliders as the user has set them. */
+  direction?: PreviewDirection;
+  onDirect?: OnDirect;
   /** The user has something to say about one moment of a scene, sound or video. */
   onMoment?: OnMoment;
   onProblem?: (message: string) => void;
   className?: string;
 }) {
-  const host = usePreviewHost();
+  const [large, setLarge] = useState(false);
   const [problem, setProblem] = useState<string | null>(preview.problem ?? null);
   if (problem) {
     return <div className={cn("text-xs text-muted-foreground", className)} title={problem}>No preview — it did not render.</div>;
@@ -73,24 +79,35 @@ export function QuestionPreview({ preview, label, maxHeight, value, onMoment, on
   const type = previewType(preview);
   const drawn = isDrawnPreview(preview);
   // Diagrams and charts carry their own controls for opening them larger.
-  const expandable = host.expand && (!drawn || type === "image" || type === "video");
+  const expandable = !drawn || type === "image" || type === "video";
   return (
     <div className={cn("group/preview relative", className)}>
       {type === "video" && preview.src
         ? <VideoPreview src={preview.src} label={label} onMoment={onMoment} onProblem={fail} />
         : drawn
           ? <DrawnPreview preview={preview} label={label} />
-          : <SandboxFrame preview={preview} label={label} maxHeight={maxHeight} value={value} onMoment={onMoment} onProblem={fail} />}
+          : <SandboxFrame preview={preview} label={label} maxHeight={maxHeight} value={value} direction={direction} onDirect={onDirect} onMoment={onMoment} onProblem={fail} />}
       {expandable && (
         <button
           type="button"
-          onClick={() => host.expand!(label, preview)}
+          onClick={() => setLarge(true)}
           title="View full size"
           aria-label={`View ${label} full size`}
           className="icon-button absolute right-1.5 top-1.5 size-6 border border-border bg-background opacity-0 transition-opacity focus-visible:opacity-100 group-hover/preview:opacity-100"
         >
           <Maximize2 className="size-3" />
         </button>
+      )}
+      {large && createPortal(
+        <PreviewOverlay
+          label={label}
+          preview={preview}
+          direction={direction}
+          onDirect={onDirect}
+          onMoment={onMoment && ((moment) => { setLarge(false); onMoment(moment); })}
+          onClose={() => setLarge(false)}
+        />,
+        document.body,
       )}
     </div>
   );

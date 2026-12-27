@@ -19,42 +19,46 @@ video. Nothing needs installing: `three` and its add-ons are there in every work
 ```ts
 import * as THREE from "three";
 import { stage } from "blacksite/stage";
+import { film, surroundings } from "blacksite/look";
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
 const scene = new THREE.Scene();
 scene.background = new THREE.Color("#1a2230");
+scene.environment = surroundings({ strength: 0.4 });
+const box = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: "#e0a458", roughness: 0.6 }));
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(40, 40).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: "#4a5260" }));
+floor.position.y = -0.5;
+const sun = new THREE.DirectionalLight("#ffe2b8", 3);
+sun.position.set(4, 6, 3);
+for (const one of [box, floor, sun]) { one.castShadow = true; one.receiveShadow = true; }
+scene.add(box, floor, sun);
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
-const box = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: "#e0a458" }));
-scene.add(box, new THREE.HemisphereLight("#cfe0ff", "#3a2a1a", 3));
 
 stage({
   duration: 6,
   shots: [{ name: "Wide", at: 0 }, { name: "Push in", at: 3 }],
-  view: renderer.domElement,
-  resize({ width, height, pixelRatio }) {
-    renderer.setPixelRatio(pixelRatio);
-    renderer.setSize(width, height);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-  },
-  draw(t, { shot, shotProgress }) {
-    box.rotation.y = t * 0.6;
-    camera.position.set(0, 1.4, shot === "Wide" ? 7 : 7 - 3.5 * shotProgress);
-    camera.lookAt(box.position);
-    renderer.render(scene, camera);
-  },
+  controls: { sun: { label: "Sun", min: 0, max: 8, value: 3 } },
+  ...film({
+    scene, camera, focus: box,
+    update(t, { shot, shotProgress, controls }) {
+      sun.intensity = controls.sun!;
+      box.rotation.y = t * 0.6;
+      camera.position.set(0, 1.4, shot === "Wide" ? 7 : 7 - 3.5 * shotProgress);
+      camera.lookAt(box.position);
+    },
+  }),
 });
 ```
 
-`draw(t)` draws moment `t` from `t` alone, because any moment can be asked for in any order: the
-user scrubs, you look at single moments, and a video is drawn frame by frame. A clock,
-`requestAnimationFrame`, `Math.random()` or a value that grows with each call breaks that. Use a
-seeded random. For what depends on its own past, such as particles or physics, give `step(dt)` and
-`reset()`, and the stage replays them.
+`update(t)` puts everything where it belongs at moment `t` from `t` alone, because any moment can be
+asked for in any order: the user scrubs, you look at single moments, and a video is drawn frame by
+frame. A clock, `requestAnimationFrame`, `Math.random()` or a value that grows with each call breaks
+that. Use a seeded random. For what depends on its own past, such as particles or physics, give the
+stage `step(dt)` and `reset()`, and it replays them.
 
-Without `view` the stage makes a canvas for 2D drawing. SVG and ordinary elements work as `view`
-too. `aspect` is 16/9 unless given (2.39 for film, 9/16 for a phone). `sound({ … })` from the same
-module is a stage for sound alone. A preview has one stage.
+`film` is the camera, the light and the colour. For anything else give the stage `draw(t, frame)`:
+with `view` and `resize` for a renderer of your own, SVG or ordinary elements, and without `view` for
+2D drawing on a canvas it makes. `aspect` is 16/9 unless given (2.39 for film, 9/16 for a phone).
+`sound({ … })` from the same module is a stage for sound alone. A preview has one stage.
 
 ## Building it with the user, shot by shot
 
@@ -64,12 +68,20 @@ module is a stage for sound alone. A preview has one stage.
 2. **The shots, rough.** Grey boxes, one light, the real camera and the real timing. Offer two or
    three ways to film a shot as options on a `question_card`: they play next to each other. Rough
    is right here, because what is being chosen is where the camera is and how fast it moves.
-3. **The look.** Materials, light, sky and colour, on a shot that is already agreed.
+3. **The look.** Materials, shapes, light and colour, on a shot that is already agreed.
+   `reference/look.md` has all four. This is where the time goes: draw it, look at it with `close`,
+   correct it, and look again before the user sees it.
 4. **The sound.** Each effect compared on its own, then all of them mixed under the picture.
 5. **The finished piece.** `ui_preview_export` writes the video from the source the user saw.
 
 A user can stop a preview anywhere and comment on that moment. It comes back as
 `Slow at 0:03.5 (Push in): too close`, which names the option, the time and the shot.
+
+They can also take the camera on the card, frame a shot themselves, set a start and an end for the
+move, and move the sliders your `controls` offer. That comes back as `setByHand`, exact numbers and a
+picture of what they framed. It is their decision, so put the numbers into the source as they are.
+`direction` on a preview or an export draws it with them before you have. Offer sliders for what is
+easier to try than to describe: light, speed, fog, how far something opens.
 
 ## Keep the parts apart
 
@@ -89,7 +101,8 @@ titles.
 ## Look and listen before the user does
 
 `ui_preview_render` returns two moments of every shot on one sheet; `at` picks others. Two moments
-of a shot that look the same mean the camera did not move. The sound comes back as a waveform, a
+of a shot that look the same mean the camera did not move. `close` draws up to four parts of the
+picture large, as they would be saved: use it before you call a look finished. The sound comes back as a waveform, a
 spectrogram and measurements of the mix and of each track, and as sound if you can hear. `findings`
 lists what is probably wrong: a picture of one flat colour, a silent track, a clipped mix, an effect
 that starts late, a model a hundred times the size of the others.

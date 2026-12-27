@@ -3,11 +3,12 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { BrowserDispatchScope, BrowserRunner, DocumentPage } from "./chromium-runner.js";
-import { lookAtDocument, lookAtStage, openStage, playedSeconds, type HeardTrack, type PreviewClip, type Look, type LookedAtMoment, type MomentRequest } from "./preview-capture.js";
+import { lookAtDocument, type CloseLook, lookAtStage, openStage, playedSeconds, type HeardTrack, type PreviewClip, type Look, type LookedAtMoment, type MomentRequest } from "./preview-capture.js";
 import { runtimeScript } from "./preview-modules.js";
 import { buildPreviewBaselineCss, buildPreviewDocument, PREVIEW_ALLOW, PREVIEW_SANDBOX, type PreviewTimeline } from "./shared/preview-baseline.js";
 import { fillFromLibrary } from "./library/library.js";
 import { previewType, readAssets, type QCardPreview } from "./shared/questions.js";
+import type { PreviewDirection } from "./shared/preview-direction.js";
 import type { SoundFacts } from "./shared/sound-analysis.js";
 import { buildCodePreview, buildMountPreview, type PreviewMount } from "./preview-build.js";
 
@@ -49,6 +50,10 @@ export interface PreviewRenderRequest {
   settleMs?: number;
   /** Look at these moments instead of one: seconds, or the names of a stage's shots. */
   moments?: readonly MomentRequest[];
+  /** Camera and sliders set by hand. */
+  direction?: PreviewDirection;
+  /** Look closely at these parts of a scene instead of at whole moments. */
+  close?: readonly CloseLook[];
   /** Bring the sound back as well as what was measured of it, for a model that can hear. */
   listen?: boolean;
 }
@@ -375,6 +380,7 @@ export async function renderPreview(
 
   const built = options.built ?? await buildSandboxPreview(options.workspaceRoot ?? "", request);
   if (!built.ok) return { ok: false, error: built.error };
+  if (request.direction && !built.timed) return { ok: false, error: "`direction` sets the camera and sliders of a scene on a `stage`, and this preview has none." };
   const { patchedFiles, warnings: buildWarnings } = built;
   const about = (report: FrameReport): Partial<PreviewRenderResult> => ({
     previewErrors: report.errors.length ? report.errors : undefined,
@@ -394,9 +400,9 @@ export async function renderPreview(
       return await withPreview(runner, built, { width, height, holdClock: !!played }, options, async (document) => {
         let look: Look | { error: string };
         try {
-          const timeline = built.timed ? await openStage(document) : undefined;
+          const timeline = built.timed ? await openStage(document, request.direction) : undefined;
           look = timeline
-            ? await lookAtStage(document, timeline, { width, height: request.height, moments: request.moments, listen: request.listen })
+            ? await lookAtStage(document, timeline, { width, height: request.height, moments: request.moments, close: request.close, listen: request.listen })
             : await lookAtDocument(document, { width, settleMs, ...(played ? { seconds: played } : {}) });
         } catch (error) {
           look = { error: error instanceof Error ? error.message : String(error) };

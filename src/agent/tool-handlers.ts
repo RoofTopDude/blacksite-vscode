@@ -15,7 +15,7 @@ import { isMutatingServiceTool } from "../tools/definitions.js";
 import type { ConfirmationRequired } from "@blacksite/local-runtime";
 import type { AgentEvent, AgentSessionOptions } from "./contracts.js";
 import { followUpLane, spawnLane } from "./lanes.js";
-import { exportUiPreview, keepVisualChoices, libraryFind, librarySave, renderUiPreview } from "./preview-handlers.js";
+import { drawWhatWasSet, exportUiPreview, keepVisualChoices, libraryFind, librarySave, renderUiPreview } from "./preview-handlers.js";
 import type { GateOutcome, Payload, ToolCall, ToolHandler, ToolHost } from "./tool-host.js";
 import { isConfirmationRequired, runtimeResultOrError } from "./tool-results.js";
 
@@ -154,11 +154,13 @@ async function* questionCard(host: ToolHost, { tc, payload }: ToolCall): AsyncGe
     };
     // From what the agent wrote: the built copies hold finished bundles, not the source to keep.
     const kept = keepVisualChoices(host, readQuestions(payload), answers, pictures);
+    const framed = answers.some((answer) => answer.directions) ? await drawWhatWasSet(host, readQuestions(payload), answers) : {};
     const unseen = [...problems, ...(("previewProblems" in given && given.previewProblems) || [])];
     return {
       ok: true,
       answers: questions.map((question, index) => ({ ...answerForAgent(question, answers[index]!), ...(kept[index]?.length ? { keptInLibrary: kept[index] } : {}) })),
       ...(unseen.length ? { previewsNotShown: unseen } : {}),
+      ...framed,
     };
   } catch (error) {
     if (isGateDeferred(error)) return { ok: false, deferred: true, error: error.message };

@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
 import type { ApprovalScope } from "../approval-scope.js";
 import { describeChoice, fillFromLibrary, Library, LIBRARY_DIR, LIBRARY_KINDS, type LibraryItem, type LibraryKind, type OfferedPreview } from "../library/library.js";
-import type { MomentRequest } from "../preview-capture.js";
+import type { CloseLook, MomentRequest } from "../preview-capture.js";
 import { EACH, exportFormat, exportPreview } from "../preview-export.js";
 import { buildSandboxPreview, renderPreview } from "../preview-render.js";
 import { describeAnswer, isDrawnPreview, previewType, questionKind, readPreview, type QCardPreview, type QCardQuestion, type QuestionAnswer } from "../shared/questions.js";
@@ -50,6 +50,7 @@ export const renderUiPreview: ToolHandler = async (host, { payload }) => {
     height: number(payload["height"]),
     settleMs: number(payload["settleMs"]),
     ...(at?.length ? { moments: at } : {}),
+    ...(Array.isArray(payload["close"]) && payload["close"].length ? { close: payload["close"] as CloseLook[] } : {}),
     listen: host.takes("audio", "audio/wav"),
   }, { workspaceRoot: host.opts.workspaceRoot, projectCss: host.projectCss().css, signal: host.signal });
   host.noteBrowserResult(rendered);
@@ -94,6 +95,8 @@ export async function* exportUiPreview(host: ToolHost, { tc, payload }: ToolCall
     from: number(payload["from"]),
     to: number(payload["to"]),
     moment: payload["at"] as MomentRequest | undefined,
+    samples: number(payload["samples"]),
+    direction: preview.direction,
   }, {
     projectCss: host.projectCss().css,
     signal: host.signal,
@@ -113,7 +116,7 @@ export async function* exportUiPreview(host: ToolHost, { tc, payload }: ToolCall
 
 /** An item as the agent needs it: what it is, what was decided about it, and how to use it. */
 function describeItem(item: LibraryItem): Payload {
-  const { name, title, kind, about, tags, source, files, missing, picture, exports, choices, updated } = item;
+  const { name, title, kind, about, tags, source, files, missing, picture, exports, direction, choices, updated } = item;
   return {
     name, title, kind,
     ...(about ? { about } : {}),
@@ -126,6 +129,7 @@ function describeItem(item: LibraryItem): Payload {
     ...(files.length ? { files: files.map((file) => file.path) } : {}),
     ...(missing ? { missing } : {}),
     ...(picture ? { picture } : {}),
+    ...(direction ? { setByHand: direction } : {}),
     updated: updated.slice(0, 10),
   };
 }
@@ -188,6 +192,28 @@ export const librarySave: ToolHandler = async (host, { payload }) => {
 
 // ── What the user decided ───────────────────────────────────────────────────────────────────
 
+const FRAMED_WIDTH = 960;
+const FRAMED_TIMEOUT_MS = 15_000;
+
+/** What the user framed by hand, drawn from the numbers the agent is about to be given. */
+export async function drawWhatWasSet(host: ToolHost, questions: readonly QCardQuestion[], answers: readonly QuestionAnswer[]): Promise<Payload> {
+  const runner = browserFor(host);
+  const set = questions.flatMap((question, index) => (answers[index]!.directions ?? []).flatMap(({ key, direction }) => {
+    const preview = key === undefined ? question.preview : question.options.find((option) => option.key === key)?.preview;
+    return preview ? [{ preview, direction, chosen: key === undefined || answers[index]!.keys.includes(key) }] : [];
+  }));
+  const { preview, direction } = set.find(({ chosen }) => chosen) ?? set[0] ?? {};
+  if (!runner?.withDocument || !preview || !direction) return {};
+  const others = (direction.cameras ?? []).flatMap(({ shot }) => (shot ? [shot] : []));
+  const moments: MomentRequest[] = direction.time !== undefined ? [direction.time] : others.length ? others.slice(0, 4) : ["50%"];
+  const { width: _width, height: _height, ...source } = preview;
+  const deadline = AbortSignal.timeout(FRAMED_TIMEOUT_MS);
+  const drawn = await renderPreview(runner, { ...source, direction, width: FRAMED_WIDTH, moments }, {
+    workspaceRoot: host.opts.workspaceRoot, projectCss: host.projectCss().css, signal: host.signal ? AbortSignal.any([host.signal, deadline]) : deadline,
+  }).catch(() => undefined);
+  return drawn?.ok && drawn.dataUrl ? { dataUrl: drawn.dataUrl, picture: "The preview as the user set it by hand." } : {};
+}
+
 /** What an answer says about one of its options. */
 function outcomeOf(question: QCardQuestion, answer: QuestionAnswer, key: string): { outcome: "chosen" | "passed"; note?: string } {
   const at = answer.keys.indexOf(key);
@@ -216,13 +242,17 @@ export function keepVisualChoices(
     if (answer.declined) return [];
     const element = question.preferenceKey;
     const shown = question.options.filter((option) => option.preview);
+    const asSet = (preview: QCardPreview, key?: string): QCardPreview => {
+      const direction = answer.directions?.find((set) => set.key === key)?.direction;
+      return direction ? { ...preview, direction } : preview;
+    };
     const offered = shown.map((option): OfferedPreview => ({
-      preview: option.preview!, title: option.label, about: option.description, picture: pictures[index]?.get(option.key), element,
+      preview: asSet(option.preview!, option.key), title: option.label, about: option.description, picture: pictures[index]?.get(option.key), element,
       choice: { question: question.question, at, ...outcomeOf(question, answer, option.key), beside: shown.filter((other) => other !== option).map((other) => other.label) },
     }));
     if (question.preview) {
       offered.push({
-        preview: question.preview, title: question.question.slice(0, 80), picture: pictures[index]?.get(""), element,
+        preview: asSet(question.preview), title: question.question.slice(0, 80), picture: pictures[index]?.get(""), element,
         choice: { question: question.question, outcome: "discussed", at, note: describeAnswer(question, answer) },
       });
     }

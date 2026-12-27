@@ -13,7 +13,7 @@ import {
 } from "@blacksite-agent/llm";
 import type {
   ApprovalDecision, ApprovalMode, ClaudeEffort, ExtendedSettings, HistorySession, IncomingMessage, KeyStatus, LogStats,
-  MemoryStats, ModelInfo, OpenRouterConfig, OutgoingMessage, ProviderName, QCardPreview, QuestionAnswer, ReasoningEffort,
+  MemoryStats, ModelInfo, OpenRouterConfig, OutgoingMessage, ProviderName, QuestionAnswer, ReasoningEffort,
   ReferenceAttachmentInfo, ServiceTier, SubagentProfile, SubagentSettings, TranscriptDocumentData,
   RequestMode, SamplingKey, ProjectSetupState, AttentionItem, PlanRunCharterInput, PlanRunView, PreflightReport,
 } from "./protocol";
@@ -42,12 +42,6 @@ export type ViewName = "chat" | "history" | "settings";
 export interface Lightbox {
   dataUrl: string;
   label: string;
-}
-
-/** A question's preview opened over the whole panel. */
-export interface PreviewModalState {
-  label: string;
-  preview: QCardPreview;
 }
 
 /** Where the reader was in the transcript, held by a turn so that nothing added below moves it. */
@@ -96,7 +90,6 @@ export interface Store {
   lightbox: Lightbox | null;
   /** A tool call to expand and scroll to (the live-action strip asks for its own call), cleared once shown. */
   revealToolCallId: string | null;
-  previewModal: PreviewModalState | null;
   /** The project's compiled stylesheet, pushed once by the host so question-card previews render
    *  against the real design system instead of hand-written CSS. Empty until it arrives, and
    *  empty for good on an install with no stylesheet — previews then fall back to the bridged
@@ -190,7 +183,6 @@ export const store: Store = {
   mentionQuery: "",
   lightbox: null,
   revealToolCallId: null,
-  previewModal: null,
   previewProjectCss: "",
   focusNonce: 0,
   queuedMessage: null,
@@ -318,7 +310,7 @@ const TARGETED_STREAM_EVENTS: ReadonlySet<string> = new Set([
  *  only makes sense on the page that was showing it. */
 const NOT_HANDED_OVER = [
   "restored", "pageKey", "previewProjectCss", "history", "mentionItems", "mentionQuery", "lightbox",
-  "previewModal", "revealToolCallId", "composerFill", "renderRev",
+  "revealToolCallId", "composerFill", "renderRev",
 ] as const satisfies ReadonlyArray<keyof Store>;
 
 /** Run just before the state is read, by a view that only knows some of it from the page itself. */
@@ -1157,8 +1149,6 @@ export const actions = {
   openLightbox(dataUrl: string, label: string): void { store.lightbox = { dataUrl, label }; bump(); },
   revealToolCall(id: string | null): void { store.revealToolCallId = id; bump(); },
   closeLightbox(): void { store.lightbox = null; bump(); },
-  openPreviewModal(label: string, preview: QCardPreview): void { store.previewModal = { label, preview }; bump(); },
-  closePreviewModal(): void { store.previewModal = null; bump(); },
   openFile(filePath: string, line?: number): void { post({ type: "open_file", path: filePath, line }); },
   /** Reopen what one tool call did to one file as a side-by-side diff in the editor. */
   openToolDiff(toolCallId: string, filePath?: string): void { post({ type: "open_tool_diff", toolCallId, path: filePath }); },

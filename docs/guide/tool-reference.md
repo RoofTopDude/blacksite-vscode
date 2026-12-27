@@ -364,7 +364,7 @@ Headed is the better default. An agent driving a browser invisibly is an agent y
 | --- | --- |
 | `question_card` | Ask up to six questions on one card: choose, rank, scale or free text, each option with an optional preview |
 | `ui_design_tokens` | List the project stylesheet's tokens, component classes and font stacks for use in previews |
-| `ui_preview_render` | Draw a preview out of sight and return what it looks like: a screenshot, or a sheet of moments for something that plays, with its sound drawn and measured |
+| `ui_preview_render` | Draw a preview out of sight and return what it looks like: a screenshot, or a sheet of moments for something that plays, with its sound drawn and measured. `close` draws parts of a scene large |
 | `ui_preview_export` | Save a preview to a file: `.mp4` or `.webm` with sound, `.png`, `.jpg`, `.wav`, or `.glb` |
 | `library_find` | Search the project's library of earlier previews, models, sounds and reusable code, with what you decided about each |
 | `library_save` | Keep a preview in the library, or give a kept one a better name, description or tags |
@@ -376,16 +376,22 @@ Besides mock-ups, diagrams, charts and code, a preview can be:
 - **A scene.** 2D or 3D, with shots, camera moves and a soundtrack. The card shows a timeline: play,
   pause, drag to any moment, step a frame at a time, and mute single tracks. Stop anywhere and
   comment on that moment, and the agent gets the option, the time and the shot along with your
-  words.
+  words. You can also take the camera, and use any sliders the scene offers (see
+  [Working with chat](working-with-chat.md#directing-a-scene-by-hand)).
 - **Sounds.** One or several, from files or made in code. Only one option plays at a time.
 - **3D models.** `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` and `.ply`, one or several, each on its own
   and then to scale.
 - **Video and image files** from the workspace.
 
 [three.js](https://threejs.org) and its add-ons ship with Blacksite for previews, so a project does
-not have to install it. If the project has its own copy, that one is used.
+not have to install it. If the project has its own copy, that one is used. The exception is a scene
+that uses Blacksite's film rendering and materials: those are written for one release of three.js, so
+if the project has a different one, the preview runs on Blacksite's and says so.
 
-A video export draws every frame in turn, so it is exact but takes longer than the video lasts.
+A video export draws every frame in turn, so it is exact but takes longer than the video lasts. A
+scene drawn as film is drawn 24 times for each frame of a video and 96 times for a still, and the
+results are averaged. `samples` changes that: more is smoother and slower. On a laptop with built-in
+graphics, expect a few seconds for a still and about half a second for each frame of a 720p video.
 Rendering and exporting need a Chromium-based browser on your machine.
 
 ### The library

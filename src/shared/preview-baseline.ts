@@ -18,6 +18,8 @@
  * exist inside a webview, so each reads them itself and calls {@link buildPreviewBaselineCss}.
  */
 
+import { readControls, readFraming, type CameraEdit, type PreviewControl, type PreviewDirection, type PreviewFraming } from "./preview-direction.js";
+
 /** Theme variables copied into the iframe. Curated rather than exhaustive: enough to build a
  *  convincing surface, few enough to stay readable in the generated `:root` block. */
 export const BRIDGED_THEME_VARS: readonly string[] = [
@@ -155,7 +157,11 @@ export type PreviewSignal =
   /** The preview is a scene or a sound with a timeline (src/webview/react/preview-runtime/stage.ts). */
   | ({ status: "timeline" } & PreviewTimeline)
   /** Where that timeline is now. */
-  | { status: "time"; time: number; playing: boolean; audible: boolean };
+  | { status: "time"; time: number; playing: boolean; audible: boolean }
+  /** The timeline's first picture is on screen. */
+  | { status: "drawn" }
+  /** Where the camera is now, while it is being moved by hand. */
+  | { status: "framing"; framing: PreviewFraming };
 
 /** The sandbox every preview runs in, and what it is allowed to do inside it. Here once, so the
  *  card and the check that runs before it cannot drift apart. `autoplay` lets a sound start from
@@ -177,15 +183,23 @@ export interface PreviewTimeline {
   tracks: Array<{ name: string; at: number; seconds?: number }>;
   /** The tracks are alternatives heard one after another, not parts heard together. */
   compared?: boolean;
+  /** It has a camera that can be moved by hand. */
+  camera?: boolean;
+  /** Sliders the scene offers. */
+  controls?: PreviewControl[];
 }
 
 /** What the page around a preview tells its timeline to do. */
 export interface PreviewTransport {
-  __qcardTransport: "play" | "pause" | "seek";
+  __qcardTransport: "play" | "pause" | "seek" | "direct";
   time?: number;
   audible?: boolean;
   /** Tracks to silence, by position. */
   muted?: number[];
+  /** With "direct": everything set by hand so far. Absent puts the scene back as it was written. */
+  direction?: PreviewDirection;
+  /** With "direct": the framing now in the user's hands. */
+  edit?: CameraEdit;
 }
 
 /** Names and times off a timeline that crossed from a preview, which can send anything. */
@@ -200,7 +214,7 @@ function readMarks(value: unknown): Array<{ name: string; at: number; seconds?: 
 
 export function readPreviewTimeline(value: unknown): PreviewTimeline | null {
   if (!value || typeof value !== "object") return null;
-  const { kind, duration, fps, aspect, shots, sound, tracks, compared } = value as Record<string, unknown>;
+  const { kind, duration, fps, aspect, shots, sound, tracks, compared, camera, controls } = value as Record<string, unknown>;
   if (typeof duration !== "number" || !(duration > 0) || !Number.isFinite(duration)) return null;
   return {
     kind: kind === "sound" ? "sound" : "scene",
@@ -211,6 +225,8 @@ export function readPreviewTimeline(value: unknown): PreviewTimeline | null {
     sound: sound === true,
     tracks: readMarks(tracks),
     ...(compared === true ? { compared: true } : {}),
+    ...(camera === true ? { camera: true } : {}),
+    ...(readControls(controls).length ? { controls: readControls(controls) } : {}),
   };
 }
 
@@ -226,6 +242,11 @@ export function readPreviewSignal(data: unknown): PreviewSignal | null {
   if (status === "time") {
     const { time, playing, audible } = data as Record<string, unknown>;
     if (typeof time === "number" && Number.isFinite(time)) return { status, time, playing: playing === true, audible: audible === true };
+  }
+  if (status === "drawn") return { status };
+  if (status === "framing") {
+    const framing = readFraming((data as Record<string, unknown>)["framing"]);
+    return framing ? { status, framing } : null;
   }
   return null;
 }

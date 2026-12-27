@@ -32,6 +32,10 @@ export async function libraryPreview(workspaceRoot: string, name: string): Promi
   }
   const preview: QCardPreview = { library: name };
   const problem = await preparePreview(preview, { workspaceRoot });
+  // What there is to look at while a scene gets ready, unless it has been set up differently since.
+  if (item?.picture?.endsWith(".jpg") && !preview.direction && preview.code?.includes("__previewStage")) {
+    preview.poster = `data:image/jpeg;base64,${fs.readFileSync(path.resolve(workspaceRoot, item.picture), "base64")}`;
+  }
   return problem ? { name, problem } : { name, preview };
 }
 

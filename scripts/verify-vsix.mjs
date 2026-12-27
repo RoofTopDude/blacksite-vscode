@@ -33,10 +33,14 @@ const required = [
   // What previews of scenes, models and sounds run on, and the 3D library they draw with.
   "extension/out/preview-runtime/stage.js",
   "extension/out/preview-runtime/models.js",
+  "extension/out/preview-runtime/look.js",
   "extension/out/preview-runtime/capture.js",
   "extension/out/preview-runtime/encode.js",
   "extension/node_modules/three/build/three.module.js",
   "extension/node_modules/three/build/three.core.js",
+  "extension/node_modules/three/build/three.webgpu.js",
+  "extension/node_modules/three/build/three.tsl.js",
+  "extension/node_modules/three/examples/jsm/tsl/display/GTAONode.js",
   "extension/node_modules/three/examples/jsm/loaders/GLTFLoader.js",
   "extension/node_modules/three/examples/jsm/libs/fflate.module.js",
   // The Markdown-preview Mermaid fallback: loader, its styles, and the library it loads on demand.
@@ -61,6 +65,16 @@ const required = [
 ];
 for (const name of required) {
   if (!entries[name]) throw new Error(`VSIX is missing required entry: ${name}`);
+}
+
+// A preview is bundled on the user's machine from the shipped three.js, so a file of it that is left
+// out only shows there. three.webgpu.js was once shipped without the three.nodes.js it reads.
+for (const name of names) {
+  if (!/^extension\/node_modules\/three\/(?:build|examples\/jsm\/tsl)\/.*\.js$/.test(name)) continue;
+  for (const [, from] of strFromU8(entries[name]).matchAll(/\b(?:from|import)\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const wanted = path.posix.join(path.posix.dirname(name), from);
+    if (!entries[wanted]) throw new Error(`VSIX has ${name}, but not ${wanted}, which it imports.`);
+  }
 }
 
 const forbiddenPrefixes = [

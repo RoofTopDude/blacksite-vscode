@@ -19,7 +19,8 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./*"],
-      "blacksite/stage": ["./preview-runtime/stage.ts"]
+      "blacksite/stage": ["./preview-runtime/stage.ts"],
+      "blacksite/look": ["./preview-runtime/look.ts"]
     },
     "types": []
   },

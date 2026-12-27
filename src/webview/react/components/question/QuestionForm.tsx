@@ -3,8 +3,9 @@ import { ArrowDown, ArrowUp, Check, ChevronLeft, GripVertical } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/ui/markdown";
 import { cn } from "@/lib/utils";
-import { addRemark, currentDraft, draftAnswer, moveKey, toggleOption } from "@/lib/question-form";
+import { addRemark, currentDraft, directionOf, draftAnswer, moveKey, setDirection, setText, toggleOption } from "@/lib/question-form";
 import { formatScaleValue, questionKind, type QCardOption, type QCardQuestion, type QuestionAnswer } from "../../../../shared/questions";
+import type { PreviewDirection } from "../../../../shared/preview-direction";
 import { usePreviewHost } from "./preview-host";
 import { QuestionPreview } from "./QuestionPreview";
 
@@ -12,6 +13,8 @@ type OnProblem = (questionIndex: number, optionKey: string | undefined, message:
 
 /** Starts a remark about one moment of a preview: an option's, or the question's own. */
 type OnRemark = (about: { key?: string; label?: string }, moment: string) => void;
+/** The user set the camera or sliders of an option's preview, or the question's own. */
+type OnSet = (key: string | undefined, direction: PreviewDirection | undefined) => void;
 
 interface QuestionProps {
   index: number;
@@ -112,7 +115,7 @@ function Mark({ selected, many }: { selected: boolean; many: boolean }) {
   );
 }
 
-function Choose({ index, question, draft, onDraft, onProblem, wide, onDone, remarks, onRemark }: QuestionProps & { onDone: () => void; remarks: number; onRemark: OnRemark }) {
+function Choose({ index, question, draft, onDraft, onProblem, wide, onDone, remarks, onRemark, onSet }: QuestionProps & { onDone: () => void; remarks: number; onRemark: OnRemark; onSet: OnSet }) {
   const many = question.multiSelect === true;
   const pictured = question.options.some((option) => option.preview);
   return (
@@ -153,6 +156,8 @@ function Choose({ index, question, draft, onDraft, onProblem, wide, onDone, rema
                   preview={option.preview}
                   label={option.label}
                   maxHeight={wide ? 640 : 340}
+                  direction={directionOf(draft, option.key)}
+                  onDirect={(direction) => onSet(option.key, direction)}
                   onMoment={(moment) => onRemark(option, moment)}
                   onProblem={(message) => onProblem?.(index, option.key, message)}
                 />
@@ -171,7 +176,7 @@ function Choose({ index, question, draft, onDraft, onProblem, wide, onDone, rema
             placeholder="Something else…"
             // Typing an answer of your own to a single choice is choosing it, unless it was begun
             // as a remark on the choice already made.
-            onChange={(text) => onDraft({ keys: many || !text || (draft.text && draft.keys.length) ? draft.keys : [], ...(text ? { text } : {}) })}
+            onChange={(text) => onDraft(setText(draft, many || !text || (draft.text && draft.keys.length) ? draft.keys : [], text))}
             onDone={onDone}
           />
         </label>
@@ -261,6 +266,8 @@ function QuestionBody(props: QuestionProps & { onDone: () => void }) {
   const value = draft.value ?? scale?.min ?? 0;
   const [remarks, setRemarks] = useState(0);
   const onRemark: OnRemark = (about, moment) => { onDraft(addRemark(question, draft, about, moment)); setRemarks((count) => count + 1); };
+  const onSet: OnSet = (key, direction) => onDraft(setDirection(question, draft, key, direction));
+  const discussed = kind === "choose" || kind === "text";
   return (
     <div className="flex flex-col gap-2.5">
       <div>
@@ -277,11 +284,13 @@ function QuestionBody(props: QuestionProps & { onDone: () => void }) {
           label={question.question}
           maxHeight={wide ? 640 : 340}
           value={scale && { value, percent: ((value - scale.min) / (scale.max - scale.min)) * 100, text: formatScaleValue(scale, value) }}
-          onMoment={kind === "choose" || kind === "text" ? (moment) => onRemark({}, moment) : undefined}
+          direction={directionOf(draft)}
+          onDirect={discussed ? (direction) => onSet(undefined, direction) : undefined}
+          onMoment={discussed ? (moment) => onRemark({}, moment) : undefined}
           onProblem={(message) => onProblem?.(index, undefined, message)}
         />
       )}
-      {kind === "choose" && <Choose {...props} remarks={remarks} onRemark={onRemark} />}
+      {kind === "choose" && <Choose {...props} remarks={remarks} onRemark={onRemark} onSet={onSet} />}
       {kind === "rank" && <Rank {...props} />}
       {scale && <Scale {...props} />}
       {kind === "text" && (
@@ -291,7 +300,7 @@ function QuestionBody(props: QuestionProps & { onDone: () => void }) {
           label={question.question}
           placeholder={question.placeholder ?? "Your answer"}
           rows={2}
-          onChange={(text) => onDraft({ keys: [], ...(text ? { text } : {}) })}
+          onChange={(text) => onDraft(setText(draft, [], text))}
           onDone={onDone}
           className="rounded-md border border-border px-3 py-2 focus:border-primary/60"
         />

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, MessageSquarePlus, Pause, Play, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, MessageSquarePlus, Pause, Play, SlidersHorizontal, Video, Volume2, VolumeX } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import type { PreviewTimeline, PreviewTransport } from "../../../../shared/preview-baseline";
+import type { PreviewControl } from "../../../../shared/preview-direction";
 
 export interface TimelineState { time: number; playing: boolean; audible: boolean }
 /** A moment the user pointed at, in words: "0:03.4 (Reveal)". */
@@ -14,6 +16,14 @@ export interface Playable {
   send: (command: PreviewTransport) => void;
   /** Hear where playback is; returns how to stop. */
   listen: (hear: (state: TimelineState) => void) => () => void;
+}
+
+/** What of a scene the user can set by hand. */
+export interface Hands {
+  /** Absent when the scene has no camera to take. */
+  camera?: { inHand: boolean; set: boolean; toggle: () => void };
+  controls: ReadonlyArray<PreviewControl & { now: number }>;
+  onControl: (control: PreviewControl, value: number) => void;
 }
 
 /** One preview is heard at a time. Two answers to "which sound?" on top of each other are neither. */
@@ -35,8 +45,14 @@ export function shotAt({ shots }: PreviewTimeline, time: number): string | undef
   return shots.findLast((shot) => shot.at <= time + 1e-3)?.name;
 }
 
+/** About a hundred steps across a slider, of a size that lands on round numbers. */
+export function roundStep(range: number): number {
+  const ten = 10 ** Math.floor(Math.log10(range / 100));
+  return Number(([5, 2, 1].find((times) => times * ten <= range / 100)! * ten).toPrecision(1));
+}
+
 /** Play, scrub, listen, and point at a moment: one line under anything that has a timeline. */
-export function Transport({ playable, label, onMoment }: { playable: Playable; label: string; onMoment?: OnMoment }) {
+export function Transport({ playable, label, onMoment, hands }: { playable: Playable; label: string; onMoment?: OnMoment; hands?: Hands }) {
   const { timeline, send, listen } = playable;
   const [state, setState] = useState<TimelineState>({ time: 0, playing: false, audible: false });
   const [muted, setMuted] = useState<ReadonlySet<number>>(new Set());
@@ -100,6 +116,49 @@ export function Transport({ playable, label, onMoment }: { playable: Playable; l
         <button type="button" className="icon-button size-6" title="Comment on this moment" aria-label={`Comment on this moment of ${label}`} onClick={() => onMoment(`${clock(time, true)}${shot ? ` (${shot})` : ""}`)}>
           <MessageSquarePlus className="size-3.5" />
         </button>
+      )}
+      {hands?.camera && (
+        <button
+          type="button"
+          className={cn("icon-button size-6", (hands.camera.inHand || hands.camera.set) && "text-primary")}
+          aria-pressed={hands.camera.inHand}
+          title={hands.camera.inHand ? "Done with the camera" : hands.camera.set ? "Camera, set by hand" : "Move the camera yourself"}
+          aria-label={`Move the camera of ${label}`}
+          onClick={hands.camera.toggle}
+        >
+          <Video className="size-3.5" />
+        </button>
+      )}
+      {!!hands?.controls.length && (
+        <Popover.Root>
+          <Popover.Trigger asChild>
+            <button type="button" className={cn("icon-button size-6", hands.controls.some((control) => control.now !== control.value) && "text-primary")} title="Adjust" aria-label={`Adjust ${label}`}><SlidersHorizontal className="size-3.5" /></button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content className="transport-tracks transport-controls" align="end" sideOffset={4} collisionPadding={8} aria-label="Adjust">
+              {hands.controls.map((control) => (
+                <label key={control.key}>
+                  <span className="flex w-full items-baseline justify-between gap-2">
+                    <span className="min-w-0 truncate" title={control.label}>{control.label}</span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">{Number(control.now.toFixed(3))}{control.unit}</span>
+                  </span>
+                  <input
+                    type="range"
+                    className="question-slider w-full"
+                    style={{ ["--fill" as string]: `${((control.now - control.min) / (control.max - control.min)) * 100}%` }}
+                    min={control.min}
+                    max={control.max}
+                    step={control.step ?? roundStep(control.max - control.min)}
+                    value={control.now}
+                    aria-label={control.label}
+                    onChange={(event) => hands.onControl(control, Number(event.target.value))}
+                    onDoubleClick={() => hands.onControl(control, control.value)}
+                  />
+                </label>
+              ))}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       )}
       {sound && !compared && timeline.tracks.length > 1 && (
         <Popover.Root>

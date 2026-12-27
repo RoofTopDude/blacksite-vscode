@@ -2,6 +2,7 @@
  * What a preview can import that its project does not have to provide.
  *
  * - `blacksite/stage`: puts a scene or sounds on a timeline (see preview-runtime/stage.ts).
+ * - `blacksite/look`: film rendering, materials and forms worked out in code (preview-runtime/look.ts).
  * - `blacksite/models`: loads, measures and shows several 3D models at once (preview-runtime/models.ts).
  * - `three`: the project's own copy when it has one, otherwise the copy Blacksite ships. Most
  *   projects do not have it, and a preview of a 3D idea should not start with an install.
@@ -22,18 +23,24 @@ const nodeRequire: NodeJS.Require =
 export interface PreviewModulesUsed {
   /** The preview imports `blacksite/stage`, so it probably runs on a timeline. */
   stage: boolean;
+  /** The preview imports `blacksite/look`. */
+  look: boolean;
   /** three.js came from Blacksite because the workspace has none. */
   bundledThree: boolean;
+  /** The version the project has, when Blacksite's was used in its place. */
+  replacedThree?: string;
   /** Something the bundled three.js does not include was asked for. */
   missingThree: string[];
 }
 
 export function noModulesUsed(): PreviewModulesUsed {
-  return { stage: false, bundledThree: false, missingThree: [] };
+  return { stage: false, look: false, bundledThree: false, missingThree: [] };
 }
 
-/** `stage` and `models` are modules previews import; the others are scripts the host runs beside them. */
-export type RuntimeScript = "stage" | "models" | "capture" | "encode";
+/** The first three are modules previews import; the others are scripts the host runs beside them. */
+export type RuntimeScript = PreviewModule | "capture" | "encode";
+const PREVIEW_MODULES = ["stage", "models", "look"] as const;
+type PreviewModule = (typeof PREVIEW_MODULES)[number];
 
 /** How each script is built when running from source. esbuild.mjs does the same for the package. */
 const RUNTIME_BUILD = {
@@ -54,7 +61,7 @@ export function runtimeScript(name: RuntimeScript): Promise<string> {
       : import("esbuild").then(async ({ build }) => (await build({
         ...RUNTIME_BUILD, external: [...RUNTIME_BUILD.external], write: false,
         entryPoints: [path.join(__dirname, "webview", "react", "preview-runtime", `${name}.ts`)],
-        format: name === "stage" || name === "models" ? "esm" : "iife",
+        format: (PREVIEW_MODULES as readonly string[]).includes(name) ? "esm" : "iife",
       })).outputFiles[0]!.text);
     script.catch(() => scripts.delete(name));
     scripts.set(name, script);
@@ -65,6 +72,40 @@ export function runtimeScript(name: RuntimeScript): Promise<string> {
 function bundledThreeDir(): string | undefined {
   // By way of an addon, because the package ships without the CommonJS build that "three" is here.
   try { return path.resolve(path.dirname(nodeRequire.resolve("three/addons/loaders/GLTFLoader.js")), "../../.."); } catch { return undefined; }
+}
+
+const versionAt = (dir: string): string | undefined => {
+  try { return (JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { version?: string }).version; } catch { return undefined; }
+};
+
+/**
+ * The project's three.js, when it is a different release from the one `blacksite/look` is written
+ * against. Its effects use parts of three.js that change from release to release, and two copies in
+ * one preview do not recognise each other's objects, so such a preview runs on Blacksite's alone.
+ */
+function otherThree(contextDir: string): string | undefined {
+  const bundled = bundledThreeDir();
+  const ours = bundled && versionAt(bundled);
+  if (!ours) return undefined;
+  for (let dir = path.resolve(contextDir); ; dir = path.dirname(dir)) {
+    const theirs = versionAt(path.join(dir, "node_modules", "three"));
+    if (theirs) return theirs.split(".").slice(0, 2).join(".") === ours.split(".").slice(0, 2).join(".") ? undefined : theirs;
+    if (dir === path.dirname(dir)) return undefined;
+  }
+}
+
+/** Run a preview's build, and again on Blacksite's three.js if it turns out to need that one: which
+ *  modules a preview uses is only known once all of it has been read. */
+export async function buildWithOneThree<T>(used: PreviewModulesUsed, contextDir: string, build: () => Promise<T>): Promise<T> {
+  const first = await build().then((result) => ({ result }), (error: unknown) => ({ error }));
+  const theirs = used.look ? otherThree(contextDir) : undefined;
+  if (theirs) {
+    used.replacedThree = theirs;
+    used.missingThree = [];
+    return build();
+  }
+  if ("error" in first) throw first.error;
+  return first.result;
 }
 
 const samePlace = (file: string): string => {
@@ -100,12 +141,14 @@ export function previewModulesPlugin(workspaceRoot: string, contextDir: string, 
   return {
     name: "blacksite-preview-modules",
     setup(build) {
-      build.onResolve({ filter: /^blacksite\/(?:stage|models)$/ }, (args) => {
+      build.onResolve({ filter: /^blacksite\/(?:stage|models|look)$/ }, (args) => {
+        const name = args.path.slice("blacksite/".length);
         used.stage = true;
-        return { path: args.path.slice("blacksite/".length), namespace: "blacksite-runtime" };
+        used.look ||= name === "look";
+        return { path: name, namespace: "blacksite-runtime" };
       });
       build.onLoad({ filter: /.*/, namespace: "blacksite-runtime" }, async (args) => ({
-        contents: await runtimeScript(args.path as "stage" | "models"),
+        contents: await runtimeScript(args.path as PreviewModule),
         loader: "js",
       }));
       build.onLoad({ filter: /\.gltf$/i, namespace: "file" }, (args) => {
@@ -128,7 +171,7 @@ export function previewModulesPlugin(workspaceRoot: string, contextDir: string, 
         const bundled = bundledThreeDir();
         // The project's own copy first, and the preview's own context before the importer's: a kit
         // that found a different three.js from the scene using it would leave two in one bundle.
-        for (const dir of [contextDir, args.resolveDir]) {
+        for (const dir of used.replacedThree ? [] : [contextDir, args.resolveDir]) {
           if (!dir) continue;
           const own = await resolveFrom(build, args, dir);
           if (!own.errors.length && !(bundled && isUnder(bundled, own.path))) return own;
@@ -158,6 +201,7 @@ export function previewModulesPlugin(workspaceRoot: string, contextDir: string, 
 
 /** What the agent should know about where the preview's modules came from. */
 export function previewModuleNotes(used: PreviewModulesUsed): string[] {
+  if (used.replacedThree) return [`\`blacksite/look\` needs the three.js Blacksite ships, so the preview used that in place of the project's ${used.replacedThree}. Code written for it may need changes before the project can use it.`];
   return used.bundledThree
     ? ["three.js is not installed in this workspace, so the preview used the copy Blacksite ships. It is only for previews: install `three` before writing project code that imports it."]
     : [];
@@ -171,7 +215,7 @@ export function missingModuleHint(workspaceRoot: string, used: PreviewModulesUse
     return `There is nothing called "${name}" in ${LIBRARY_DIR}. ${known.length ? `It has: ${known.join(", ")}.` : "It is empty; write the module there first."}`;
   }
   if (used.missingThree.length) {
-    return `Blacksite's copy of three.js has the WebGL core and the usual addons, but not ${used.missingThree.map((name) => `"${name}"`).join(", ")}. Use WebGLRenderer, or install \`three\` in the workspace.`;
+    return `Blacksite's copy of three.js has the core, WebGPU, TSL and the usual addons, but not ${used.missingThree.map((name) => `"${name}"`).join(", ")}. Use what it has, or install \`three\` in the workspace.`;
   }
   return undefined;
 }

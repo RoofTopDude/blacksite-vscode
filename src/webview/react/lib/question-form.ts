@@ -1,3 +1,4 @@
+import type { PreviewDirection } from "../../../shared/preview-direction";
 import { readAnswer, questionKind, type QCardQuestion, type QCardScale, type QuestionAnswer } from "../../../shared/questions";
 
 /** Where a slider starts: the value the agent named, or the middle of the range on a step. */
@@ -26,7 +27,7 @@ export function draftAnswer(question: QCardQuestion, draft: QuestionAnswer | nul
  *  something typed; in a multiple choice the two add up. */
 export function toggleOption(question: QCardQuestion, draft: QuestionAnswer, key: string): QuestionAnswer {
   // A remark made beside a pick is about what was shown, and outlives changing the pick.
-  if (!question.multiSelect) return { keys: [key], ...(draft.keys.length && draft.text ? { text: draft.text } : {}) };
+  if (!question.multiSelect) return { keys: [key], ...(draft.keys.length && draft.text ? { text: draft.text } : {}), ...(draft.directions ? { directions: draft.directions } : {}) };
   const keys = draft.keys.includes(key) ? draft.keys.filter((entry) => entry !== key) : [...draft.keys, key];
   return { ...draft, keys };
 }
@@ -37,6 +38,25 @@ export function addRemark(question: QCardQuestion, draft: QuestionAnswer, about:
   const keys = !draft.keys.length && !draft.text && about.key && questionKind(question) === "choose" ? [about.key] : draft.keys;
   const text = `${draft.text ? `${draft.text.trimEnd()}\n` : ""}${about.label ? `${about.label} at ` : "At "}${moment}: `;
   return { ...draft, keys, text };
+}
+
+/** What the user has set by hand on an option's preview, or without a key on the question's own. */
+export function directionOf(draft: QuestionAnswer, key?: string): PreviewDirection | undefined {
+  return draft.directions?.find((set) => set.key === key)?.direction;
+}
+
+/** Record it. Setting up an option when nothing is chosen chooses it, as a remark on one does. */
+export function setDirection(question: QCardQuestion, draft: QuestionAnswer, key: string | undefined, direction: PreviewDirection | undefined): QuestionAnswer {
+  const { directions: before, ...rest } = draft;
+  const others = (before ?? []).filter((set) => set.key !== key);
+  const directions = direction ? [...others, { ...(key === undefined ? {} : { key }), direction }] : others;
+  const keys = direction && !draft.keys.length && !draft.text && key !== undefined && questionKind(question) === "choose" ? [key] : draft.keys;
+  return { ...rest, keys, ...(directions.length ? { directions } : {}) };
+}
+
+/** Put the user's own words into an answer, leaving what else they did. */
+export function setText({ text: _text, ...rest }: QuestionAnswer, keys: string[], text: string): QuestionAnswer {
+  return { ...rest, keys, ...(text ? { text } : {}) };
 }
 
 /** Move one entry of a ranking to another place. */

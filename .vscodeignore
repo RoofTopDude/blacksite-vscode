@@ -65,7 +65,10 @@ node_modules/**
 !node_modules/three/LICENSE
 !node_modules/three/build/three.core.js
 !node_modules/three/build/three.module.js
-!node_modules/three/examples/jsm/{animation,controls,csm,curves,effects,environments,exporters,geometries,gpgpu,helpers,interactive,lights,lines,loaders,math,misc,modifiers,objects,postprocessing,renderers,shaders,textures,utils}/**
+!node_modules/three/build/three.webgpu.js
+!node_modules/three/build/three.nodes.js
+!node_modules/three/build/three.tsl.js
+!node_modules/three/examples/jsm/{animation,controls,csm,curves,effects,environments,exporters,geometries,gpgpu,helpers,interactive,lights,lines,loaders,math,misc,modifiers,objects,postprocessing,renderers,shaders,textures,tsl,utils}/**
 !node_modules/three/examples/jsm/libs/*.module.js
 !node_modules/three/examples/jsm/libs/*.module.min.js
 

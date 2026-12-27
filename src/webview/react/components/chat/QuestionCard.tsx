@@ -15,7 +15,6 @@ export function QuestionSetBody({ turnId, toolCallId, items }: { turnId: string;
   const { previewProjectCss } = useStore();
   const host = useMemo<PreviewHost>(() => ({
     projectCss: previewProjectCss ?? "",
-    expand: actions.openPreviewModal,
     openFile: actions.openFile,
   }), [previewProjectCss]);
   const questions = items.map((item) => item.question);

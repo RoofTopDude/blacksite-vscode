@@ -5,14 +5,12 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { LIBRARY_KIND_INFO, LibraryPicture, useLibraryPreview } from "@/components/library/LibraryItems";
 import { PreviewHostContext, type PreviewHost } from "@/components/question/preview-host";
-import { PreviewOverlay } from "@/components/question/PreviewOverlay";
 import { QuestionPreview } from "@/components/question/QuestionPreview";
 import { onMessage, post } from "@/lib/bridge";
 import { countLabel, formatRelativeTime } from "@/lib/format";
 import { useDraft } from "@/lib/use-draft";
 import { cn } from "@/lib/utils";
 import type { LibraryChoice, LibraryKind, LibraryPageItem, LibraryPagePreview } from "../../../../shared/library-item";
-import type { QCardPreview } from "../../../../shared/questions";
 
 /** Offered on a question and never picked. Kept, but out of the way until asked for. */
 const passedOver = ({ choices }: LibraryPageItem): boolean => choices.length > 0 && choices.every(({ outcome }) => outcome === "passed");
@@ -94,7 +92,6 @@ export function LibraryApp() {
   const [items, setItems] = useState<LibraryPageItem[] | null>(null);
   const [view, setView] = useDraft("library.view", { query: "", kind: "", passed: false });
   const [open, setOpen] = useState("");
-  const [expanded, setExpanded] = useState<{ label: string; preview: QCardPreview } | null>(null);
 
   useEffect(() => {
     const stop = onMessage((message) => {
@@ -107,7 +104,7 @@ export function LibraryApp() {
   const item = items?.find(({ name }) => name === open);
   const { shown, projectCss } = useLibraryPreview(open, item?.updated);
 
-  const host = useMemo<PreviewHost>(() => ({ projectCss, expand: (label, preview) => setExpanded({ label, preview }) }), [projectCss]);
+  const host = useMemo<PreviewHost>(() => ({ projectCss }), [projectCss]);
   const found = useMemo(() => {
     const words = view.query.toLowerCase().split(/\s+/).filter(Boolean);
     return (items ?? []).filter((entry) => matches(entry, words));
@@ -118,7 +115,6 @@ export function LibraryApp() {
     return (
       <PreviewHostContext.Provider value={host}>
         <div className="flex-1 overflow-y-auto"><Detail item={item} shown={shown} onBack={() => setOpen("")} /></div>
-        {expanded && <PreviewOverlay label={expanded.label} preview={expanded.preview} onClose={() => setExpanded(null)} />}
       </PreviewHostContext.Provider>
     );
   }

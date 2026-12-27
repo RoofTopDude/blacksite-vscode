@@ -14,6 +14,7 @@ import { chooseMoments, openStage, seekStage, stageSound, type MomentRequest } f
 import { runtimeScript } from "./preview-modules.js";
 import { servePage, withPreview, type BuiltPreview, type PreviewOpenOptions } from "./preview-render.js";
 import type { PreviewTimeline } from "./shared/preview-baseline.js";
+import type { PreviewDirection } from "./shared/preview-direction.js";
 import type { EncodeApi, VideoRequest } from "./shared/preview-tools.js";
 import { wavFile } from "./shared/sound-analysis.js";
 
@@ -36,6 +37,10 @@ export interface PreviewExportRequest {
   to?: number;
   /** For a still: which moment. */
   moment?: MomentRequest;
+  /** How many times to draw each frame of a scene made with `film`. */
+  samples?: number;
+  /** Camera and sliders set by hand. */
+  direction?: PreviewDirection;
 }
 
 export interface PreviewExportResult {
@@ -55,6 +60,8 @@ export interface PreviewExportResult {
 const MAX_FRAMES = 10_800;
 const MAX_SIDE = 3_840;
 const READ_PIECE = 4 * 1024 * 1024;
+/** A picture on its own is looked at for longer than one frame of many, and there is only one to draw. */
+const STILL_SAMPLES = 96;
 
 const even = (value: number): number => Math.max(2, Math.round(value / 2) * 2);
 
@@ -131,7 +138,7 @@ export async function exportPreview(
   const held = !built.timed && (format === "webm" || format === "mp4");
   try {
     return await withPreview(runner, built, { ...asked, holdClock: held }, options, async (document): Promise<PreviewExportResult> => {
-      const timeline = built.timed ? await openStage(document) : undefined;
+      const timeline = built.timed ? await openStage(document, request.direction) : undefined;
       if (format === "wav") return saveSound(document, timeline, request, each, save);
       if (format === "glb") return saveModels(document, request, each, save);
       if (timeline?.kind === "sound") return { ok: false, error: "This is a sound, with no picture to save. Use a path ending in .wav." };
@@ -188,7 +195,7 @@ async function saveStill(
     const chosen = chooseMoments(timeline, [request.moment ?? timeline.shots.find((shot) => shot.at > 0)?.at ?? timeline.duration / 2]);
     if ("error" in chosen) return { ok: false, error: chosen.error };
     seconds = chosen[0]!.time;
-    await seekStage(document, seconds, "final");
+    await seekStage(document, seconds, { quality: "final", still: true, samples: request.samples ?? STILL_SAMPLES });
   } else {
     await document.wait(Math.min(10, Math.max(0.35, Number(request.moment) || 0)) * 1_000);
   }
@@ -220,7 +227,7 @@ async function saveVideo(
     // One frame is encoded while the next is drawn.
     let encoding: Promise<void> = Promise.resolve();
     for (let index = 0; index < frames; index++) {
-      if (timeline) await seekStage(document, from + index / fps, "final");
+      if (timeline) await seekStage(document, from + index / fps, { quality: "final", ...(request.samples ? { samples: request.samples } : {}) });
       else if (index > 0) await document.advance(1_000 / fps);
       const picture = await document.screenshot({ type: "jpeg", quality: 96 });
       await encoding;

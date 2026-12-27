@@ -49,6 +49,7 @@ A function that builds the place once and returns what moves in it.
 // .blacksite/library/headland.ts
 /** A headland at dusk with a lighthouse and a moving sea. `update(t)` turns the lamp and the water. */
 import * as THREE from "three";
+import { surroundings } from "blacksite/look";
 
 /** The same numbers every time, so every moment and every export match. */
 export function seeded(seed: number): () => number {
@@ -64,16 +65,18 @@ export function headland() {
   scene.background = dusk;
   scene.fog = new THREE.Fog(dusk, 18, 70);
 
+  scene.environment = surroundings({ sky: "#33466b", horizon: "#6d5a6b", ground: "#141620", strength: 0.9 });
+
   const sun = new THREE.DirectionalLight("#ff9a62", 3.2);
   sun.position.set(-14, 5, -10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, far: 50 });
-  scene.add(sun, new THREE.HemisphereLight("#7d9bd1", "#1c1a22", 1.4));
+  scene.add(sun);
 
   const water = new THREE.Mesh(
     new THREE.PlaneGeometry(160, 160, 160, 160).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: "#1d3550", roughness: 0.42, metalness: 0.3 }),
+    new THREE.MeshStandardMaterial({ color: "#1d3550", roughness: 0.55 }),
   );
   const rest = (water.geometry.attributes.position as THREE.BufferAttribute).clone();
   scene.add(water);
@@ -148,12 +151,10 @@ filming it, put a second version on a card with `duration` cut down to the shot.
 ```ts
 import * as THREE from "three";
 import { stage } from "blacksite/stage";
+import { film } from "blacksite/look";
 import { dolly, ease, handheld, orbit } from "library/camera";
 import { headland } from "library/headland";
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.shadowMap.enabled = true;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
 const place = headland();
 
@@ -167,20 +168,18 @@ stage({
   duration: 12,
   aspect: 2.39,
   shots: [{ name: "Across the water", at: 0 }, { name: "Around the lamp", at: 4.5 }, { name: "Left behind", at: 8 }],
-  view: renderer.domElement,
-  resize({ width, height, pixelRatio }) {
-    renderer.setPixelRatio(pixelRatio);
-    renderer.setSize(width, height);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-  },
-  draw(t, { shot, shotProgress }) {
-    place.update(t);
-    SHOTS[shot!]!(shotProgress, t);
-    renderer.render(place.scene, camera);
-  },
+  ...film({
+    scene: place.scene, camera, highlights: "#ffe6cf", shadows: "#d9e2f2",
+    update(t, { shot, shotProgress }) {
+      place.update(t);
+      SHOTS[shot!]!(shotProgress, t);
+    },
+  }),
 });
 ```
+
+A framing the user set by hand comes back as `{ at, look, fov }`, the same shape `dolly` takes, so it
+is pasted in as it is.
 
 ## A shot blocked out
 
@@ -260,11 +259,9 @@ stage({
 
 - **Titles** over a 3D scene: give `view` an element that holds the renderer's canvas and a heading,
   and set the heading's opacity in `draw`. Exported videos include it.
-- **Glow, depth of field, grain:** `EffectComposer` and the passes in `three/addons/postprocessing/`.
-  Render the composer in `draw` and size it in `resize`.
-- **`quality`** in `resize` and `draw` is `"final"` while a file is being saved. Use it for shadow
-  maps or samples that are too slow to play live.
-- **Reflections without files:** `RoomEnvironment` from `three/addons/environments/RoomEnvironment.js`
-  through `PMREMGenerator` gives metal something to reflect.
+- **Glow, depth of field, grain, reflections:** `film` and `surroundings`, in `look.md`. It draws with
+  its own renderer, so passes from `three/addons/postprocessing/` do not go with it.
+- **`quality`** is `"final"` while a file is being saved. Use it for detail that is too slow to play
+  live.
 - A camera that ends inside something, or passes through it, shows as two very different moments of
   one shot. Look at `at: ["45%", "50%", "55%"]` around it.

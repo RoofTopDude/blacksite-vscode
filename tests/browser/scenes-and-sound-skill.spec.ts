@@ -18,7 +18,7 @@ const keep = process.env["KEEP_PREVIEWS"];
 
 interface Example { file: string; heading: string; code: string; module?: string }
 const read = (file: string): string => fs.readFileSync(path.join(SKILL, file), "utf8").replaceAll("\r\n", "\n");
-const examples: Example[] = ["SKILL.md", "reference/scenes.md", "reference/sound.md", "reference/models.md"].flatMap((file) => {
+const examples: Example[] = ["SKILL.md", "reference/scenes.md", "reference/look.md", "reference/sound.md", "reference/models.md"].flatMap((file) => {
   const text = read(file);
   return [...text.matchAll(/^```ts\n([\s\S]*?)^```$/gm)].map((match) => {
     const code = match[1]!;
@@ -49,7 +49,7 @@ describe("the scenes-and-sound skill", () => {
     const { frontmatter, body, issues } = parseSkillFile(read("SKILL.md"));
     expect([...issues, ...lintSkill(frontmatter, body)]).toEqual([]);
     for (const [, file] of body.matchAll(/`(reference\/[\w-]+\.md)`/g)) expect(fs.existsSync(path.join(SKILL, file!))).toBe(true);
-    expect(examples.filter(({ module }) => module).map(({ module }) => module)).toEqual(["camera.ts", "headland.ts", "sfx.ts", "crate.ts"]);
+    expect(examples.filter(({ module }) => module).map(({ module }) => module)).toEqual(["camera.ts", "headland.ts", "materials.ts", "sfx.ts", "crate.ts"]);
   });
 
   it.each(previews.map((example, index) => ({ ...example, index })))("$file: $heading ($index)", async ({ code, heading, index }) => {

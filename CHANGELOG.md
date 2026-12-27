@@ -3,6 +3,31 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- **Scenes that look filmed.** Shadows soften with distance, corners darken, bright things glow, and
+  the lens focuses on what matters and can move that focus during a shot. Saved pictures and videos
+  draw every frame many times over, so shadows, blur and motion come out smooth.
+- **Materials made in code.** Wood grain, worn brass, plaster, fur and bare earth in place of flat
+  colours, with nothing downloaded. They are saved with a model when it is exported as `.glb`.
+- **Smooth, rounded shapes.** Fruit, rock and animals can be modelled as one skin, in place of
+  boxes and balls pushed into each other.
+- **Take the camera yourself.** On any 3D scene, press the camera button and drag, slide and zoom to
+  the shot you want. Set a start and an end and play the move between them. The agent gets the exact
+  position, and a picture of what you framed.
+- **Sliders on a scene.** The agent can offer up to six, for light, speed, fog or anything else worth
+  trying rather than describing. Your settings go back with your answer.
+- **A closer look before you see it.** The agent can draw parts of a scene large to check its own
+  work, and is told about parts that float, stretched textures and missing shadows.
+
+### Changed
+
+- A scene shows a still picture at once, and starts playing when it is ready.
+- The full-size view has the same controls as the card: comment on a moment, move the camera, use
+  the sliders. What you set in one shows in the other.
+
 ## 2.2.0
 
 Stable release. You can now let the agent work without asking for permission, for as long as you

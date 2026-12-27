@@ -11,9 +11,11 @@
  *
  * Runs inside the sandboxed preview frame, bundled into the preview by src/preview-modules.ts.
  */
-import type { PreviewTransport } from "../../../shared/preview-baseline";
+import type { PreviewTimeline, PreviewTransport } from "../../../shared/preview-baseline";
+import { framingAt, MAX_CONTROLS, moveFor, readControls, type CameraEdit, type PreviewDirection, type PreviewFraming } from "../../../shared/preview-direction";
 import type { TrackReport } from "../../../shared/preview-tools";
 import { encodePcm, LiveMix, mixClips, peaksOf, renderClips, reportClips, type Clip, type Master, type SoundTrack } from "./audio";
+import { distanceAhead, framingOf, handles, hold, isCamera, tidyFraming, watchDrawing, type CameraLike, type SceneLike } from "./hand";
 
 export type { SoundTrack } from "./audio";
 
@@ -37,9 +39,22 @@ export interface StageFrame extends StageSize {
   shotProgress: number;
   /** 0 at the start of the whole piece, 1 at the end. */
   progress: number;
+  /** Frames per second of the finished piece. */
+  fps: number;
+  /** This is a single picture, not one of a moving series. */
+  still?: boolean;
+  /** How many times to draw a frame that is being saved, for what can use it. */
+  samples?: number;
+  /** Where each of the stage's `controls` stands. */
+  controls: Readonly<Record<string, number>>;
+  /** The moment this many seconds away, kept within the same shot: a shutter never stays open across a cut. */
+  near(seconds: number): { time: number; frame: StageFrame };
 }
 
 export interface Shot { name: string; at: number }
+
+/** A slider under the picture, for something worth trying by hand. */
+export interface StageControl { label?: string; min: number; max: number; value: number; step?: number; unit?: string }
 
 export interface StageSpec {
   /** Seconds. */
@@ -72,9 +87,21 @@ export interface StageSpec {
   tracks?: readonly SoundTrack[];
   /** What the finished mix goes through: `master(context, input, out)`. */
   master?: Master;
+  /** Up to six sliders for the user: `{ sun: { label: "Sun", min: 0, max: 8, value: 3 } }`. Read them as `frame.controls.sun`. */
+  controls?: Readonly<Record<string, StageControl>>;
+  /** The camera the user may take hold of. A three.js scene's is found without it. */
+  camera?: CameraLike;
+  scene?: SceneLike;
+  /** How far ahead of the camera its subject is, when the scene knows. */
+  aim?(): number | undefined;
   /** Numbers worth checking (counts, positions, sizes), handed back to whoever renders this. */
   facts?(): unknown;
+  /** Things that look wrong, in words, for whoever renders this. */
+  notes?(): string[];
 }
+
+/** How one moment is to be drawn. */
+interface Take { quality?: Quality; still?: boolean; samples?: number }
 
 export interface SoundSpec {
   /** Seconds, including the tail. Left out, it lasts as long as its tracks do. */
@@ -89,34 +116,32 @@ export interface SoundSpec {
   master?: Master;
 }
 
-interface StageInfo {
-  kind: "scene" | "sound";
-  duration: number;
-  fps: number;
-  aspect?: number;
-  shots: Shot[];
-  sound: boolean;
-  tracks: Array<{ name: string; at: number; seconds?: number }>;
-  /** The tracks are alternatives, heard one after another. */
-  compared?: boolean;
-}
+type StageInfo = PreviewTimeline;
 
 /** What the page around the preview can do with it. */
-interface StageControl {
+interface StageHandle {
   info: StageInfo;
   /** The height the preview wants at its present width. */
   height(): number;
   ready: Promise<void>;
-  seek(request: { time: number; quality?: Quality }): Promise<void>;
+  seek(request: { time: number } & Take): Promise<void>;
   /** The mix, or one track of it, as interleaved 16-bit samples in base64. */
   pcm(track?: number): Promise<{ sampleRate: number; channels: number; data: string } | null>;
   /** Every track on its own, measured. */
   tracks(): Promise<TrackReport[]>;
   facts(): unknown;
+  notes(): string[];
+  /** Draw it from now on the way somebody set it by hand. */
+  direct(direction: PreviewDirection | undefined): void;
 }
 
 declare global {
-  interface Window { __previewStage?: StageControl; __previewCapture?: boolean }
+  interface Window {
+    __previewStage?: StageHandle;
+    __previewCapture?: boolean;
+    /** Works out the surfaces `blacksite/look` has been asked for and not yet made. */
+    __previewSurfaces?(): Promise<void>;
+  }
 }
 
 const MAX_SECONDS = 600;
@@ -155,12 +180,13 @@ interface Playable {
   /** Draw a moment; resolves when it is on screen. */
   show(time: number): Promise<void>;
   onMute?(muted: ReadonlySet<number>): void;
+  onDirect?(direction: PreviewDirection | undefined, edit: CameraEdit | undefined): void;
 }
 
 interface Player { obey(command: PreviewTransport): void; playFrom(time: number, until?: number): void; playing(): boolean; again(): void }
 
 /** Plays a timeline and answers the transport on the card. */
-function play({ info, loop, start, autoplay, mix, show, onMute }: Playable): Player {
+function play({ info, loop, start, autoplay, mix, show, onMute, onDirect }: Playable): Player {
   const { duration } = info;
   let time = start;
   let playing = false;
@@ -242,6 +268,13 @@ function play({ info, loop, start, autoplay, mix, show, onMute }: Playable): Pla
   };
 
   const obey = (data: PreviewTransport): void => {
+    if (data.__qcardTransport === "direct") {
+      onDirect?.(data.direction, data.edit);
+      // A camera is framed on a moment that holds still.
+      if (data.edit) pause();
+      if (!playing) void draw(time);
+      return;
+    }
     if (Array.isArray(data.muted)) {
       const muted = new Set(data.muted.map(Number));
       mix?.mute(muted);
@@ -286,9 +319,11 @@ function present(options: {
   clips?: () => Promise<Clip[]>;
   master?: Master;
   ready: Promise<unknown>;
-  show: (time: number, quality: Quality) => Promise<void>;
+  show: (time: number, take: Take) => Promise<void>;
   facts?: () => unknown;
+  notes?: () => string[];
   onMute?: (muted: ReadonlySet<number>) => void;
+  onDirect?: (direction: PreviewDirection | undefined, edit?: CameraEdit) => void;
   onPlayer?: (player: Player) => void;
 }): void {
   const { info, height, start, clips, master } = options;
@@ -296,34 +331,42 @@ function present(options: {
   const announce = (): void => send({ status: "timeline", ...info });
   // The controls are on the card before a heavy scene has loaded, and a click that early counts.
   const early: PreviewTransport[] = [];
-  let obey = (command: PreviewTransport): void => { early.push(command); };
+  let obey = (command: PreviewTransport): void => {
+    // How it is to be drawn is worth knowing before the first picture.
+    if (command.__qcardTransport === "direct" && !command.edit) options.onDirect?.(command.direction);
+    else early.push(command);
+  };
   window.addEventListener("message", (event) => {
     const data = event.data as PreviewTransport | null;
     if (event.source === parent && typeof data?.__qcardTransport === "string") obey(data);
   });
   if (info.duration) announce();
-  const begin = options.ready.then(() => options.show(start, "draft"));
+  const begin = options.ready.then(() => options.show(start, {}));
   window.__previewStage = {
     info,
     height,
     ready: begin,
-    seek: ({ time, quality }) => options.show(clamp(time, 0, info.duration), quality ?? "draft"),
+    seek: ({ time, ...take }) => options.show(clamp(time, 0, info.duration), take),
     pcm: async (track) => {
       if (!clips) return null;
       return encodePcm(track === undefined ? await mixed() : (await clips())[track]!.buffer);
     },
     tracks: async () => (clips ? reportClips(await clips()) : []),
     facts: () => options.facts?.(),
+    notes: () => options.notes?.() ?? [],
+    direct: (direction) => options.onDirect?.(direction),
   };
   begin.then(() => {
     announce();
+    send({ status: "drawn" });
     // Looked at from outside, one moment at a time: nothing may move on its own.
     if (window.__previewCapture) return;
     const player = play({
       info, loop: options.loop, start, autoplay: options.autoplay,
       ...(clips ? { mix: new LiveMix(clips, master) } : {}),
-      show: (time) => options.show(time, "draft"),
+      show: (time) => options.show(time, {}),
       onMute: options.onMute,
+      onDirect: options.onDirect,
     });
     options.onPlayer?.(player);
     obey = player.obey;
@@ -339,12 +382,24 @@ function shotAt(shots: readonly Shot[], time: number, duration: number) {
   return { shot: name, shotTime: time - at, shotProgress: end > at ? clamp((time - at) / (end - at), 0, 1) : 1 };
 }
 
+/** When the shot that this moment belongs to begins and ends. */
+function shotSpan(shots: readonly Shot[], time: number, duration: number): [number, number] {
+  const index = shots.findLastIndex((shot) => shot.at <= time);
+  return [index < 0 ? 0 : shots[index]!.at, shots[index + 1]?.at ?? duration];
+}
+
 /** Put a picture on a timeline. */
 export function stage(spec: StageSpec): void {
   if (!spec?.duration) throw new Error("stage() needs `duration` in seconds.");
   claim("stage", spec.duration);
   if (typeof spec.draw !== "function") throw new Error("stage() needs `draw(time, frame)`.");
   if (spec.step && !spec.reset) throw new Error("A stage with `step` also needs `reset`, so that going back in time can replay it.");
+  if (spec.camera && !isCamera(spec.camera)) throw new Error("`camera` takes the scene's PerspectiveCamera.");
+  const offered = Object.entries(spec.controls ?? {});
+  const controls = readControls(offered.map(([key, control]) => ({ ...control, key })));
+  if (offered.length > MAX_CONTROLS) throw new Error(`A stage offers at most ${MAX_CONTROLS} controls; this has ${offered.length}.`);
+  const unread = offered.find(([key]) => !controls.some((control) => control.key === key));
+  if (unread) throw new Error(`The control "${unread[0]}" needs numbers for \`min\`, \`max\` and \`value\`, with \`min\` below \`max\`.`);
   const { duration } = spec;
   const fps = clamp(Math.round(spec.fps ?? 30), 1, 120);
   const aspect = spec.aspect && spec.aspect > 0 ? spec.aspect : 16 / 9;
@@ -390,16 +445,91 @@ export function stage(spec: StageSpec): void {
     if (!started || due < steps) { spec.reset!(); steps = 0; started = true; }
     for (; steps < due; steps++) spec.step(1 / fps, steps / fps);
   };
-  const show = async (time: number, quality: Quality): Promise<void> => {
+
+  // ── Set by hand ──
+  let direction: PreviewDirection | undefined;
+  let edit: CameraEdit | undefined;
+  /** The framing in the user's hands, exact; what is drawn and reported is rounded. */
+  let inHand: PreviewFraming | undefined;
+  let letGo: (() => void) | undefined;
+  let player: Player | undefined;
+  let positions: Readonly<Record<string, number>> = {};
+  const setPositions = (): void => {
+    const next = Object.fromEntries(controls.map(({ key, min, max, value }) => [key, clamp(direction?.controls?.[key] ?? value, min, max)]));
+    // A simulation run with other settings has another past.
+    if (controls.some(({ key }) => next[key] !== positions[key])) started = false;
+    positions = next;
+  };
+  setPositions();
+  /** The camera each shot is seen through: the scene's one, or whichever it turned out to draw with. */
+  const cameras = new Map<string | undefined, { camera: CameraLike; scene?: SceneLike }>();
+  const cameraOf = (shot: string | undefined) => (spec.camera ? { camera: spec.camera, scene: spec.scene } : cameras.get(shot));
+  let held: CameraLike | undefined;
+  const place = (at: number): boolean => {
+    const { shot, shotProgress } = shotAt(shots, at, duration);
+    const move = moveFor(direction, shot);
+    const framing = edit && edit.shot === shot ? inHand && tidyFraming(inHand) : move && framingAt(move, shotProgress);
+    const camera = cameraOf(shot)?.camera;
+    if (held && held !== camera) hold(held, undefined);
+    held = camera;
+    if (camera) hold(camera, framing);
+    return !!framing;
+  };
+  let telling = 0;
+  const tell = (): void => {
+    if (telling) return;
+    telling = requestAnimationFrame(() => { telling = 0; if (inHand) send({ status: "framing", framing: tidyFraming(inHand) }); });
+  };
+  const direct = (next: PreviewDirection | undefined, editing?: CameraEdit): void => {
+    direction = next;
+    setPositions();
+    edit = editing;
+    // Without a framing to start from, the scene's own is read off the next picture.
+    const move = editing && moveFor(next, editing.shot);
+    inHand = move && (move[editing.end] ?? move.from);
+    if (editing) {
+      letGo ??= handles(frame, () => cameraOf(edit?.shot)?.camera, () => inHand, (framing) => { inHand = framing; tell(); player?.again(); });
+    } else {
+      letGo?.();
+      letGo = undefined;
+    }
+  };
+
+  const show = async (time: number, { quality = "draft", still, samples }: Take): Promise<void> => {
     fit(quality);
     settle(time);
-    await spec.draw(time, { ...size, ...shotAt(shots, time, duration), progress: time / duration });
+    const [from, to] = shotSpan(shots, time, duration);
+    const frameAt = (at: number): StageFrame => ({
+      ...size, ...shotAt(shots, at, duration), progress: at / duration, fps, still, samples, controls: positions,
+      near: (seconds) => {
+        const there = seconds ? clamp(at + seconds, from, Math.max(from, to - 1e-4)) : at;
+        place(there);
+        return { time: there, frame: frameAt(there) };
+      },
+    });
+    const framed = place(time);
+    const seen = await watchDrawing(() => spec.draw(time, frameAt(time)));
+    const { shot } = shotAt(shots, time, duration);
+    if (!spec.camera && seen && cameras.get(shot)?.camera !== seen.camera) {
+      cameras.set(shot, seen);
+      info.camera = true;
+      if (framed && place(time)) await spec.draw(time, frameAt(time));
+    }
+    const eye = cameraOf(shot);
+    if (edit && edit.shot === shot && !inHand && eye) {
+      inHand = framingOf(eye.camera, spec.aim?.() ?? distanceAhead(eye.camera, eye.scene));
+      tell();
+      player?.again();
+    }
   };
 
   const poster = clamp(spec.poster ?? shots.find((shot) => shot.at > 0)?.at ?? duration / 2, 0, duration);
-  let player: Player | undefined;
+  const info: StageInfo = {
+    kind: "scene", duration, fps, aspect, shots, sound: tracks.length > 0, tracks: tracks.map(({ name, at = 0 }) => ({ name, at })),
+    ...(spec.camera ? { camera: true } : {}), ...(controls.length ? { controls } : {}),
+  };
   present({
-    info: { kind: "scene", duration, fps, aspect, shots, sound: tracks.length > 0, tracks: tracks.map(({ name, at = 0 }) => ({ name, at })) },
+    info,
     height: () => Math.round((document.documentElement.clientWidth || innerWidth) / aspect),
     // Played, it opens at the beginning; held still, it opens on something worth looking at.
     start: window.__previewCapture || still() ? poster : 0,
@@ -407,9 +537,11 @@ export function stage(spec: StageSpec): void {
     autoplay: true,
     ...(tracks.length ? { clips: once(() => renderClips(tracks, duration)) } : {}),
     master: spec.master,
-    ready: Promise.resolve().then(() => spec.load?.()),
+    ready: Promise.resolve().then(() => spec.load?.()).then(() => window.__previewSurfaces?.()),
     show,
     facts: spec.facts && (() => spec.facts!()),
+    notes: spec.notes && (() => spec.notes!()),
+    onDirect: direct,
     onPlayer: (ready) => { player = ready; },
   });
   addEventListener("resize", () => { if (player && !player.playing()) player.again(); });
