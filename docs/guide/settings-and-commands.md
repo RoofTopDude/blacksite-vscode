@@ -204,13 +204,15 @@ check that fails is retried after 30 minutes rather than at the next three-hour 
 | `blacksite.mcpServers` | `[]` | MCP servers available in every project. Managed via **Blacksite: Manage MCP Servers** |
 
 Each entry has `id`, `name`, `transport` (`stdio` or `http`), `command` or `url`, and `enabled`.
-Optionally: `args` and `cwd` for stdio servers, `env` (as `{ "NAME": "value" }`, or
+Optionally: `args`, `cwd` and `envFile` for stdio servers, `env` (as `{ "NAME": "value" }`, or
 `[{ name, value, secret }]` to keep a value in `SecretStorage`), `headers` for HTTP ones, `auth`
 (`mode` of `none`/`oauth`/`bearer`/`header`, plus `headerName`, `scopes`, `clientId`,
 `redirectUri`), `transportHint` to pin a protocol revision instead of probing for it, and
-`autoApproveReadOnly` to run the server's read-only tools without asking. `${env:NAME}`,
-`${NAME}`, `${workspaceFolder}` and `${userHome}` are expanded in commands, arguments and values,
-so a server definition copied from another client's config usually works as it is.
+`autoApproveReadOnly` to run the server's read-only tools without asking. `timeoutMs` and
+`startupTimeoutMs` set how long a call and a start may take, and `keepAlive` keeps an idle server
+connected. `${env:NAME}`, `${NAME}`, `${workspaceFolder}`, `${userHome}` and `${input:name}` are
+expanded in commands, arguments and values. The spellings other clients use are read too, so a server
+definition copied from another client's config usually works as it is.
 
 Servers added for one project only are kept with that workspace rather than in this setting.
 
@@ -377,7 +379,8 @@ in the command palette.
 | --- | --- |
 | **Manage Saved Approvals** | See and remove the commands and project checks you allowed in advance |
 | **Manage MCP Servers** | Add, edit, enable, or disable MCP servers, choose their tools, and share them across projects |
-| **Import MCP Servers…** | Add servers already set up in VS Code, Claude Code, Claude Desktop, Cursor or Windsurf |
+| **Add MCP Server from Clipboard** | Add a server from a config, install link, command or URL you copied from its documentation |
+| **Import MCP Servers…** | Add servers already set up in VS Code, Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI and other apps |
 | **Use MCP Prompt…** | Expand a prompt an MCP server offers and attach it to your next message |
 | **Attach MCP Resource…** | Attach a document or record an MCP server publishes to your next message |
 | **Show MCP Log** | Connections, server output and every MCP call |

@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs";
 import { createHash } from "crypto";
-import { LocalRuntime, closeMcpConnections, setMcpLogger } from "@blacksite/local-runtime";
+import { LocalRuntime, closeMcpConnections, setMcpElicitationHandler, setMcpLogger } from "@blacksite/local-runtime";
 import { manageSavedApprovals } from "./approval-manager.js";
 import { readCommandPolicy } from "./command-policy.js";
 import { ChatProvider } from "./chat-provider.js";
@@ -17,7 +17,8 @@ import { BlacksiteCodeActionProvider } from "./code-actions.js";
 import { DiagnosticsPublisher } from "./diagnostics-publisher.js";
 import { startDiagnosticPublishTracker } from "./post-edit-diagnostics.js";
 import { McpPanel } from "./mcp-panel.js";
-import { attachMcpResource, importMcpServers, useMcpPrompt } from "./mcp-commands.js";
+import { addMcpServersFromClipboard, attachMcpResource, importMcpServers, useMcpPrompt } from "./mcp-commands.js";
+import { askMcpQuestion } from "./mcp-elicitation.js";
 import { HooksPanel } from "./hooks-panel.js";
 import { McpRegistry } from "./mcp-registry.js";
 import { BaseContextStore } from "./base-context-store.js";
@@ -339,6 +340,8 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   const mcpLog = vscode.window.createOutputChannel("Blacksite MCP", { log: true });
   setMcpLogger((entry) => mcpLog[entry.level](`[${entry.server}] ${entry.message}`));
   context.subscriptions.push(mcpLog, { dispose: () => setMcpLogger(undefined) });
+  setMcpElicitationHandler(askMcpQuestion);
+  context.subscriptions.push({ dispose: () => setMcpElicitationHandler(undefined) });
   // Servers added in settings, by a plugin or by import get their tools listed without anyone
   // pressing Discover, and a server that announces a changed tool list is re-listed.
   mcpRegistry.startAutoDiscovery();
@@ -1391,6 +1394,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
       McpPanel.show(mcpRegistry);
     }),
     vscode.commands.registerCommand("blacksite.mcp.showLogs", () => mcpLog.show(true)),
+    vscode.commands.registerCommand("blacksite.mcp.addFromClipboard", () => addMcpServersFromClipboard(mcpRegistry)),
     vscode.commands.registerCommand("blacksite.mcp.import", () => importMcpServers(mcpRegistry, context, getGraphRoots().map((root) => root.path))),
     vscode.commands.registerCommand("blacksite.mcp.usePrompt", () => useMcpPrompt(mcpRegistry, (text, label) => chatProvider?.injectContext(text, label))),
     vscode.commands.registerCommand("blacksite.mcp.attachResource", () => attachMcpResource(mcpRegistry, (text, label) => chatProvider?.injectContext(text, label))),

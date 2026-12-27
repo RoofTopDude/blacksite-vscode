@@ -11,6 +11,9 @@ export const window = {
   },
   showWarningMessage: async (..._args: unknown[]): Promise<string | undefined> => "Deny",
   showInformationMessage: async (..._args: unknown[]): Promise<string | undefined> => undefined,
+  showErrorMessage: async (..._args: unknown[]): Promise<string | undefined> => undefined,
+  showInputBox: async (..._args: unknown[]): Promise<string | undefined> => undefined,
+  showQuickPick: async (..._args: unknown[]): Promise<unknown> => undefined,
   tabGroups: { all: [] as Array<{ tabs: unknown[] }>, close: async (): Promise<void> => undefined },
 };
 
@@ -182,6 +185,13 @@ export class Disposable {
   dispose(): void { this.callOnDispose(); }
 }
 
+export class CancellationTokenSource {
+  readonly token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) };
+  cancel(): void { this.token.isCancellationRequested = true; }
+  dispose(): void { /* nothing held */ }
+}
+export const QuickPickItemKind = { Separator: -1, Default: 0 } as const;
+
 export const ExtensionMode = { Production: 1, Development: 2, Test: 3 } as const;
 export const UIKind = { Desktop: 1, Web: 2 } as const;
 
@@ -189,7 +199,8 @@ export const env = {
   uiKind: UIKind.Desktop as number,
   appName: "Visual Studio Code",
   appRoot: "/app",
-  openExternal: async (): Promise<boolean> => true,
+  openExternal: async (..._args: unknown[]): Promise<boolean> => true,
+  clipboard: { readText: async (): Promise<string> => "", writeText: async (_text: string): Promise<void> => undefined },
 };
 
 export const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 } as const;

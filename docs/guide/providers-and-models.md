@@ -382,13 +382,26 @@ how much came from cache, and what the session has cost.
 Beyond the built-in tool surface, Blacksite can connect to [Model Context Protocol](https://modelcontextprotocol.io)
 servers, which expose additional tools to the agent.
 
-Run **Blacksite: Manage MCP Servers** to add one, or **Blacksite: Import MCP Servers…** to add
-servers you already set up in VS Code, Claude Code, Claude Desktop, Cursor or Windsurf. Both
-transports are supported:
+There are three ways to add one:
+
+- **From its documentation.** Copy what the server's page gives you, then run **Blacksite: Add MCP
+  Server from Clipboard**. It takes a JSON or TOML config, an install link for VS Code or Cursor, a
+  `claude mcp add …`, `codex mcp add …` or `gemini mcp add …` command, a command line such as
+  `npx -y …`, or just a URL.
+- **From another app.** **Blacksite: Import MCP Servers…** finds servers you set up in VS Code, Claude
+  Code, Claude Desktop, Cursor, Windsurf, Codex, Gemini CLI, Antigravity, GitHub Copilot CLI, opencode,
+  Zed, Cline, Roo Code, Kiro or LM Studio.
+- **By hand**, in **Blacksite: Manage MCP Servers**.
+
+The first two show each server in full and add only the ones you pick. Credentials go to secure
+storage, and you are asked for any that are missing. A list of tools the other app was told to use, or
+to leave out, comes along. Permission to run tools without asking does not.
+
+Both transports are supported:
 
 - **stdio** — a local command Blacksite launches and talks to over pipes. The process is started
   once and kept warm, so an `npx`-launched server pays its boot cost on the first call, not every
-  call.
+  call. It is closed after 30 minutes without a call.
 - **http** — a remote server. Blacksite speaks Streamable HTTP (MCP 2025-03-26 and later) and falls
   back to the legacy HTTP+SSE transport (2024-11-05) automatically, so you do not need to know
   which revision your server implements. Override the probe under **Protocol** if a server
@@ -408,8 +421,8 @@ Four modes, chosen per server:
 **OAuth** needs no setup: press **Sign in** and Blacksite discovers the server's authorization
 server, registers itself dynamically, and runs the standard authorization-code flow with PKCE in
 your browser. Tokens are refreshed silently and re-authorization is prompted only when a refresh
-is refused. If your server does not support dynamic registration, paste a client ID and its
-redirect URI instead.
+is refused. If your server does not support dynamic registration, create an app with the provider and
+enter its client ID, its redirect URI, and its client secret if there is one.
 
 For **stdio** servers, credentials usually arrive as environment variables — add them under
 **Environment** and leave the value blank to have it prompted for and stored as a secret.
@@ -417,6 +430,31 @@ For **stdio** servers, credentials usually arrive as environment variables — a
 Every credential — OAuth tokens, static tokens, secret environment values — is kept in VS Code
 SecretStorage. None of it is written to `settings.json`, to workspace state, or to any log, and
 none of it is ever visible to the model.
+
+A credential that belongs in an argument or a URL can be written as `${input:name}`. Its value is asked
+for under **Values** and stored the same way.
+
+### Time limits and other settings
+
+**Advanced** on each server holds the rest:
+
+| Setting | What it does |
+| --- | --- |
+| **Call limit** | How long a tool call may go without an answer. It starts again whenever the server reports progress, up to an hour in all. 120 seconds unless you change it |
+| **Start limit** | How long the server may take to start: 90 seconds for a local one, 30 for a remote one |
+| **Keep connected while idle** | For a server that remembers things between calls, such as an open browser page |
+| **Working directory** | Where a local server starts. The project folder unless you change it |
+| **Environment file** | A file of `NAME=value` lines for a local server. Variables under **Environment** win over it |
+
+**Copy config** puts the server on the clipboard as JSON for another app or a colleague, with a
+placeholder wherever a credential belongs.
+
+### When a server asks you something
+
+Some servers need an answer in the middle of a call, such as which account to use. A notification
+names the server and shows its question, and you can answer or decline. If it wants a page opened, you
+see the whole address first. The agent sees neither the question nor your answer, only what the tool
+returns. Never enter a password or key in such a question.
 
 ### Choosing which tools the agent gets
 
@@ -436,8 +474,8 @@ Leaving it *allowed* means a server upgrade does not silently break a working se
 
 Each entry can be enabled or disabled without being deleted, and the agent sees only the tools from
 enabled servers. Blacksite lists a newly added or edited server's tools in the background, and
-re-lists a server that announces its tools changed, so **Discover tools** is only needed to check
-a server right away.
+re-lists a server that announces its tools changed or whose list is more than a day old, so
+**Discover tools** is only needed to check a server right away.
 
 ### Every project, or this one
 

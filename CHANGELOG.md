@@ -3,6 +3,52 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 2.4.1
+
+Stable release. MCP servers are easier to add, work with more of what is out there, and stay up when
+something goes wrong. `git push` over SSH now works on a Mac.
+
+### MCP servers: adding them
+
+- **Add MCP Server from Clipboard.** Copy a server's config, install link, URL, or a command such as
+  `claude mcp add …` or `npx -y …` from its documentation, and Blacksite works out the rest. You see
+  exactly what will be added first. Credentials go to secure storage, and it asks for missing ones.
+- **Import from ten more apps:** Codex, Gemini CLI, Antigravity, GitHub Copilot CLI, opencode, Zed,
+  Cline, Roo Code, Kiro and LM Studio.
+- **New settings for each server**, under **Advanced**: time limits for calls and for starting, a working
+  directory, an environment file, and staying connected while idle.
+- **Copy config** puts a server on the clipboard for another app or a colleague, without credentials.
+- **OAuth client secrets**, for providers that make you register an app of your own.
+
+### MCP servers: using them
+
+- **Servers can ask you a question** during a call, such as which account to use, or send you to a page.
+  You can decline, and you see the whole address before a page opens.
+- **Long calls are no longer cut off after two minutes** while the server reports progress, and you can
+  see that progress.
+- **Tool lists stay current.** A list more than a day old is fetched again.
+
+### Fixed
+
+- **A failed or slow tool call no longer restarts the server.** That lost whatever the server had open,
+  such as a browser page.
+- **You stay signed in to a server when you are offline.** A token that could not be renewed for lack of a
+  connection used to sign you out. Apps you registered yourself also needed a new sign-in every time the
+  token ran out.
+- **A server's tools no longer disappear for a moment** each time its token is renewed.
+- **Remote servers that restart are reconnected** instead of failing until you reload.
+- **Renaming a server in the panel changes only its name.** Any edit also rewrote its arguments.
+- **Imported servers whose token comes from a variable now work.** The text `${MY_TOKEN}` was sent in
+  place of the token.
+- **More credentials are recognized on import**, such as variables ending in `_KEY`, and keys and
+  passwords in arguments and addresses. They were saved in settings as plain text. If you imported such a
+  server before, move the value to a secret in **Manage MCP Servers**.
+- **A server's command is found if you installed it after starting VS Code.** If it is missing, you are
+  told how to install it.
+- **`git push` over SSH works on a Mac.** When the agent pushed, pulled or fetched, git could not use the
+  keys you have unlocked, so it failed with "Permission denied (publickey)". Linux had the same problem.
+  Only commands that run `git`, `gh` or `glab` can use those keys, not package installs or other programs.
+
 ## 2.4.0
 
 Stable release. New: presentations, clips from longer videos, Google Gemini, scenes that look filmed,

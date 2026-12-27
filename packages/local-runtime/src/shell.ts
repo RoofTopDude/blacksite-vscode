@@ -7,7 +7,7 @@ import {
 import { describeMissingCommand, detectMissingCommand, findInstalledAlternative, installHintFor, type InstallHint } from "./missing-command.js";
 import { ProcessManager } from "./process-manager.js";
 import { resolveWorkspaceCwd } from "./path-policy.js";
-import { buildSanitizedProcessEnv } from "./process-env.js";
+import { buildCommandEnv, buildSanitizedProcessEnv } from "./process-env.js";
 import { resolveProjectPythonTool } from "./project-interpreter.js";
 import { runShellCommand, STDERR_MAX, STDOUT_MAX, type OutputListener } from "./run-process.js";
 
@@ -97,7 +97,7 @@ export function prepareShell(
 
   // A path argument outside the workspace no longer fails the command: it is named in the
   // approval prompt, and a read-only look into an installed toolchain needs none.
-  const env = buildEnv();
+  const env = buildCommandEnv(command, args);
   // A Python tool runs from the project's own environment when it has one (see project-interpreter.ts).
   const projectTool = resolveProjectPythonTool(command, args, cwd, workspaceRoot);
   const resolvedCommand = projectTool?.executable ?? resolveCommandForSpawn(command, cwd, workspaceRoot, env);

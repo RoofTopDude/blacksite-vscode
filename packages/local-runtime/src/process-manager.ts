@@ -3,7 +3,7 @@ import { killProcessTree, OWN_PROCESS_GROUP } from "./kill-tree.js";
 import type { ProcessOutputEntry, ProcessOutputPage, ProcessSummary } from "./types.js";
 import { resolveWorkspaceCwd } from "./path-policy.js";
 import { validateArgs, planSpawn, resolveCommandForSpawn, type CommandPolicy } from "./security.js";
-import { buildSanitizedProcessEnv } from "./process-env.js";
+import { buildCommandEnv } from "./process-env.js";
 import { resolveProjectPythonTool } from "./project-interpreter.js";
 
 const OUTPUT_MAX_ENTRIES = 400;
@@ -53,10 +53,6 @@ export class ProcessManager {
     this.policy = policy;
   }
 
-  buildEnv(): NodeJS.ProcessEnv {
-    return buildSanitizedProcessEnv();
-  }
-
   resolveCwd(requested?: string): { ok: true; cwd: string } | { ok: false; error: string } {
     try {
       const cwd = resolveWorkspaceCwd(this.workspaceRoot, requested);
@@ -69,7 +65,7 @@ export class ProcessManager {
   launch(options: { command: string; args: string[]; cwd: string; allowStdin?: boolean }): ProcessRecord {
     const { command, args, cwd, allowStdin = false } = options;
     validateArgs(command, args, { policy: this.policy });
-    const env = this.buildEnv();
+    const env = buildCommandEnv(command, args);
     // Same rule as shell_run: a Python tool runs from the project's own environment when it has one.
     const resolvedCommand = resolveProjectPythonTool(command, args, cwd, this.workspaceRoot)?.executable
       ?? resolveCommandForSpawn(command, cwd, this.workspaceRoot, env);

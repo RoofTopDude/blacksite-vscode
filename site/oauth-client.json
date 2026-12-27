@@ -1,0 +1,13 @@
+{
+  "client_id": "https://rooftopdude.github.io/blacksite-vscode/oauth-client.json",
+  "client_name": "Blacksite",
+  "client_uri": "https://rooftopdude.github.io/blacksite-vscode/",
+  "application_type": "native",
+  "redirect_uris": [
+    "http://127.0.0.1:33418/callback",
+    "http://127.0.0.1/callback"
+  ],
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "token_endpoint_auth_method": "none"
+}

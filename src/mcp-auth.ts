@@ -39,6 +39,10 @@ const MAX_METADATA_BYTES = 512 * 1024;
  *  to an ephemeral port only when this one is busy and the client was registered dynamically. */
 const DEFAULT_REDIRECT_PORT = 33418;
 const REDIRECT_PATH = "/callback";
+/** Blacksite's own client description, for authorization servers that read one instead of offering
+ *  registration. It is published with the website (site/oauth-client.json), and this address is
+ *  what identifies the client, so the two must not move apart. */
+export const CLIENT_METADATA_URL = "https://rooftopdude.github.io/blacksite-vscode/oauth-client.json";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -57,6 +61,8 @@ export interface OAuthTokenSet {
 export interface OAuthClientRegistration {
   clientId: string;
   clientSecret?: string;
+  /** How the authorization server said this client proves itself at the token endpoint. */
+  authMethod?: string;
   issuer: string;
   redirectUri: string;
   registeredAt: number;
@@ -71,6 +77,9 @@ export interface AuthorizationServerMetadata {
   scopesSupported?: string[];
   codeChallengeMethodsSupported?: string[];
   grantTypesSupported?: string[];
+  tokenEndpointAuthMethodsSupported?: string[];
+  /** The server accepts the address of a client description as the client id. */
+  clientIdMetadataDocumentSupported?: boolean;
 }
 
 export interface ProtectedResourceMetadata {
@@ -84,6 +93,8 @@ export interface McpOAuthConfig {
   scopes?: string[];
   /** Pre-registered client id, for servers without dynamic registration. */
   clientId?: string;
+  /** The secret that goes with a pre-registered client id, where the provider issues one. */
+  clientSecret?: string;
   /** Full redirect URI of a pre-registered client. Its port and path drive the listener. */
   redirectUri?: string;
 }
@@ -96,10 +107,12 @@ export interface OAuthStorage {
   clearTokens(serverId: string): Promise<void>;
   readClient(serverId: string): Promise<OAuthClientRegistration | undefined>;
   writeClient(serverId: string, client: OAuthClientRegistration): Promise<void>;
+  /** Forget a registration the authorization server no longer accepts. */
+  clearClient?(serverId: string): Promise<void>;
 }
 
 export class McpOAuthError extends Error {
-  constructor(message: string, readonly recoverable = true) {
+  constructor(message: string, readonly recoverable = true, /** The OAuth error code, when the server gave one. */ readonly code = "") {
     super(message);
     this.name = "McpOAuthError";
   }
@@ -229,6 +242,8 @@ export function parseAuthorizationServerMetadata(raw: unknown, fallbackIssuer: s
     scopesSupported: strings("scopes_supported"),
     codeChallengeMethodsSupported: strings("code_challenge_methods_supported"),
     grantTypesSupported: strings("grant_types_supported"),
+    tokenEndpointAuthMethodsSupported: strings("token_endpoint_auth_methods_supported"),
+    ...(m["client_id_metadata_document_supported"] === true ? { clientIdMetadataDocumentSupported: true } : {}),
   };
 }
 
@@ -333,11 +348,35 @@ function describeOAuthFailure(status: number, body: unknown, context: string): s
   return `${context} failed with HTTP ${status}.`;
 }
 
+function oauthFailure(status: number, body: unknown, context: string): McpOAuthError {
+  const code = body && typeof body === "object" ? (body as Record<string, unknown>)["error"] : undefined;
+  return new McpOAuthError(describeOAuthFailure(status, body, context), true, typeof code === "string" ? code : "");
+}
+
+/** Identify the client at the token endpoint the way the authorization server wants it. */
+export function tokenRequest(form: URLSearchParams, client: OAuthClientRegistration, metadata: AuthorizationServerMetadata): RequestInit {
+  const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" };
+  form.set("client_id", client.clientId);
+  if (client.clientSecret) {
+    const offered = metadata.tokenEndpointAuthMethodsSupported;
+    const method = client.authMethod ?? (offered && !offered.includes("client_secret_post") && offered.includes("client_secret_basic") ? "client_secret_basic" : "client_secret_post");
+    if (method === "client_secret_basic") {
+      // Each half is form-encoded before the two are joined (RFC 6749 §2.3.1).
+      const encode = (value: string): string => new URLSearchParams({ v: value }).toString().slice(2);
+      headers["Authorization"] = `Basic ${Buffer.from(`${encode(client.clientId)}:${encode(client.clientSecret)}`, "utf8").toString("base64")}`;
+      form.delete("client_id");
+    } else if (method !== "none") {
+      form.set("client_secret", client.clientSecret);
+    }
+  }
+  return { method: "POST", headers, body: form.toString() };
+}
+
 // ── Loopback redirect listener ────────────────────────────────────────────────
 
 interface LoopbackListener {
   redirectUri: string;
-  waitForCode(expectedState: string, timeoutMs: number): Promise<string>;
+  waitForCode(expectedState: string, timeoutMs: number, issuer?: string): Promise<string>;
   dispose(): void;
 }
 
@@ -364,6 +403,7 @@ async function startLoopbackListener(preferred?: { port?: number; path?: string 
   let resolveCode: ((code: string) => void) | undefined;
   let rejectCode: ((error: Error) => void) | undefined;
   let expected = "";
+  let expectedIssuer: string | undefined;
   const path = preferred?.path || REDIRECT_PATH;
 
   const server = http.createServer((request, response) => {
@@ -387,6 +427,14 @@ async function startLoopbackListener(preferred?: { port?: number; path?: string 
     if (!statesMatch(state, expected)) {
       response.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
       response.end(renderCallbackPage("Authorization failed", "The response did not match this request."));
+      return;
+    }
+    // An answer from another authorization server, passed off as this one's (RFC 9207).
+    const issuer = url.searchParams.get("iss");
+    if (issuer !== null && expectedIssuer && issuer.replace(/\/+$/, "") !== expectedIssuer.replace(/\/+$/, "")) {
+      response.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(renderCallbackPage("Authorization failed", "The answer came from a different authorization server."));
+      rejectCode?.(new McpOAuthError(`The answer came from a different authorization server (${issuer}).`));
       return;
     }
     if (error) {
@@ -431,8 +479,9 @@ async function startLoopbackListener(preferred?: { port?: number; path?: string 
   const address = server.address() as AddressInfo;
   return {
     redirectUri: `http://127.0.0.1:${address.port}${path}`,
-    waitForCode(expectedState: string, timeoutMs: number): Promise<string> {
+    waitForCode(expectedState: string, timeoutMs: number, issuer?: string): Promise<string> {
       expected = expectedState;
+      expectedIssuer = issuer;
       return new Promise<string>((resolve, reject) => {
         const timer = setTimeout(
           () => reject(new McpOAuthError("Timed out waiting for authorization. Nothing was changed.")),
@@ -465,9 +514,15 @@ export interface AuthorizeOptions {
   /** `resource_metadata` from the 401 challenge, when the server sent one. Short-circuits
    *  the guessing in protectedResourceMetadataUrls. */
   resourceMetadataUrl?: string;
+  /** Scopes the server's refusal asked for. The user's own choice of scopes still wins. */
+  challengeScopes?: string[];
 }
 
 export class McpOAuthClient {
+  /** Renewals under way. A refresh token is often good for one use, so two lanes renewing at once
+   *  would leave one of them, and then the user, signed out. */
+  private readonly _refreshing = new Map<string, Promise<OAuthTokenSet>>();
+
   constructor(private readonly _storage: OAuthStorage) {}
 
   /**
@@ -476,23 +531,38 @@ export class McpOAuthClient {
    * Never interactive: this runs on the tool-call path, where blocking the agent behind a
    * browser window the user may not be looking at would hang the turn. The caller surfaces
    * the sign-in prompt out of band instead.
+   *
+   * Throws when the token needs renewing and the authorization server cannot be reached. That is
+   * not a sign-out: the stored sign-in is kept and works again once the server does.
+   *
+   * `refused` is a token the server has just turned down, whatever its expiry says.
    */
-  async getAccessToken(serverId: string, endpoint: string): Promise<string | undefined> {
+  async getAccessToken(serverId: string, endpoint: string, config: McpOAuthConfig = {}, refused?: string): Promise<string | undefined> {
     const stored = await this._storage.readTokens(serverId);
     if (!stored) return undefined;
 
     let resource: string;
     try { resource = canonicalResourceIndicator(endpoint); } catch { return undefined; }
     if (!tokenMatchesResource(stored, resource)) return undefined;
-    if (!isTokenExpired(stored)) return stored.accessToken;
+    if (!isTokenExpired(stored) && stored.accessToken !== refused) return stored.accessToken;
 
     if (!stored.refreshToken) return undefined;
+    let refresh = this._refreshing.get(serverId);
+    if (!refresh) {
+      refresh = this._refresh(serverId, endpoint, stored, config).finally(() => this._refreshing.delete(serverId));
+      this._refreshing.set(serverId, refresh);
+    }
     try {
-      const refreshed = await this._refresh(serverId, endpoint, stored);
-      return refreshed.accessToken;
-    } catch {
-      // A refresh token the server has revoked is not an error to report here — it just means
-      // the user has to consent again, which is exactly what "no token" already communicates.
+      return (await refresh).accessToken;
+    } catch (error) {
+      const code = error instanceof McpOAuthError ? error.code : "";
+      // Only an answer about this sign-in ends it. Anything else (no network, a server error) used
+      // to be treated the same, so a laptop waking up offline signed the user out everywhere.
+      if (!["invalid_grant", "invalid_client", "unauthorized_client"].includes(code)) throw error;
+      // Another window may have renewed it first, which is what made this refresh token stale.
+      const current = await this._storage.readTokens(serverId);
+      if (current && current.refreshToken !== stored.refreshToken && !isTokenExpired(current)) return current.accessToken;
+      if (code === "invalid_client") await this._storage.clearClient?.(serverId);
       await this._storage.clearTokens(serverId);
       return undefined;
     }
@@ -512,7 +582,8 @@ export class McpOAuthClient {
     const discovery = await this.discover(options.endpoint, options.resourceMetadataUrl);
     const scopes = options.config.scopes?.length
       ? options.config.scopes
-      : discovery.resourceMetadata?.scopesSupported ?? discovery.metadata.scopesSupported;
+      : options.challengeScopes?.length ? options.challengeScopes
+        : discovery.resourceMetadata?.scopesSupported ?? discovery.metadata.scopesSupported;
 
     // S256 is mandatory in OAuth 2.1 and the only method we implement; a server that
     // advertises support for `plain` alone is not one we should downgrade to meet.
@@ -542,7 +613,7 @@ export class McpOAuthClient {
         scopes,
       });
 
-      const waiter = listener.waitForCode(state, CONSENT_TIMEOUT_MS);
+      const waiter = listener.waitForCode(state, CONSENT_TIMEOUT_MS, discovery.assumed ? undefined : discovery.metadata.issuer);
       const opened = await vscode.env.openExternal(vscode.Uri.parse(authorizationUrl));
       if (!opened) throw new McpOAuthError("VS Code could not open a browser for authorization.");
       const code = await waiter;
@@ -553,7 +624,12 @@ export class McpOAuthClient {
         code,
         verifier: pkce.verifier,
         resource,
+      }).catch(async (error: unknown) => {
+        if (error instanceof McpOAuthError && error.code === "invalid_client") await this._storage.clearClient?.(options.serverId);
+        throw error;
       });
+      // Renewing the token later needs the client it was issued to, however that client came about.
+      await this._storage.writeClient(options.serverId, client);
       await this._storage.writeTokens(options.serverId, tokens);
       return tokens;
     } finally {
@@ -572,6 +648,8 @@ export class McpOAuthClient {
   async discover(endpoint: string, resourceMetadataUrl?: string): Promise<{
     metadata: AuthorizationServerMetadata;
     resourceMetadata?: ProtectedResourceMetadata;
+    /** The server published nothing, so its endpoints and issuer are the conventional guesses. */
+    assumed?: boolean;
   }> {
     const resourceMetadata = await this._discoverResourceMetadata(endpoint, resourceMetadataUrl);
     const issuers = resourceMetadata?.authorizationServers.length
@@ -579,8 +657,10 @@ export class McpOAuthClient {
       : [new URL(endpoint).origin];
 
     const failures: string[] = [];
+    let attempts = 0;
     for (const issuer of issuers) {
       for (const url of authorizationServerMetadataUrls(issuer)) {
+        attempts += 1;
         try {
           const { status, body } = await fetchJson(url, METADATA_TIMEOUT_MS, { headers: { Accept: "application/json" } });
           if (status !== 200) continue;
@@ -594,7 +674,9 @@ export class McpOAuthClient {
 
     const fallbackIssuer = issuers[0];
     if (!fallbackIssuer) throw new McpOAuthError("Could not determine an authorization server for this MCP server.");
-    return { metadata: defaultAuthorizationServerMetadata(fallbackIssuer), resourceMetadata };
+    // Guessing on top of a network failure would only turn "offline" into a stranger error.
+    if (failures.length === attempts) throw new McpOAuthError(`The authorization server could not be reached: ${failures[0]}`);
+    return { metadata: defaultAuthorizationServerMetadata(fallbackIssuer), resourceMetadata, assumed: true };
   }
 
   private async _discoverResourceMetadata(
@@ -625,6 +707,7 @@ export class McpOAuthClient {
     if (options.config.clientId) {
       return {
         clientId: options.config.clientId,
+        ...(options.config.clientSecret ? { clientSecret: options.config.clientSecret } : {}),
         issuer: metadata.issuer,
         redirectUri: options.config.redirectUri ?? redirectUri,
         registeredAt: Date.now(),
@@ -636,9 +719,13 @@ export class McpOAuthClient {
     // URI it was registered with — a moved port invalidates it.
     if (stored && stored.issuer === metadata.issuer && stored.redirectUri === redirectUri) return stored;
 
+    const described: OAuthClientRegistration | undefined = metadata.clientIdMetadataDocumentSupported
+      ? { clientId: CLIENT_METADATA_URL, issuer: metadata.issuer, redirectUri, registeredAt: Date.now() }
+      : undefined;
     if (!metadata.registrationEndpoint) {
+      if (described) return described;
       throw new McpOAuthError(
-        "This server's authorization server does not support dynamic client registration. Add a client ID in the server's settings and try again.",
+        "This server's authorization server does not support dynamic client registration. Create an app with the provider, then add its client ID (and client secret, if it gives you one) in the server's settings and try again.",
         false,
       );
     }
@@ -648,6 +735,7 @@ export class McpOAuthClient {
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         client_name: `Blacksite — ${options.serverName}`,
+        application_type: "native",
         redirect_uris: [redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
@@ -658,7 +746,8 @@ export class McpOAuthClient {
       }),
     });
     if (status !== 200 && status !== 201) {
-      throw new McpOAuthError(describeOAuthFailure(status, body, "Dynamic client registration"));
+      if (described) return described;
+      throw oauthFailure(status, body, "Dynamic client registration");
     }
     const registered = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
     const clientId = typeof registered["client_id"] === "string" ? registered["client_id"] : "";
@@ -667,6 +756,7 @@ export class McpOAuthClient {
     const registration: OAuthClientRegistration = {
       clientId,
       clientSecret: typeof registered["client_secret"] === "string" ? registered["client_secret"] : undefined,
+      ...(typeof registered["token_endpoint_auth_method"] === "string" ? { authMethod: registered["token_endpoint_auth_method"] } : {}),
       issuer: metadata.issuer,
       redirectUri,
       registeredAt: Date.now(),
@@ -686,41 +776,32 @@ export class McpOAuthClient {
       grant_type: "authorization_code",
       code: input.code,
       redirect_uri: input.client.redirectUri,
-      client_id: input.client.clientId,
       code_verifier: input.verifier,
       resource: input.resource,
     });
-    if (input.client.clientSecret) form.set("client_secret", input.client.clientSecret);
-
-    const { status, body } = await fetchJson(input.metadata.tokenEndpoint, TOKEN_TIMEOUT_MS, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: form.toString(),
-    });
-    if (status !== 200) throw new McpOAuthError(describeOAuthFailure(status, body, "Token exchange"));
+    const { status, body } = await fetchJson(input.metadata.tokenEndpoint, TOKEN_TIMEOUT_MS, tokenRequest(form, input.client, input.metadata));
+    if (status !== 200) throw oauthFailure(status, body, "Token exchange");
     return parseTokenResponse(body, input.resource);
   }
 
-  private async _refresh(serverId: string, endpoint: string, stored: OAuthTokenSet): Promise<OAuthTokenSet> {
+  private async _refresh(serverId: string, endpoint: string, stored: OAuthTokenSet, config: McpOAuthConfig): Promise<OAuthTokenSet> {
     const resource = canonicalResourceIndicator(endpoint);
     const { metadata } = await this.discover(endpoint);
-    const client = await this._storage.readClient(serverId);
-    if (!client) throw new McpOAuthError("No client registration is stored for this server.");
+    let client = await this._storage.readClient(serverId);
+    if (config.clientId && client?.clientId !== config.clientId) {
+      // Signed in with the user's own client by a version that did not store it.
+      client = { clientId: config.clientId, issuer: metadata.issuer, redirectUri: config.redirectUri ?? "", registeredAt: 0 };
+    }
+    if (!client) throw new McpOAuthError("No client registration is stored for this server.", true, "invalid_client");
+    if (config.clientId && config.clientSecret) client = { ...client, clientSecret: config.clientSecret };
 
     const form = new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: stored.refreshToken ?? "",
-      client_id: client.clientId,
       resource,
     });
-    if (client.clientSecret) form.set("client_secret", client.clientSecret);
-
-    const { status, body } = await fetchJson(metadata.tokenEndpoint, TOKEN_TIMEOUT_MS, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-      body: form.toString(),
-    });
-    if (status !== 200) throw new McpOAuthError(describeOAuthFailure(status, body, "Token refresh"));
+    const { status, body } = await fetchJson(metadata.tokenEndpoint, TOKEN_TIMEOUT_MS, tokenRequest(form, client, metadata));
+    if (status !== 200) throw oauthFailure(status, body, "Token refresh");
     const tokens = parseTokenResponse(body, resource, stored);
     await this._storage.writeTokens(serverId, tokens);
     return tokens;

@@ -52,6 +52,14 @@ export interface McpServerEntry {
   args?: string[];
   /** stdio only: the working directory. Defaults to the workspace root. */
   cwd?: string;
+  /** stdio only: a file of NAME=value lines to add to the environment. `env` wins over it. */
+  envFile?: string;
+  /** How long one tool call may go without an answer or a progress report. */
+  timeoutMs?: number;
+  /** How long the server may take to start and answer. */
+  startupTimeoutMs?: number;
+  /** Keep the server connected while it is not in use, for one that remembers things between calls. */
+  keepAlive?: boolean;
   /** Run this server's tools that declare `readOnlyHint` without asking first. */
   autoApproveReadOnly?: boolean;
   /** Set on a server an Agent Plugin provides. Such entries are read-only here: enabling,
@@ -89,6 +97,56 @@ export function normalizeEnv(raw: unknown): McpEnvVar[] | undefined {
   return record ? Object.entries(record).map(([name, value]) => ({ name, value })) : undefined;
 }
 
+function strings(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out = value.filter((item) => typeof item === "string" || typeof item === "number").map(String);
+  return out.length ? out : undefined;
+}
+
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+/** Longest limit worth storing: a day. */
+const MAX_LIMIT_MS = 24 * 60 * 60_000;
+
+/** A time limit in milliseconds. Clients disagree on the unit of a plain `timeout`; nobody means
+ *  a limit under a second, so a number that small is seconds. */
+function limitMs(value: unknown, unit?: "s"): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
+  return Math.min(Math.round(unit === "s" || value < 1000 ? value * 1000 : value), MAX_LIMIT_MS);
+}
+
+/** Authentication as Blacksite stores it (`auth.mode`), or as Claude Code, opencode (`oauth`) and
+ *  Cursor (`auth.CLIENT_ID`) write a client of one's own. A secret found here is never kept. */
+function normalizeAuth(e: Record<string, unknown>): McpAuthConfig | undefined {
+  const object = (value: unknown): Record<string, unknown> | undefined => (value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined);
+  const own = object(e["auth"]);
+  const foreign = object(e["oauth"]) ?? (own && !own["mode"] && own["CLIENT_ID"] ? own : undefined);
+  const from = own?.["mode"] ? own : foreign ?? own;
+  if (!from) return undefined;
+  const mode = from["mode"];
+  const scope = from["scopes"] ?? from["scope"];
+  const port = from["callbackPort"];
+  const auth: McpAuthConfig = {
+    mode: mode === "bearer" || mode === "header" || mode === "oauth" || mode === "none" ? mode : foreign ? "oauth" : "none",
+    headerName: text(from["headerName"]),
+    scopes: strings(scope) ?? text(scope)?.split(/[\s,]+/),
+    clientId: text(from["clientId"]) ?? text(from["CLIENT_ID"]),
+    redirectUri: text(from["redirectUri"]) ?? (typeof port === "number" ? `http://127.0.0.1:${port}/callback` : undefined),
+  };
+  return Object.fromEntries(Object.entries(auth).filter(([, value]) => value !== undefined)) as unknown as McpAuthConfig;
+}
+
+/** Headers, with the ones Codex takes from environment variables written as references to them. */
+function normalizeHeaders(e: Record<string, unknown>): Record<string, string> | undefined {
+  const headers: Record<string, string> = { ...stringRecord(e["headers"]), ...stringRecord(e["http_headers"]) };
+  for (const [name, variable] of Object.entries(stringRecord(e["env_http_headers"]) ?? {})) headers[name] = `\${env:${variable}}`;
+  const bearer = text(e["bearer_token_env_var"]);
+  if (bearer) headers["Authorization"] = `Bearer \${env:${bearer}}`;
+  return Object.keys(headers).length ? headers : undefined;
+}
+
 /** The transport another client's `type` field means. */
 function transportFromType(type: unknown): { transport?: "stdio" | "http"; hint?: "http" | "sse" } {
   const t = typeof type === "string" ? type.toLowerCase().replace(/[^a-z]/g, "") : "";
@@ -103,14 +161,19 @@ export function normalizeEntry(raw: unknown, fallbackId?: string): McpServerEntr
   const e = raw as Record<string, unknown>;
   const id = typeof e["id"] === "string" && e["id"] ? e["id"] : fallbackId ?? "";
   if (!id) return null;
-  const command = typeof e["command"] === "string" ? e["command"] : undefined;
-  const url = typeof e["url"] === "string" ? e["url"] : typeof e["serverUrl"] === "string" ? e["serverUrl"] : undefined;
+  // opencode writes the command and its arguments as one list; Zed used to nest them in an object.
+  const nested = e["command"] && typeof e["command"] === "object" && !Array.isArray(e["command"]) ? e["command"] as Record<string, unknown> : undefined;
+  const line = strings(e["command"]);
+  const command = typeof e["command"] === "string" ? e["command"] : line ? line[0] : text(nested?.["path"]);
+  // Gemini CLI has a second name for a Streamable HTTP address, Windsurf one of its own for any.
+  const url = [e["url"], e["httpUrl"], e["serverUrl"]].find((value): value is string => typeof value === "string" && !!value);
   const fromType = transportFromType(e["type"]);
   const transport: "stdio" | "http" = e["transport"] === "stdio" || e["transport"] === "http"
     ? e["transport"]
     : fromType.transport ?? (command && !url ? "stdio" : "http");
-  const auth = e["auth"] && typeof e["auth"] === "object" ? e["auth"] as McpAuthConfig : undefined;
-  const args = Array.isArray(e["args"]) ? (e["args"] as unknown[]).filter((a) => typeof a === "string" || typeof a === "number").map(String) : undefined;
+  const args = strings(e["args"]) ?? strings(nested?.["args"]) ?? (line && line.length > 1 ? line.slice(1) : undefined);
+  const timeoutMs = limitMs(e["timeoutMs"]) ?? limitMs(e["tool_timeout_sec"], "s") ?? limitMs(e["timeout"]);
+  const startupTimeoutMs = limitMs(e["startupTimeoutMs"]) ?? limitMs(e["startup_timeout_sec"], "s") ?? limitMs(e["startup_timeout_ms"]);
   const hint = e["transportHint"] === "http" || e["transportHint"] === "sse" ? e["transportHint"] : fromType.hint;
   return {
     id,
@@ -119,12 +182,16 @@ export function normalizeEntry(raw: unknown, fallbackId?: string): McpServerEntr
     command,
     url,
     enabled: e["enabled"] !== false && e["disabled"] !== true,
-    auth: auth ? { ...auth, mode: auth.mode ?? "none" } : undefined,
-    env: normalizeEnv(e["env"]),
-    headers: stringRecord(e["headers"]),
+    auth: normalizeAuth(e),
+    env: normalizeEnv(e["env"]) ?? normalizeEnv(e["environment"]) ?? normalizeEnv(nested?.["env"]),
+    headers: normalizeHeaders(e),
     transportHint: hint,
     ...(args?.length ? { args } : {}),
     ...(typeof e["cwd"] === "string" && e["cwd"] ? { cwd: e["cwd"] } : {}),
+    ...(text(e["envFile"]) ? { envFile: text(e["envFile"]) } : {}),
+    ...(timeoutMs ? { timeoutMs } : {}),
+    ...(startupTimeoutMs ? { startupTimeoutMs } : {}),
+    ...(e["keepAlive"] === true ? { keepAlive: true } : {}),
     ...(e["autoApproveReadOnly"] === true ? { autoApproveReadOnly: true } : {}),
   };
 }
@@ -137,6 +204,7 @@ export function serializeEntry(entry: McpServerEntry): Record<string, unknown> {
     if (entry.command) out["command"] = entry.command;
     if (entry.args?.length) out["args"] = [...entry.args];
     if (entry.cwd) out["cwd"] = entry.cwd;
+    if (entry.envFile) out["envFile"] = entry.envFile;
     if (entry.env?.length) {
       out["env"] = entry.env.some((v) => v.secret || v.value === undefined)
         ? entry.env.map((v) => ({ name: v.name, ...(v.value !== undefined ? { value: v.value } : {}), ...(v.secret ? { secret: true } : {}) }))
@@ -149,6 +217,9 @@ export function serializeEntry(entry: McpServerEntry): Record<string, unknown> {
   }
   if (entry.headers && Object.keys(entry.headers).length) out["headers"] = { ...entry.headers };
   out["enabled"] = entry.enabled;
+  if (entry.timeoutMs) out["timeoutMs"] = entry.timeoutMs;
+  if (entry.startupTimeoutMs) out["startupTimeoutMs"] = entry.startupTimeoutMs;
+  if (entry.keepAlive) out["keepAlive"] = true;
   if (entry.autoApproveReadOnly) out["autoApproveReadOnly"] = true;
   return out;
 }
@@ -158,26 +229,79 @@ export function entryTarget(entry: Pick<McpServerEntry, "transport" | "url" | "c
   if (entry.transport === "http") return (entry.url ?? "").trim();
   const command = (entry.command ?? "").trim();
   if (!entry.args?.length) return command;
-  return [command, ...entry.args.map((arg) => (/[\s"']/.test(arg) ? JSON.stringify(arg) : arg))].join(" ");
+  return [command, ...entry.args].map(quoteWord).join(" ");
+}
+
+function quoteWord(word: string): string {
+  if (word && !/[\s"']/.test(word)) return word;
+  // Backslashes stay as they are: in this line they are nearly always a Windows path.
+  if (!word.includes("\"")) return `"${word}"`;
+  return word.includes("'") ? `"${word.replace(/"/g, "\\\"")}"` : `'${word}'`;
+}
+
+/** The words of a command line, the inverse of how {@link entryTarget} writes one. */
+export function splitCommandLine(line: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let open = false;
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]!;
+    if (quote) {
+      const next = line[i + 1];
+      // An escaped quote, unless it ends the word: then the backslash ends a folder's path.
+      if (char === "\\" && next === "\"" && quote === "\"" && line[i + 2] !== undefined && !/\s/.test(line[i + 2]!)) { word += next; i += 1; }
+      else if (char === quote) quote = "";
+      else word += char;
+    } else if (char === "\"" || char === "'") { quote = char; open = true; }
+    else if (/\s/.test(char)) { if (open) words.push(word); word = ""; open = false; }
+    else { word += char; open = true; }
+  }
+  if (open) words.push(word);
+  return words;
+}
+
+/** The `${input:…}` values an entry needs, in the order they appear. */
+export function inputIds(entry: Omit<McpServerEntry, "id">): string[] {
+  const values = [entry.command, entry.url, entry.cwd, entry.envFile, ...(entry.args ?? []), ...(entry.env ?? []).map((v) => v.value), ...Object.values(entry.headers ?? {})];
+  const ids = new Set<string>();
+  for (const value of values) for (const match of (value ?? "").matchAll(/\$\{input:([^}]+)\}/g)) ids.add(match[1]!);
+  return [...ids];
+}
+
+/** NAME=value lines, as `.env` files are written. */
+export function parseEnvFile(content: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of content.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*?)\s*$/.exec(raw);
+    if (!match) continue;
+    const quoted = /^(["'])(.*)\1(?:\s+#.*)?$/.exec(match[2]!);
+    out[match[1]!] = quoted ? (quoted[1] === "\"" ? quoted[2]!.replace(/\\n/g, "\n") : quoted[2]!) : match[2]!.replace(/\s+#.*$/, "");
+  }
+  return out;
 }
 
 export interface ExpansionContext {
   env: Record<string, string | undefined>;
   workspaceFolder?: string;
   userHome?: string;
+  /** Values for `${input:…}`. Without them those are left as written. */
+  inputs?: Record<string, string>;
 }
 
 /**
  * Expand the variables other clients' config files use: `${env:NAME}` (VS Code), `${NAME}` and
  * `${NAME:-default}` (Claude Code), `${workspaceFolder}` and `${userHome}`. An unset variable
- * becomes empty (or its default). `${input:…}` is left alone: it names a prompt another client
- * would have shown, and the import turns those into secrets to fill in.
+ * becomes empty (or its default). `${input:…}` names a value the user was asked for, kept in
+ * secret storage; one that is not known stays as written.
  */
 export function expandVariables(value: string, context: ExpansionContext): string {
   return value.replace(/\$\{([^}]+)\}/g, (match, body: string) => {
     if (body === "workspaceFolder") return context.workspaceFolder ?? match;
+    if (body === "workspaceFolderBasename") return context.workspaceFolder?.split(/[\\/]/).filter(Boolean).pop() ?? match;
     if (body === "userHome") return context.userHome ?? match;
-    if (body.startsWith("input:")) return match;
+    if (body === "pathSeparator" || body === "/") return process.platform === "win32" ? "\\" : "/";
+    if (body.startsWith("input:")) return context.inputs?.[body.slice(6)] ?? match;
     const name = body.startsWith("env:") ? body.slice(4) : body;
     const [variable, fallback] = name.split(":-", 2) as [string, string | undefined];
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(variable)) return match;

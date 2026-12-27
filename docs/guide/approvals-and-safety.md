@@ -369,8 +369,15 @@ How MCP approvals work:
 **Importing servers** (**Blacksite: Import MCP Servers…**) reads other clients' config files,
 including a repository's `.vscode/mcp.json` and `.mcp.json`. Nothing found there is added on its
 own: every server is shown with its full command line or URL, and only the ones you pick are added.
-Credentials found in those files (environment variables and headers that look like tokens or keys)
-are moved into `SecretStorage` rather than copied into settings.
+Credentials found in those files (environment variables, headers, arguments and addresses that look
+like they hold a token, key or password) are moved into `SecretStorage` rather than copied into
+settings. **Add MCP Server from Clipboard** works the same way. Neither brings along another app's
+permission to run tools without asking.
+
+**A server can ask you a question** in the middle of a call. Its wording is the server's own. Nothing
+is sent until you answer, a page is opened only after you have seen its whole address, and addresses
+that are not secure are refused. Do not enter passwords or keys: servers are not allowed to ask for
+them this way.
 
 ---
 
@@ -564,6 +571,9 @@ them all off converts a supervised tool into an unsupervised one.
 
 **Do not point it at production credentials.** An agent with your AWS profile is an agent with your
 AWS account. If a workspace has live credentials in its environment, deny the CLIs that use them.
+
+**Know what git can use.** On a Mac or Linux, commands that run `git`, `gh` or `glab` can use the keys in
+your SSH agent, so a push over SSH works. Other commands are not given access to it.
 
 ---
 

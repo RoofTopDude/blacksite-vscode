@@ -11,6 +11,8 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { getMcpPrompt, listMcpPrompts, listMcpResources, readMcpResource, type McpServer } from "@blacksite/local-runtime";
 import { importSources, readImportSource, type ImportCandidate } from "./mcp-import.js";
+import { entryTarget } from "./mcp-config.js";
+import { parsePastedServers } from "./mcp-paste.js";
 import type { McpRegistry } from "./mcp-registry.js";
 
 /** VS Code's user folder (where settings.json and mcp.json live), from the extension's global
@@ -22,12 +24,6 @@ function vscodeUserDir(context: vscode.ExtensionContext): string | undefined {
 
 function readIfPresent(file: string): string | undefined {
   try { return fs.readFileSync(file, "utf8"); } catch { return undefined; }
-}
-
-function describeTarget(candidate: ImportCandidate): string {
-  const entry = candidate.entry;
-  if (entry.transport === "http") return entry.url ?? "";
-  return [entry.command, ...(entry.args ?? [])].filter(Boolean).join(" ");
 }
 
 /**
@@ -70,6 +66,46 @@ export async function importMcpServers(registry: McpRegistry, context: vscode.Ex
     return 0;
   }
 
+  return pickAndAdd(registry, candidates, "Import MCP servers");
+}
+
+/**
+ * Add a server from whatever its documentation offers, copied to the clipboard.
+ *
+ * The clipboard is read here rather than typed into the panel, because such text often holds a
+ * credential and the webview must never see one. The picker shows what would be added, as import does.
+ */
+export async function addMcpServersFromClipboard(registry: McpRegistry): Promise<number> {
+  const candidates = parsePastedServers(await vscode.env.clipboard.readText());
+  if (!candidates.length) {
+    void vscode.window.showInformationMessage(
+      "No MCP server found on the clipboard. Copy a server's JSON or TOML config, its install link, its URL, or a command such as \"claude mcp add …\" or \"npx -y …\", then try again.",
+    );
+    return 0;
+  }
+  return pickAndAdd(registry, candidates, "Add MCP servers from the clipboard");
+}
+
+/** Ask for the values a server cannot start without. Escape leaves the rest for later. */
+async function askForValues(registry: McpRegistry, serverId: string, candidate: ImportCandidate): Promise<string[]> {
+  for (const [index, prompt] of candidate.prompts.entries()) {
+    const value = await vscode.window.showInputBox({
+      title: `${candidate.name}: ${prompt.name}${candidate.prompts.length > 1 ? ` (${index + 1} of ${candidate.prompts.length})` : ""}`,
+      prompt: `${prompt.description ?? `Value for ${prompt.name}`}. Kept in VS Code's secure storage, never in settings. Press Escape to do this later.`,
+      password: prompt.password,
+      value: prompt.default ?? "",
+      ignoreFocusOut: true,
+    });
+    if (!value?.trim()) return candidate.prompts.slice(index).map((left) => left.name);
+    if (prompt.kind === "env") await registry.setEnvSecret(serverId, prompt.name, value.trim());
+    else if (prompt.kind === "input") await registry.setInputSecret(serverId, prompt.name, value.trim());
+    else await registry.setStaticSecret(serverId, value.trim());
+  }
+  return [];
+}
+
+/** Show the servers found, add the ones picked, and ask for what they still need. */
+async function pickAndAdd(registry: McpRegistry, candidates: ImportCandidate[], title: string): Promise<number> {
   type Item = vscode.QuickPickItem & { candidate?: ImportCandidate };
   const items: Item[] = [];
   let lastSource = "";
@@ -86,12 +122,12 @@ export async function importMcpServers(registry: McpRegistry, context: vscode.Ex
     items.push({
       label: candidate.name,
       description: duplicate ? `already added as "${duplicate.name}"` : candidate.entry.transport === "http" ? "remote" : "local process",
-      detail: `${describeTarget(candidate)}${secretNote}${missingNote}`,
+      detail: `${entryTarget(candidate.entry)}${secretNote}${missingNote}`,
       candidate: duplicate ? undefined : candidate,
     });
   }
   const picked = await vscode.window.showQuickPick(items, {
-    title: "Import MCP servers",
+    title,
     placeHolder: "Pick servers to add. Each one is started exactly as shown, with your user rights.",
     canPickMany: true,
     matchOnDetail: true,
@@ -105,20 +141,26 @@ export async function importMcpServers(registry: McpRegistry, context: vscode.Ex
       { label: "All projects", description: "Recommended", detail: "Saved in your user settings. Available in every folder you open.", value: "user" as const },
       { label: "This project only", detail: "Saved with this workspace. Other projects will not see it.", value: "workspace" as const },
     ],
-    { title: "Where should the imported servers be available?", ignoreFocusOut: true },
+    { title: chosen.length === 1 ? "Where should the server be available?" : "Where should the servers be available?", ignoreFocusOut: true },
   );
   if (!scope) return 0;
 
   const needsSecrets: string[] = [];
   for (const candidate of chosen) {
-    const entry = await registry.addEntry(candidate.entry, scope.value);
+    // Credentials and tool choices first: adding the server is what starts it.
+    const id = registry.newId();
     for (const secret of candidate.secrets) {
-      if (secret.kind === "env") await registry.setEnvSecret(entry.id, secret.name, secret.value);
-      else await registry.setStaticSecret(entry.id, secret.value);
+      if (secret.kind === "env") await registry.setEnvSecret(id, secret.name, secret.value);
+      else if (secret.kind === "input") await registry.setInputSecret(id, secret.name, secret.value);
+      else if (secret.kind === "clientSecret") await registry.setClientSecret(id, secret.value);
+      else await registry.setStaticSecret(id, secret.value);
     }
-    if (candidate.missingSecrets.length) needsSecrets.push(`${candidate.name} (${candidate.missingSecrets.join(", ")})`);
+    if (candidate.tools) await registry.setToolPolicy(id, candidate.tools);
+    const missing = await askForValues(registry, id, candidate);
+    await registry.addEntry({ ...candidate.entry, id }, scope.value);
+    if (missing.length) needsSecrets.push(`${candidate.name} (${missing.join(", ")})`);
   }
-  const summary = `Imported ${chosen.length} MCP server${chosen.length === 1 ? "" : "s"}. Their tools are being discovered in the background.`;
+  const summary = `Added ${chosen.length} MCP server${chosen.length === 1 ? "" : "s"}. Their tools are being discovered in the background.`;
   const action = await vscode.window.showInformationMessage(
     needsSecrets.length ? `${summary} Still needs a value: ${needsSecrets.join("; ")}.` : summary,
     "Manage MCP Servers",

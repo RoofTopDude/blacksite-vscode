@@ -5,6 +5,7 @@ import os from "node:os";
 import {
   handleWorktreeOp,
   LocalRuntime,
+  buildCommandEnv,
   buildSanitizedProcessEnv,
   normalizeServiceOrigin,
   resolveManagedWorktreePath,
@@ -187,6 +188,25 @@ describe("test execution boundary", () => {
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
     expect(env).not.toHaveProperty("AWS_ACCESS_KEY_ID");
     expect(env).not.toHaveProperty("GITHUB_TOKEN");
+  });
+
+  it("gives the SSH agent to git on a Mac and Linux, and to nothing else", () => {
+    const source = { PATH: "/usr/bin", SSH_AUTH_SOCK: "/tmp/agent.sock", GITHUB_TOKEN: "secret" };
+    const agent = (platform: NodeJS.Platform, command: string, ...args: string[]) => buildCommandEnv(command, args, source, platform).SSH_AUTH_SOCK;
+    for (const platform of ["darwin", "linux"] as const) {
+      for (const [command, ...args] of [
+        ["git", "push"], ["/opt/homebrew/bin/git", "push"], ["gh", "pr", "create"],
+        ["bash", "-lc", "npm test && git push"], ["zsh", "-c", "git commit -m \"$(cat note)\"; git push"],
+        ["/bin/sh", "-c", "/usr/bin/git push"], ["env", "GIT_TRACE=1", "git", "push"],
+      ]) expect(agent(platform, command!, ...args), [command, ...args].join(" ")).toBe("/tmp/agent.sock");
+      for (const [command, ...args] of [
+        ["npm", "install"], ["node", "git"], ["./git", "push"], ["tools/git", "push"], ["bash", "release.sh", "git"],
+        ["bash", "-lc", "npm install"], ["bash", "-lc", "ls .git && cat .github/x digit "],
+      ]) expect(agent(platform, command!, ...args), [command, ...args].join(" ")).toBeUndefined();
+    }
+    expect(agent("win32", "git", "push")).toBeUndefined();
+    expect(buildCommandEnv("git", ["push"], source, "darwin")).not.toHaveProperty("GITHUB_TOKEN");
+    expect(buildCommandEnv("git", ["push"], { PATH: "/usr/bin" }, "darwin")).not.toHaveProperty("SSH_AUTH_SOCK");
   });
 });
 

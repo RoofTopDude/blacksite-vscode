@@ -22,7 +22,9 @@
  * function that assembles a credential-bearing McpServer, and it stamps the tool policy onto
  * every one it produces. */
 
+import * as fs from "fs";
 import * as os from "os";
+import * as path from "path";
 import * as vscode from "vscode";
 import { discoverMcpTools, type McpServer, type McpToolDescriptor, type McpToolPolicy } from "@blacksite/local-runtime";
 import {
@@ -33,9 +35,11 @@ import {
   type OAuthTokenSet,
 } from "./mcp-auth.js";
 import {
-  entryTarget, expandVariables, normalizeEntry, serializeEntry,
-  type McpServerEntry,
+  entryTarget, expandVariables, inputIds, normalizeEntry, parseEnvFile, serializeEntry,
+  type ExpansionContext, type McpServerEntry,
 } from "./mcp-config.js";
+import { looksSecret } from "./mcp-import.js";
+import { refreshPath } from "./toolchains/refresh-path.js";
 
 export type { McpAuthConfig, McpAuthMode, McpEnvVar, McpServerEntry, McpServerScope } from "./mcp-config.js";
 
@@ -44,6 +48,13 @@ const REMOVED_SERVERS_KEY = "blacksite.mcpRemovedServers";
 const POLICY_KEY = "blacksite.mcpToolPolicy";
 const CACHE_KEY = "blacksite.mcpToolCache";
 const SECRET_PREFIX = "blacksite.mcp";
+/** A tool list older than this is asked for again. Servers rarely announce that theirs changed,
+ *  so without it a tool added in an update stayed unknown until someone pressed Discover. */
+const INVENTORY_MAX_AGE_MS = 24 * 60 * 60_000;
+/** How long after a server is used its old tool list is renewed, on the connection then open. */
+const RENEW_AFTER_USE_MS = 10_000;
+/** How often, at most, PATH is read again because a server's command was not found. */
+const PATH_REFRESH_INTERVAL_MS = 60_000;
 
 // ── Configuration shapes ──────────────────────────────────────────────────────
 
@@ -169,6 +180,7 @@ export class McpRegistry implements OAuthStorage {
   private readonly _discoveryErrors = new Map<string, string>();
   private readonly _discovering = new Set<string>();
   private readonly _refreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private _pathRefresh: { at: number; changed: Promise<boolean> } | undefined;
   private _autoDiscovery = false;
   private _discoveryQueue: Promise<void> = Promise.resolve();
 
@@ -252,12 +264,17 @@ export class McpRegistry implements OAuthStorage {
     return this.listEntries().filter((entry) => entry.enabled && targetOf(entry));
   }
 
+  /** An id for a server about to be added, so that its credentials can be stored first. */
+  newId(): string {
+    return `mcp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+
   /** Add a server. "user" makes it available in every project; "workspace" only in this one. */
   async addEntry(input: Omit<McpServerEntry, "id"> & { id?: string }, scope: "user" | "workspace" = "workspace"): Promise<McpServerEntry> {
     const { scope: _ignored, pluginKey: _plugin, ...rest } = input;
     const entry: McpServerEntry = {
       ...rest,
-      id: input.id || `mcp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      id: input.id || this.newId(),
       enabled: input.enabled !== false,
     };
     await this._unremoveEntry(entry.id);
@@ -289,6 +306,8 @@ export class McpRegistry implements OAuthStorage {
       || JSON.stringify(source.env ?? null) !== JSON.stringify(next.env ?? null)
       || JSON.stringify(source.headers ?? null) !== JSON.stringify(next.headers ?? null)
       || (source.cwd ?? "") !== (next.cwd ?? "")
+      || (source.envFile ?? "") !== (next.envFile ?? "")
+      || source.startupTimeoutMs !== next.startupTimeoutMs
       || source.transportHint !== next.transportHint;
     if (destinationChanged) {
       // A server id is not a credential audience. Retargeting an entry must not send the old
@@ -423,6 +442,16 @@ export class McpRegistry implements OAuthStorage {
     const tools: Record<string, boolean> = {};
     for (const tool of this.cachedTools(serverId)) tools[tool.name] = enabled;
     policies[serverId] = { ...this.policyRecord(serverId), tools, fallback: enabled ? "allow" : "deny" };
+    await this._writePolicies(policies);
+  }
+
+  /** The tools another client was told to use, or to leave out, for a server imported from it. */
+  async setToolPolicy(serverId: string, choice: { only?: string[]; without?: string[] }): Promise<void> {
+    const policies = this._policies();
+    const tools: Record<string, boolean> = {};
+    for (const name of choice.only ?? []) tools[name] = true;
+    for (const name of choice.without ?? []) tools[name] = false;
+    policies[serverId] = { ...this.policyRecord(serverId), tools, fallback: choice.only ? "deny" : "allow" };
     await this._writePolicies(policies);
   }
 
@@ -580,13 +609,17 @@ export class McpRegistry implements OAuthStorage {
 
   /**
    * Discover every enabled server that has no inventory yet, one at a time, in the background.
+   * A remote server's old inventory is renewed too. A local one's is not, because that would start
+   * its process: it is renewed when the server is next used (see resolveForAgent).
    * Each server is tried once per window (again only after its configuration changes), so a
    * server that is down or needs a sign-in does not relaunch on every change event.
    */
   ensureDiscovered(): void {
     if (!vscode.workspace.isTrusted) return;
     for (const entry of this.enabledEntries()) {
-      if (this.cacheEntry(entry.id) || this._discoveryAttempted.has(entry.id)) continue;
+      const known = this.cacheEntry(entry.id);
+      if (known && (entry.transport === "stdio" || !this._isOld(known))) continue;
+      if (this._discoveryAttempted.has(entry.id)) continue;
       this._discoveryAttempted.add(entry.id);
       this._discoveryQueue = this._discoveryQueue
         .then(() => this.refreshInventory(entry.id))
@@ -603,15 +636,19 @@ export class McpRegistry implements OAuthStorage {
     this.ensureDiscovered();
   }
 
+  private _isOld(cache: McpToolCacheEntry): boolean {
+    return !(Date.now() - Date.parse(cache.fetchedAt) < INVENTORY_MAX_AGE_MS);
+  }
+
   /** A server said its tool list changed. Coalesced, because servers often announce several
    *  changes in a burst while starting up. */
-  private _scheduleRefresh(serverId: string): void {
+  private _scheduleRefresh(serverId: string, delayMs = 1500): void {
     const existing = this._refreshTimers.get(serverId);
     if (existing) clearTimeout(existing);
     const timer = setTimeout(() => {
       this._refreshTimers.delete(serverId);
       void this.refreshInventory(serverId).catch(() => undefined);
-    }, 1500);
+    }, delayMs);
     (timer as unknown as { unref?: () => void }).unref?.();
     this._refreshTimers.set(serverId, timer);
   }
@@ -646,12 +683,46 @@ export class McpRegistry implements OAuthStorage {
     this._onDidChange.fire();
   }
 
-  /** Remove every credential for a server — sign-out, and part of deleting the entry. */
+  /** The value for one of the entry's `${input:name}` references. */
+  async setInputSecret(serverId: string, name: string, value: string): Promise<void> {
+    await this._context.secrets.store(secretKey("input", serverId, name), value);
+    await this.clearCache(serverId);
+    this._discoveryAttempted.delete(serverId);
+    this._onDidChange.fire();
+  }
+
+  async getInputSecret(serverId: string, name: string): Promise<string | undefined> {
+    return this._context.secrets.get(secretKey("input", serverId, name));
+  }
+
+  /** The secret that goes with a pre-registered OAuth client id. An empty value removes it. */
+  async setClientSecret(serverId: string, value: string): Promise<void> {
+    if (value) await this._context.secrets.store(secretKey("clientSecret", serverId), value);
+    else await this._context.secrets.delete(secretKey("clientSecret", serverId));
+    this._onDidChange.fire();
+  }
+
+  async hasClientSecret(serverId: string): Promise<boolean> {
+    return !!(await this._context.secrets.get(secretKey("clientSecret", serverId)));
+  }
+
+  /** Forget the token or sign-in, and keep the rest of what the user set up. */
+  async signOut(serverId: string): Promise<void> {
+    await this._context.secrets.delete(secretKey("token", serverId));
+    await this._context.secrets.delete(secretKey("oauth", serverId));
+    await this._context.secrets.delete(secretKey("client", serverId));
+    await this.clearCache(serverId);
+    this._onDidChange.fire();
+  }
+
+  /** Remove every credential for a server, as when it is deleted or pointed somewhere else. */
   async clearCredentials(serverId: string): Promise<void> {
     const entry = this.getEntry(serverId);
     await this._context.secrets.delete(secretKey("token", serverId));
     await this._context.secrets.delete(secretKey("oauth", serverId));
     await this._context.secrets.delete(secretKey("client", serverId));
+    await this._context.secrets.delete(secretKey("clientSecret", serverId));
+    for (const name of entry ? inputIds(entry) : []) await this._context.secrets.delete(secretKey("input", serverId, name));
     for (const variable of entry?.env ?? []) {
       if (variable.secret) await this._context.secrets.delete(secretKey("env", serverId, variable.name));
     }
@@ -677,7 +748,11 @@ export class McpRegistry implements OAuthStorage {
   }
 
   async writeTokens(serverId: string, tokens: OAuthTokenSet): Promise<void> {
+    // A renewed token changes nothing about the server. Forgetting its tools each time took them
+    // away from the agent about once an hour, until they had been listed again.
+    const renewed = !!(await this.readTokens(serverId));
     await this._context.secrets.store(secretKey("oauth", serverId), JSON.stringify(tokens));
+    if (renewed) return;
     await this.clearCache(serverId);
     this._discoveryAttempted.delete(serverId);
     this._onDidChange.fire();
@@ -695,6 +770,10 @@ export class McpRegistry implements OAuthStorage {
 
   async writeClient(serverId: string, client: OAuthClientRegistration): Promise<void> {
     await this._context.secrets.store(secretKey("client", serverId), JSON.stringify(client));
+  }
+
+  async clearClient(serverId: string): Promise<void> {
+    await this._context.secrets.delete(secretKey("client", serverId));
   }
 
   private async _readJsonSecret<T>(key: string): Promise<T | undefined> {
@@ -716,6 +795,8 @@ export class McpRegistry implements OAuthStorage {
   async resolveForAgent(serverId: string): Promise<McpResolution> {
     const base = await this._resolve(serverId, { requireEnabled: true, audience: "agent" });
     if (!base.ok) return base;
+    const known = this.cacheEntry(serverId);
+    if (known && this._autoDiscovery && this._isOld(known) && !this._refreshTimers.has(serverId)) this._scheduleRefresh(serverId, RENEW_AFTER_USE_MS);
     return { ok: true, server: { ...base.server, toolPolicy: this.policyFor(serverId) } };
   }
 
@@ -725,8 +806,18 @@ export class McpRegistry implements OAuthStorage {
     return this._resolve(serverId, { requireEnabled: false, audience: "panel" });
   }
 
-  private _expansion(): { env: Record<string, string | undefined>; workspaceFolder?: string; userHome: string } {
-    return { env: process.env, workspaceFolder: this._roots()[0], userHome: os.homedir() };
+  private _expansion(inputs: Record<string, string> = {}): ExpansionContext {
+    return { env: process.env, workspaceFolder: this._roots()[0], userHome: os.homedir(), inputs };
+  }
+
+  /** Bring PATH up to date, in case the command was installed after VS Code started. Whether that
+   *  changed anything, and so whether starting the server again is worth a try. */
+  private _refreshPath(): Promise<boolean> {
+    if (!this._pathRefresh || Date.now() - this._pathRefresh.at > PATH_REFRESH_INTERVAL_MS) {
+      const before = process.env["PATH"];
+      this._pathRefresh = { at: Date.now(), changed: refreshPath().then(() => process.env["PATH"] !== before, () => false) };
+    }
+    return this._pathRefresh.changed;
   }
 
   private async _resolve(serverId: string, options: ResolveOptions): Promise<McpResolution> {
@@ -737,7 +828,19 @@ export class McpRegistry implements OAuthStorage {
     if (options.requireEnabled && !entry.enabled) {
       return { ok: false, reason: "disabled", message: `MCP server '${entry.name}' is disabled.` };
     }
-    const vars = this._expansion();
+    const inputs: Record<string, string> = {};
+    for (const name of inputIds(entry)) {
+      const value = await this.getInputSecret(entry.id, name);
+      if (value !== undefined) { inputs[name] = value; continue; }
+      return {
+        ok: false,
+        reason: "auth_required",
+        message: options.audience === "panel"
+          ? `No value stored yet for "${name}". Set it under Values, then try again.`
+          : `MCP server '${entry.name}' needs a value for "${name}". Open Blacksite: Manage MCP Servers and set it.`,
+      };
+    }
+    const vars = this._expansion(inputs);
     const target = expandVariables(targetOf(entry), vars).trim();
     if (!target) {
       return { ok: false, reason: "invalid", message: `MCP server '${entry.name}' has no ${entry.transport === "http" ? "URL" : "command"} configured.` };
@@ -758,7 +861,11 @@ export class McpRegistry implements OAuthStorage {
       },
       onToolsChanged: () => { this._scheduleRefresh(entry.id); },
       headers,
+      ...(entry.timeoutMs ? { timeoutMs: entry.timeoutMs } : {}),
+      ...(entry.startupTimeoutMs ? { startupTimeoutMs: entry.startupTimeoutMs } : {}),
+      ...(entry.keepAlive ? { keepAlive: true } : {}),
     };
+    const secrets = Object.values(inputs);
 
     if (entry.transport === "http") {
       const validated = validateHttpTarget(target);
@@ -772,8 +879,20 @@ export class McpRegistry implements OAuthStorage {
       // A plugin server names its own working directory (its plugin root by default).
       server.cwd = entry.cwd ? expandVariables(entry.cwd, vars) : server.roots?.[0];
       if (entry.args) server.args = entry.args.map((arg) => expandVariables(arg, vars));
-      server.env = await this._resolveEnv(entry, vars);
+      server.onCommandMissing = () => this._refreshPath();
+      let fromFile: Record<string, string> = {};
+      if (entry.envFile) {
+        const file = path.resolve(server.cwd ?? os.homedir(), expandVariables(entry.envFile, vars).replace(/^~(?=[\\/])/, os.homedir()));
+        try { fromFile = parseEnvFile(await fs.promises.readFile(file, "utf8")); } catch {
+          return { ok: false, reason: "invalid", message: `MCP server '${entry.name}': its environment file could not be read (${file}).` };
+        }
+      }
+      const env = { ...fromFile, ...await this._resolveEnv(entry, vars) };
+      if (Object.keys(env).length) server.env = env;
+      const kept = new Set((entry.env ?? []).filter((variable) => variable.secret).map((variable) => variable.name));
+      for (const [name, value] of Object.entries(env)) if (kept.has(name) || looksSecret(name)) secrets.push(value);
     }
+    if (secrets.length) server.secrets = secrets;
 
     const applied = entry.transport === "http"
       ? await this._applyAuth(entry, server, options.audience)
@@ -820,7 +939,15 @@ export class McpRegistry implements OAuthStorage {
 
     // OAuth. Refresh happens inside getAccessToken; a missing or unrenewable token means the
     // user has to consent, which the host surfaces as a prompt rather than blocking here.
-    const token = await this.oauth.getAccessToken(entry.id, server.url);
+    const config = await this.oauthConfigFor(entry);
+    let token: string | undefined;
+    try { token = await this.oauth.getAccessToken(entry.id, server.url, config); } catch (error) {
+      return {
+        ok: false,
+        reason: "invalid",
+        message: `The sign-in for MCP server '${entry.name}' could not be renewed: ${error instanceof Error ? error.message : String(error)} The sign-in is kept, so try again when the connection is back.`,
+      };
+    }
     if (!token) {
       return {
         ok: false,
@@ -831,14 +958,22 @@ export class McpRegistry implements OAuthStorage {
       };
     }
     server.apiKey = token;
+    // A server may stop accepting a token before the time it gave for it.
+    let current = token;
+    server.refreshAuth = async () => {
+      const next = await this.oauth.getAccessToken(entry.id, server.url, config, current);
+      if (next) current = next;
+      return next;
+    };
     return { ok: true, server };
   }
 
   /** The OAuth config for a server, in the shape the auth client expects. */
-  oauthConfigFor(entry: McpServerEntry): McpOAuthConfig {
+  async oauthConfigFor(entry: McpServerEntry): Promise<McpOAuthConfig> {
     return {
       scopes: entry.auth?.scopes,
       clientId: entry.auth?.clientId,
+      ...(entry.auth?.clientId ? { clientSecret: await this._context.secrets.get(secretKey("clientSecret", entry.id)) } : {}),
       redirectUri: entry.auth?.redirectUri,
     };
   }

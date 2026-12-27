@@ -3,7 +3,7 @@
   "publisher": "blacksite",
   "displayName": "Blacksite",
   "description": "AI coding assistant with deep workspace integration",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "icon": "media/extension-icon.png",
   "repository": {
     "type": "git",
@@ -156,6 +156,11 @@
       {
         "command": "blacksite.mcp.import",
         "title": "Import MCP Servers…",
+        "category": "Blacksite"
+      },
+      {
+        "command": "blacksite.mcp.addFromClipboard",
+        "title": "Add MCP Server from Clipboard",
         "category": "Blacksite"
       },
       {
@@ -928,7 +933,7 @@
               },
               "command": {
                 "type": "string",
-                "description": "stdio only: the executable, or a whole command line when args is omitted. , ,  and  are expanded."
+                "description": "stdio only: the executable, or a whole command line when args is omitted. ${env:NAME}, ${workspaceFolder}, ${userHome} and ${input:name} are expanded here, in args, cwd, envFile, url, headers and env values."
               },
               "args": {
                 "type": "array",
@@ -940,6 +945,24 @@
               "cwd": {
                 "type": "string",
                 "description": "stdio only: working directory. Defaults to the workspace folder."
+              },
+              "envFile": {
+                "type": "string",
+                "description": "stdio only: a file of NAME=value lines to add to the environment. Values in env win over it. A relative path starts at the working directory."
+              },
+              "timeoutMs": {
+                "type": "number",
+                "default": 120000,
+                "description": "How long one tool call may go without an answer or a progress report, in milliseconds."
+              },
+              "startupTimeoutMs": {
+                "type": "number",
+                "description": "How long the server may take to start and answer, in milliseconds. Defaults to 90000 for stdio and 30000 for http."
+              },
+              "keepAlive": {
+                "type": "boolean",
+                "default": false,
+                "description": "Keep the server connected while it is not in use, for one that remembers things between calls."
               },
               "url": {
                 "type": "string",

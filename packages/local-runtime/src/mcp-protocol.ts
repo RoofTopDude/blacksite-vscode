@@ -122,32 +122,37 @@ export const DEFAULT_CLIENT_IDENTITY: McpClientIdentity = {
 /**
  * `initialize` params.
  *
- * Only `roots` is advertised, and only because mcp-client genuinely answers `roots/list`
- * with the workspace directories. Claiming `sampling` or `elicitation` would be worse than
- * claiming nothing: a server that sees them will hand a tool call off to a capability we
- * would then have to decline mid-flight, whereas an unadvertised capability is simply routed
- * around before the call starts.
+ * Only what the client really does is advertised: `roots`, because mcp-client answers
+ * `roots/list` with the workspace directories, and `elicitation` when the host has a way to ask
+ * the user. Claiming `sampling` would be worse than claiming nothing: a server that sees it hands
+ * a tool call off to a capability we would then have to decline mid-flight, whereas an
+ * unadvertised capability is simply routed around before the call starts.
  */
 export function buildInitializeParams(
   client: McpClientIdentity = DEFAULT_CLIENT_IDENTITY,
   protocolVersion: string = LATEST_HANDSHAKE_PROTOCOL_VERSION,
+  elicitation = false,
 ): Record<string, unknown> {
   return {
     protocolVersion,
     capabilities: {
       roots: { listChanged: false },
+      ...(elicitation ? { elicitation: ELICITATION_CAPABILITY } : {}),
     },
     clientInfo: client,
   };
 }
 
-/** Per-request metadata required by the stateless 2026 protocol era. Blacksite deliberately
- *  advertises no optional client capabilities here: roots, sampling, and elicitation would
- *  allow a server to pause a tool call for an interaction this client does not implement. */
+/** Questions to the user, as a form or as a page to open in the browser. */
+const ELICITATION_CAPABILITY = { form: {}, url: {} };
+
+/** Per-request metadata required by the stateless 2026 protocol era. Roots and sampling are
+ *  deprecated in it and not advertised; elicitation is, when the host can ask the user. */
 export function withModernRequestMeta(
   params: unknown,
   client: McpClientIdentity = DEFAULT_CLIENT_IDENTITY,
   protocolVersion: string = LATEST_PROTOCOL_VERSION,
+  elicitation = false,
 ): Record<string, unknown> {
   const base = params && typeof params === "object" && !Array.isArray(params)
     ? params as Record<string, unknown>
@@ -161,7 +166,7 @@ export function withModernRequestMeta(
       ...existingMeta,
       "io.modelcontextprotocol/protocolVersion": protocolVersion,
       "io.modelcontextprotocol/clientInfo": client,
-      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientCapabilities": elicitation ? { elicitation: ELICITATION_CAPABILITY } : {},
     },
   };
 }
@@ -313,6 +318,8 @@ export interface SseEvent {
   event: string;
   data: string;
   id?: string;
+  /** How long the server asks the client to wait before reconnecting, in milliseconds. */
+  retry?: number;
 }
 
 /**
@@ -329,6 +336,7 @@ export class SseParser {
   private _event = "";
   private _data: string[] = [];
   private _id: string | undefined;
+  private _retry: number | undefined;
 
   /** Characters retained for an incomplete frame. This—not lifetime traffic—is the amount
    *  a long-lived event stream must bound to prevent an unframed response exhausting memory. */
@@ -376,12 +384,13 @@ export class SseParser {
     if (field === "event") this._event = value;
     else if (field === "data") this._data.push(value);
     else if (field === "id") this._id = value;
+    else if (field === "retry" && /^\d+$/.test(value)) this._retry = Number(value);
     return null;
   }
 
   private _emit(): SseEvent | null {
     if (this._data.length === 0 && !this._event) return null;
-    const event: SseEvent = { event: this._event || "message", data: this._data.join("\n"), id: this._id };
+    const event: SseEvent = { event: this._event || "message", data: this._data.join("\n"), id: this._id, ...(this._retry === undefined ? {} : { retry: this._retry }) };
     this._event = "";
     this._data = [];
     return event;

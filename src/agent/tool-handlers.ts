@@ -24,7 +24,7 @@ import { isConfirmationRequired, runtimeResultOrError } from "./tool-results.js"
 export const EDIT_WRITE_SCOPE: ApprovalScope = { category: "edit", tier: "write" };
 
 /** Runtime calls that can run long enough for their output to be worth showing as it arrives. */
-const LIVE_OUTPUT_TYPES: ReadonlySet<string> = new Set(["system.shell", "test.run", "workspace.git"]);
+const LIVE_OUTPUT_TYPES: ReadonlySet<string> = new Set(["system.shell", "test.run", "workspace.git", "mcp.call_tool"]);
 
 const fail = (error: string): Payload => ({ ok: false, error });
 const text = (value: unknown): string => String(value ?? "");

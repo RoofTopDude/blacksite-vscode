@@ -8,13 +8,13 @@ export type {
   WriteFileOptions, WriteFileResult, ExclusionOptions, SearchResultSkips, GlobResultSkips,
 } from "./file-ops.js";
 export {
-  listMcpTools, callMcpTool, discoverMcpTools, pingMcpServer, closeMcpConnections, McpAuthError, setMcpLogger,
+  listMcpTools, callMcpTool, discoverMcpTools, pingMcpServer, closeMcpConnections, McpAuthError, setMcpLogger, setMcpElicitationHandler,
   listMcpResources, readMcpResource, listMcpPrompts, getMcpPrompt,
 } from "./mcp-client.js";
 export type {
   McpServerSummary, McpToolListResult, McpToolCallResult, McpFailure, McpImage, McpLogEntry, McpLogLevel,
   McpResourceDescriptor, McpResourceTemplate, McpResourceListResult, McpResourceContent, McpResourceReadResult,
-  McpPromptDescriptor, McpPromptListResult, McpPromptMessage, McpPromptResult,
+  McpPromptDescriptor, McpPromptListResult, McpPromptMessage, McpPromptResult, McpElicitation, McpElicitationAnswer,
 } from "./mcp-client.js";
 export {
   LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, SseParser,
@@ -38,7 +38,7 @@ export {
 export { detectMissingCommand, installHintFor, describeMissingCommand } from "./missing-command.js";
 export type { InstallHint, InstallOption } from "./missing-command.js";
 export { detectFramework, runTests } from "./test-harness.js";
-export { buildSanitizedProcessEnv } from "./process-env.js";
+export { buildCommandEnv, buildSanitizedProcessEnv } from "./process-env.js";
 export { findProjectVenv, venvExecutable, venvPythonVersion, resolveProjectPythonTool, PROJECT_PYTHON_TOOLS } from "./project-interpreter.js";
 export { createWorktree, removeWorktree, listWorktrees, handleWorktreeOp, resolveManagedWorktreePath } from "./subagent-runner.js";
 export { handleGithub, handleGitlab, handleJira, handleConfluence, handleSalesforce, normalizeServiceOrigin } from "./service-tools.js";

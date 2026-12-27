@@ -79,6 +79,22 @@ const PYTHON_TOOLCHAIN: ToolSpec = {
   ],
 };
 
+const UV: ToolSpec = {
+  summary: "uv Python package and project manager (uv, uvx)",
+  docsUrl: "https://docs.astral.sh/uv/getting-started/installation/",
+  win32: [{ manager: "winget", command: "winget install astral-sh.uv" }],
+  darwin: [{ manager: "brew", command: "brew install uv" }],
+  linux: [{ manager: "script", command: "curl -LsSf https://astral.sh/uv/install.sh | sh" }],
+};
+
+const BUN: ToolSpec = {
+  summary: "Bun runtime and package manager (bun, bunx)",
+  docsUrl: "https://bun.sh/docs/installation",
+  win32: [{ manager: "winget", command: "winget install Oven-sh.Bun" }],
+  darwin: [{ manager: "brew", command: "brew install oven-sh/bun/bun" }],
+  linux: [{ manager: "script", command: "curl -fsSL https://bun.sh/install | bash" }],
+};
+
 /**
  * Tools an agent actually reaches for unprompted. Deliberately not exhaustive — an
  * unknown binary still gets the "not installed" verdict and the loop-breaking guidance,
@@ -102,13 +118,8 @@ const TOOLS: Record<string, ToolSpec> = {
     darwin: [{ manager: "brew", command: "brew install pnpm" }],
     linux: [{ manager: "npm", command: "npm install -g pnpm" }],
   },
-  bun: {
-    summary: "Bun runtime and package manager",
-    docsUrl: "https://bun.sh/docs/installation",
-    win32: [{ manager: "winget", command: "winget install Oven-sh.Bun" }],
-    darwin: [{ manager: "brew", command: "brew install oven-sh/bun/bun" }],
-    linux: [{ manager: "script", command: "curl -fsSL https://bun.sh/install | bash" }],
-  },
+  bun: BUN,
+  bunx: BUN,
   brew: {
     summary: "Homebrew package manager for macOS and Linux",
     docsUrl: "https://brew.sh",
@@ -130,13 +141,8 @@ const TOOLS: Record<string, ToolSpec> = {
   python3: PYTHON_TOOLCHAIN,
   pip: PYTHON_TOOLCHAIN,
   pip3: PYTHON_TOOLCHAIN,
-  uv: {
-    summary: "uv Python package and project manager",
-    docsUrl: "https://docs.astral.sh/uv/getting-started/installation/",
-    win32: [{ manager: "winget", command: "winget install astral-sh.uv" }],
-    darwin: [{ manager: "brew", command: "brew install uv" }],
-    linux: [{ manager: "script", command: "curl -LsSf https://astral.sh/uv/install.sh | sh" }],
-  },
+  uv: UV,
+  uvx: UV,
   cargo: {
     summary: "Rust toolchain (cargo, rustc)",
     docsUrl: "https://rustup.rs",

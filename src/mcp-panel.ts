@@ -14,8 +14,8 @@
  * credential exists. */
 
 import * as vscode from "vscode";
-import { pingMcpServer, closeMcpConnections } from "@blacksite/local-runtime";
-import { entryTarget } from "./mcp-config.js";
+import { pingMcpServer, closeMcpConnections, parseWwwAuthenticate } from "@blacksite/local-runtime";
+import { entryTarget, inputIds, splitCommandLine } from "./mcp-config.js";
 import { createWebviewNonce } from "./webview-html.js";
 import { McpOAuthError } from "./mcp-auth.js";
 import { toolIsDestructive, toolIsReadOnly, validateHttpTarget, type McpAuthMode, type McpEnvVar, type McpRegistry, type McpServerEntry } from "./mcp-registry.js";
@@ -48,6 +48,14 @@ interface ServerView {
   credential: "none" | "configured" | "missing";
   env: Array<{ name: string; secret: boolean; value?: string; hasValue: boolean }>;
   headers: Array<{ name: string; value: string }>;
+  /** Values the user has to supply for the entry's `${input:name}` references. */
+  inputs: Array<{ name: string; hasValue: boolean }>;
+  hasClientSecret: boolean;
+  cwd?: string;
+  envFile?: string;
+  timeoutSec?: number;
+  startupSec?: number;
+  keepAlive: boolean;
   fallback: "allow" | "deny";
   tools: Array<{ name: string; title?: string; description?: string; enabled: boolean; implicit: boolean; autoApproved: boolean; alwaysAllowed: boolean; readOnly: boolean; destructive: boolean }>;
   enabledCount: number;
@@ -60,6 +68,72 @@ interface ServerView {
     capabilities?: string[];
   };
   status: ConnectionStatus;
+}
+
+/** Longest limit the panel takes, in seconds: a day. */
+const MAX_LIMIT_SEC = 24 * 60 * 60;
+
+/**
+ * What changing one field of the panel changes in the entry, or a message when it cannot.
+ *
+ * One field at a time: the panel used to send them all, so renaming a server also rewrote its
+ * arguments as one command line and made it look newly configured.
+ */
+export function fieldPatch(entry: McpServerEntry, field: string, raw: string): Partial<McpServerEntry> | { problem: string } {
+  const value = raw.trim();
+  const auth = (change: Partial<NonNullable<McpServerEntry["auth"]>>): Partial<McpServerEntry> => ({ auth: { ...(entry.auth ?? { mode: "none" }), ...change } });
+  switch (field) {
+    case "name": return value ? { name: value } : { problem: "A server needs a name." };
+    case "target": {
+      if (value === entryTarget(entry)) return {};
+      if (!value) return { problem: entry.transport === "http" ? "A server needs a URL." : "A server needs a command." };
+      if (entry.transport === "stdio") {
+        const [command, ...args] = splitCommandLine(value);
+        return { command, args: args.length ? args : undefined };
+      }
+      // An address with a ${…} in it is checked when it is used, once that is filled in.
+      if (value.includes("${")) return { url: value };
+      const validated = validateHttpTarget(value);
+      return validated.ok ? { url: value } : { problem: validated.message };
+    }
+    case "transportHint": return value === "auto" || value === "http" || value === "sse" ? { transportHint: value } : {};
+    case "authMode": return value === "none" || value === "oauth" || value === "bearer" || value === "header" ? auth({ mode: value }) : {};
+    case "headerName": return auth({ headerName: value || undefined });
+    case "scopes": return auth({ scopes: value ? value.split(/[\s,]+/) : undefined });
+    case "clientId": return auth({ clientId: value || undefined });
+    case "redirectUri":
+      if (value && !/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(value)) return { problem: "The redirect URI has to be on this computer, such as http://127.0.0.1:33418/callback." };
+      return auth({ redirectUri: value || undefined });
+    case "cwd": return { cwd: value || undefined };
+    case "envFile": return { envFile: value || undefined };
+    case "timeoutSec":
+    case "startupSec": {
+      const seconds = Number(value);
+      if (value && !(seconds >= 1 && seconds <= MAX_LIMIT_SEC)) return { problem: `A time limit has to be between 1 and ${MAX_LIMIT_SEC} seconds.` };
+      const ms = value ? Math.round(seconds * 1000) : undefined;
+      return field === "timeoutSec" ? { timeoutMs: ms } : { startupTimeoutMs: ms };
+    }
+    default: return {};
+  }
+}
+
+/** The entry as other clients write it, with `<NAME>` wherever a credential belongs. */
+export function shareableConfig(entry: McpServerEntry): string {
+  const open = (value: string): string => value.replace(/\$\{input:([^}]+)\}/g, "<$1>");
+  const map = (values: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, open(value)]));
+  let config: Record<string, unknown>;
+  if (entry.transport === "stdio") {
+    // A command kept as one line is split, since other clients take the program on its own.
+    const [command, ...args] = entry.args?.length ? [entry.command ?? "", ...entry.args] : splitCommandLine(entry.command ?? "");
+    const env = Object.fromEntries((entry.env ?? []).map((variable) => [variable.name, variable.secret ? `<${variable.name}>` : open(variable.value ?? "")]));
+    config = { command: open(command ?? ""), args: args.map(open), ...(Object.keys(env).length ? { env } : {}), ...(entry.cwd ? { cwd: open(entry.cwd) } : {}) };
+  } else {
+    const headers = map(entry.headers ?? {});
+    if (entry.auth?.mode === "bearer") headers["Authorization"] = "Bearer <token>";
+    if (entry.auth?.mode === "header") headers[entry.auth.headerName || "Authorization"] = "<token>";
+    config = { type: entry.transportHint === "sse" ? "sse" : "http", url: open(entry.url ?? ""), ...(Object.keys(headers).length ? { headers } : {}) };
+  }
+  return JSON.stringify({ mcpServers: { [entry.name]: config } }, null, 2);
 }
 
 export class McpPanel {
@@ -141,6 +215,13 @@ export class McpPanel {
         // Secret env values stay on the host: the webview learns only that one is set.
         env: await this._envView(entry),
         headers: Object.entries(entry.headers ?? {}).map(([name, value]) => ({ name, value })),
+        inputs: await Promise.all(inputIds(entry).map(async (name) => ({ name, hasValue: (await this._registry.getInputSecret(entry.id, name)) !== undefined }))),
+        hasClientSecret: await this._registry.hasClientSecret(entry.id),
+        cwd: entry.cwd,
+        envFile: entry.envFile,
+        timeoutSec: entry.timeoutMs ? entry.timeoutMs / 1000 : undefined,
+        startupSec: entry.startupTimeoutMs ? entry.startupTimeoutMs / 1000 : undefined,
+        keepAlive: !!entry.keepAlive,
         fallback: this._registry.policyRecord(entry.id).fallback,
         tools: tools.map((tool) => ({
           name: tool.name,
@@ -224,15 +305,14 @@ export class McpPanel {
         break;
 
       case "update_server": {
-        const patch = this._entryPatch(p);
-        if (p["transport"] !== "stdio" && typeof patch.url === "string") {
-          const validated = validateHttpTarget(patch.url);
-          if (!validated.ok) {
-            this._setStatus(id, { state: "error", message: validated.message });
-            return;
-          }
-          patch.url = validated.url;
+        const entry = this._registry.getEntry(id);
+        if (!entry) return;
+        const patch = fieldPatch(entry, String(p["field"] ?? ""), String(p["value"] ?? ""));
+        if ("problem" in patch) {
+          this._setStatus(id, { state: "error", message: patch.problem });
+          return;
         }
+        if (!Object.keys(patch).length) return;
         await this._registry.updateEntry(id, patch);
         this._status.set(id, { state: "idle", message: "Settings saved." });
         await this._sync();
@@ -279,6 +359,37 @@ export class McpPanel {
         await this._registry.setToolAutoApprove(id, String(p["tool"] ?? ""), p["enabled"] === true);
         break;
 
+      case "set_keep_alive":
+        await this._registry.updateEntry(id, { keepAlive: p["enabled"] === true ? true : undefined });
+        break;
+
+      case "copy_config": {
+        const entry = this._registry.getEntry(id);
+        if (!entry) return;
+        await vscode.env.clipboard.writeText(shareableConfig(entry));
+        this._setStatus(id, { state: "ok", message: "Config copied. Credentials are left out." });
+        break;
+      }
+
+      case "set_input": {
+        const name = String(p["name"] ?? "");
+        const value = await this._askSecret(name, `Value for ${name}`);
+        if (value === undefined) return;
+        await this._registry.setInputSecret(id, name, value);
+        break;
+      }
+
+      case "set_client_secret": {
+        const value = await this._askSecret(this._registry.getEntry(id)?.name ?? id, "Client secret that goes with the client ID. Leave empty to remove it");
+        if (value === undefined) return;
+        await this._registry.setClientSecret(id, value.trim());
+        break;
+      }
+
+      case "clipboard":
+        await vscode.commands.executeCommand("blacksite.mcp.addFromClipboard");
+        break;
+
       case "import":
         await vscode.commands.executeCommand("blacksite.mcp.import");
         break;
@@ -312,7 +423,7 @@ export class McpPanel {
         break;
 
       case "clear_secret":
-        await this._registry.clearCredentials(id);
+        await this._registry.signOut(id);
         void vscode.window.showInformationMessage("Blacksite: stored MCP credentials cleared.");
         break;
 
@@ -335,12 +446,7 @@ export class McpPanel {
 
       case "set_env_secret": {
         const name = String(p["name"] ?? "");
-        const value = await vscode.window.showInputBox({
-          title: `Blacksite — ${name}`,
-          prompt: `Value for ${name}. Stored in VS Code SecretStorage; it is never written to settings.`,
-          password: true,
-          ignoreFocusOut: true,
-        });
+        const value = await this._askSecret(name, `Value for ${name}`);
         if (value === undefined) return;
         await this._registry.setEnvSecret(id, name, value);
         break;
@@ -368,29 +474,13 @@ export class McpPanel {
     }
   }
 
-  private _entryPatch(p: Record<string, unknown>): Partial<McpServerEntry> {
-    const patch: Partial<McpServerEntry> = {};
-    if (typeof p["name"] === "string" && p["name"].trim()) patch.name = p["name"].trim();
-    if (typeof p["target"] === "string") {
-      const target = p["target"].trim();
-      // The field shows the command with its arguments, so an edit is stored as one command
-      // line again; keeping the old argument vector as well would pass the arguments twice.
-      if (p["transport"] === "stdio") { patch.command = target; patch.args = undefined; }
-      else patch.url = target;
-    }
-    if (p["transportHint"] === "auto" || p["transportHint"] === "http" || p["transportHint"] === "sse") {
-      patch.transportHint = p["transportHint"];
-    }
-    if (typeof p["authMode"] === "string") {
-      patch.auth = {
-        mode: p["authMode"] as McpAuthMode,
-        headerName: typeof p["headerName"] === "string" && p["headerName"].trim() ? p["headerName"].trim() : undefined,
-        scopes: typeof p["scopes"] === "string" && p["scopes"].trim() ? p["scopes"].trim().split(/[\s,]+/) : undefined,
-        clientId: typeof p["clientId"] === "string" && p["clientId"].trim() ? p["clientId"].trim() : undefined,
-        redirectUri: typeof p["redirectUri"] === "string" && p["redirectUri"].trim() ? p["redirectUri"].trim() : undefined,
-      };
-    }
-    return patch;
+  private async _askSecret(title: string, prompt: string): Promise<string | undefined> {
+    return vscode.window.showInputBox({
+      title: `Blacksite — ${title}`,
+      prompt: `${prompt}. Stored in VS Code SecretStorage; it is never written to settings.`,
+      password: true,
+      ignoreFocusOut: true,
+    });
   }
 
   private async _addServer(p: Record<string, unknown>): Promise<void> {
@@ -405,10 +495,12 @@ export class McpPanel {
         return;
       }
     }
+    const [command, ...args] = transport === "stdio" ? splitCommandLine(target) : [];
     const entry = await this._registry.addEntry({
       name,
       transport,
-      command: transport === "stdio" ? target : undefined,
+      command,
+      args: args.length ? args : undefined,
       url: transport === "http" ? target : undefined,
       enabled: true,
       auth: { mode: transport === "http" ? ((p["authMode"] as McpAuthMode) ?? "none") : "none" },
@@ -429,12 +521,7 @@ export class McpPanel {
     const env = [...(entry.env ?? []).filter((v) => v.name !== name), variable];
     await this._registry.updateEntry(serverId, { env });
     if (secret) {
-      const value = await vscode.window.showInputBox({
-        title: `Blacksite — ${name}`,
-        prompt: `Value for ${name}. Stored in VS Code SecretStorage; it is never written to settings.`,
-        password: true,
-        ignoreFocusOut: true,
-      });
+      const value = await this._askSecret(name, `Value for ${name}`);
       if (value !== undefined) await this._registry.setEnvSecret(serverId, name, value);
     }
   }
@@ -475,14 +562,16 @@ export class McpPanel {
       // The 401 challenge is the authoritative pointer to this server's metadata, so ask for
       // it first; discovery falls back to well-known probing when there is none.
       const probe = await pingMcpServer({ id: serverId, url: entry.url, transport: entry.transportHint ?? "auto" });
-      const resourceMetadataUrl = !probe.ok ? probe.authChallenge?.resourceMetadataUrl : undefined;
+      const challenge = !probe.ok ? probe.authChallenge : undefined;
+      const scope = parseWwwAuthenticate(challenge?.wwwAuthenticate).find((item) => item.scheme === "bearer")?.params["scope"];
 
       await this._registry.oauth.authorize({
         serverId,
         serverName: entry.name,
         endpoint: entry.url,
-        config: this._registry.oauthConfigFor(entry),
-        resourceMetadataUrl,
+        config: await this._registry.oauthConfigFor(entry),
+        resourceMetadataUrl: challenge?.resourceMetadataUrl,
+        ...(scope ? { challengeScopes: scope.split(/\s+/).filter(Boolean) } : {}),
       });
       this._setStatus(serverId, { state: "ok", message: "Authorized." });
       void vscode.window.showInformationMessage(`Blacksite: authorized ${entry.name}.`);
@@ -666,7 +755,8 @@ input::placeholder { color: var(--muted); }
   <div class="page-title">MCP Servers</div>
   <div class="page-sub">Connect Model Context Protocol servers, then choose exactly which of their tools the agent may use. A tool switched off is removed from the catalog the agent sees — it is not told the tool exists. Servers added for all projects appear in every folder you open.</div>
   <div class="header-actions">
-    <button class="btn ghost" id="import" type="button" title="Find servers already set up in VS Code, Claude Code, Claude Desktop, Cursor or Windsurf, and add the ones you pick">Import…</button>
+    <button class="btn ghost" id="import" type="button" title="Find servers already set up in VS Code, Claude Code, Claude Desktop, Cursor, Codex, Gemini CLI and other apps, and add the ones you pick">Import…</button>
+    <button class="btn ghost" id="clipboard" type="button" title="Copy a server's config, install link, URL or command from its documentation, then press this">Add from clipboard</button>
     <button class="btn ghost" id="show-logs" type="button" title="Connections, server output and every tool call, in the Blacksite MCP output">Log</button>
   </div>
 </div>
@@ -703,6 +793,7 @@ input::placeholder { color: var(--muted); }
 const vscode = acquireVsCodeApi();
 let servers = [];
 const open = new Set();
+const advanced = new Set();
 const filters = new Map();
 
 const esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -787,9 +878,11 @@ function renderAuth(s) {
   const buttons = s.authMode === 'oauth'
     ? '<button class="btn ghost" type="button" data-action="sign_in" data-id="' + esc(s.id) + '">' + (s.credential === 'configured' ? 'Re-authorize' : 'Sign in') + '</button>'
     : '<button class="btn ghost" type="button" data-action="set_secret" data-id="' + esc(s.id) + '">' + (s.credential === 'configured' ? 'Replace token' : 'Set token') + '</button>';
+  const secret = s.authMode === 'oauth' && s.clientId
+    ? '<button class="btn ghost" type="button" data-action="client_secret" data-id="' + esc(s.id) + '" title="Only for a client ID that came with a secret">' + (s.hasClientSecret ? 'Replace client secret' : 'Set client secret') + '</button>' : '';
   const clear = s.credential === 'configured'
     ? '<button class="btn ghost danger" type="button" data-action="clear_secret" data-id="' + esc(s.id) + '">Sign out</button>' : '';
-  return '<div class="sec"><div class="sec-title">Authentication<span class="spacer"></span>' + buttons + clear + '</div>' +
+  return '<div class="sec"><div class="sec-title">Authentication<span class="spacer"></span>' + secret + buttons + clear + '</div>' +
     (rows.length ? '<div class="grid">' + rows.join('') + '</div>' : '') + '</div>';
 }
 
@@ -824,6 +917,35 @@ function renderHeaders(s) {
       '<input class="mono" placeholder="value" data-hdr-value="' + esc(s.id) + '">' +
       '<button class="btn ghost" type="button" data-action="add_header" data-id="' + esc(s.id) + '">Add</button>' +
     '</div><div class="hint">For non-secret values only — put credentials in Authentication above.</div></div>';
+}
+
+function renderInputs(s) {
+  if (!s.inputs.length) return '';
+  return '<div class="sec"><div class="sec-title">Values</div>' + s.inputs.map((v) =>
+    '<div class="kvline">' +
+      '<span class="kv-name">' + esc(v.name) + '</span>' +
+      '<span class="kv-val">' + (v.hasValue ? '•••••••• stored' : 'not set') + '</span>' +
+      '<button class="btn ghost" type="button" data-action="set_input" data-id="' + esc(s.id) + '" data-name="' + esc(v.name) + '">Set</button>' +
+    '</div>').join('') + '<div class="hint">Filled in where the settings above say \${input:name}. Kept in SecretStorage.</div></div>';
+}
+
+function renderAdvanced(s) {
+  const isOpen = advanced.has(s.id);
+  const field = (name, label, value, placeholder, title, number) =>
+    '<label class="k">' + label + '</label><input ' + (number ? 'type="number" min="1" ' : '') + 'class="mono" data-field="' + name + '" data-id="' + esc(s.id) + '" value="' + esc(value ?? '') + '" placeholder="' + placeholder + '" title="' + title + '">';
+  return '<div class="sec"><div class="sec-title">Advanced<span class="spacer"></span>' +
+    '<button class="btn ghost" type="button" data-action="advanced" data-id="' + esc(s.id) + '" aria-expanded="' + isOpen + '">' + (isOpen ? 'Hide' : 'Show') + '</button></div>' +
+    (!isOpen ? '' : '<div class="grid">' +
+      (s.transport === 'stdio'
+        ? field('cwd', 'Working directory', s.cwd, '(this project)', 'Where the server is started') +
+          field('envFile', 'Environment file', s.envFile, '.env', 'A file of NAME=value lines. Variables set above win over it.')
+        : '') +
+      field('timeoutSec', 'Call limit (seconds)', s.timeoutSec, '120', 'How long one tool call may go without an answer or a progress report', true) +
+      field('startupSec', 'Start limit (seconds)', s.startupSec, s.transport === 'stdio' ? '90' : '30', 'How long the server may take to start and answer', true) +
+      '</div><div class="inline-switch" style="margin-top:10px">' +
+        '<button class="sw ' + (s.keepAlive ? 'on' : '') + '" type="button" data-action="keep_alive" data-id="' + esc(s.id) + '" data-enabled="' + (s.keepAlive ? '1' : '0') + '" title="Otherwise it is closed after 30 minutes without a call, and started again when needed"></button>' +
+        '<span>Keep connected while idle, for a server that remembers things between calls</span></div>') +
+    '</div>';
 }
 
 function renderInventoryLine(s) {
@@ -872,6 +994,7 @@ function render() {
           '<button class="btn ghost" type="button" data-action="test" data-id="' + esc(s.id) + '">Test connection</button>' +
           '<button class="btn ghost" type="button" data-action="refresh" data-id="' + esc(s.id) + '">Discover tools</button>' +
           scopeButton(s) +
+          '<button class="btn ghost" type="button" data-action="copy" data-id="' + esc(s.id) + '" title="Copy this server as JSON for another app or a colleague. Credentials are left out.">Copy config</button>' +
           '<button class="btn ghost danger" type="button" data-action="remove" data-id="' + esc(s.id) + '">Remove</button>' +
         '</div>' +
         renderInventoryLine(s) +
@@ -891,6 +1014,8 @@ function render() {
         renderAuth(s) +
         renderEnv(s) +
         renderHeaders(s) +
+        renderInputs(s) +
+        renderAdvanced(s) +
         '<div class="sec">' +
           '<div class="sec-title">Tools the agent may use<span class="spacer"></span>' +
             '<button class="btn ghost" type="button" data-action="all_on" data-id="' + esc(s.id) + '">Enable all</button>' +
@@ -921,18 +1046,7 @@ function commitField(input) {
   if (!s) return;
   const field = input.dataset.field;
   if (field === 'fallback') { post('set_fallback', { id, fallback: input.value }); return; }
-  post('update_server', {
-    id,
-    transport: s.transport,
-    name: field === 'name' ? input.value : s.name,
-    target: field === 'target' ? input.value : s.target,
-    transportHint: field === 'transportHint' ? input.value : s.transportHint,
-    authMode: field === 'authMode' ? input.value : s.authMode,
-    headerName: field === 'headerName' ? input.value : s.headerName,
-    scopes: field === 'scopes' ? input.value : s.scopes,
-    clientId: field === 'clientId' ? input.value : s.clientId,
-    redirectUri: field === 'redirectUri' ? input.value : s.redirectUri,
-  });
+  post('update_server', { id, field, value: input.value });
 }
 
 document.getElementById('list').addEventListener('click', (e) => {
@@ -952,6 +1066,14 @@ document.getElementById('list').addEventListener('click', (e) => {
     case 'tool':    post('set_tool', { id, tool: el.dataset.tool, enabled: el.dataset.enabled !== '1' }); break;
     case 'tool_auto': post('set_tool_auto', { id, tool: el.dataset.tool, enabled: el.dataset.enabled !== '1' }); break;
     case 'auto_ro': post('set_read_only_auto', { id, enabled: el.dataset.enabled !== '1' }); break;
+    case 'advanced':
+      if (advanced.has(id)) advanced.delete(id); else advanced.add(id);
+      render();
+      break;
+    case 'keep_alive': post('set_keep_alive', { id, enabled: el.dataset.enabled !== '1' }); break;
+    case 'copy':    post('copy_config', { id }); break;
+    case 'set_input': post('set_input', { id, name: el.dataset.name }); break;
+    case 'client_secret': post('set_client_secret', { id }); break;
     case 'scope':   post('set_scope', { id, scope: el.dataset.scope }); break;
     case 'all_on':  post('set_all_tools', { id, enabled: true }); break;
     case 'all_off': post('set_all_tools', { id, enabled: false }); break;
@@ -1018,6 +1140,7 @@ document.getElementById('add-server').addEventListener('click', () => {
 });
 
 document.getElementById('import').addEventListener('click', () => post('import', {}));
+document.getElementById('clipboard').addEventListener('click', () => post('clipboard', {}));
 document.getElementById('show-logs').addEventListener('click', () => post('show_logs', {}));
 
 window.addEventListener('message', (e) => {

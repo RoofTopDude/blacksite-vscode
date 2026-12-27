@@ -2386,6 +2386,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private async _resolveMcpServer(serverId: string): Promise<McpServerResolution> {
     const resolution = await this._mcp.resolveForAgent(serverId);
     if (resolution.ok) {
+      resolution.server.onAuthRequired = () => {
+        const name = resolution.server.label ?? serverId;
+        this._promptMcpSignIn(serverId, `The MCP server '${name}' refused its credentials. Sign in again, or replace its token, in Blacksite: Manage MCP Servers.`);
+      };
       return {
         ok: true,
         server: resolution.server,

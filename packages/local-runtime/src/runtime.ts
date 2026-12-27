@@ -1,13 +1,14 @@
 import os from "os";
 import fs from "fs";
 import path from "path";
+import { buildCommandEnv } from "./process-env.js";
 import { confirmationReply, handleShell, prepareShell, ProcessManager, buildEnv, type OutputListener } from "./shell.js";
 import {
   listDirectory, readFile, writeFile, deletePath, createDirectory, copyPath,
   type ReadAccess, type SearchOutputMode,
 } from "./file-ops.js";
 import { handleGitOp } from "./git.js";
-import { listMcpTools, callMcpTool, listMcpResources, readMcpResource } from "./mcp-client.js";
+import { listMcpTools, callMcpTool, listMcpResources, readMcpResource, maskSecrets } from "./mcp-client.js";
 import { isToolAllowed, unknownToolError } from "./mcp-protocol.js";
 import {
   buildDescription, inspectCommand, resolveCommandForSpawn, resolveShellConfirmation, validateArgs,
@@ -34,7 +35,7 @@ function describeMcpTarget(server: McpServer, action: string): string {
     try { origin = new URL(server.url).origin; } catch { /* keep the raw string */ }
     return `Connect to the configured MCP server at ${origin} and ${action}`;
   }
-  return `Launch the configured local MCP process \`${server.url}\` and ${action}`;
+  return `Launch the configured local MCP process \`${maskSecrets(server.url, server.secrets)}\` and ${action}`;
 }
 
 /** How much an outcome holds a command back, for picking the strictest of several readings. */
@@ -381,7 +382,7 @@ export class LocalRuntime {
 
         // ── Git ────────────────────────────────────────────────────────────────
         case "workspace.git":
-          result = await handleGitOp(this.workspaceRoot, payload, buildEnv(), signal, hooks?.onOutput, this.policy);
+          result = await handleGitOp(this.workspaceRoot, payload, buildCommandEnv("git"), signal, hooks?.onOutput, this.policy);
           break;
 
         // ── MCP ────────────────────────────────────────────────────────────────
@@ -420,7 +421,7 @@ export class LocalRuntime {
           const toolArgs = (payload["args"] && typeof payload["args"] === "object"
             ? payload["args"]
             : {}) as Record<string, unknown>;
-          result = await callMcpTool(server, toolName, toolArgs, signal);
+          result = await callMcpTool(server, toolName, toolArgs, signal, hooks?.onOutput && ((text) => hooks.onOutput?.("stdout", `${text}\n`)));
           break;
         }
         case "mcp.list_resources": {

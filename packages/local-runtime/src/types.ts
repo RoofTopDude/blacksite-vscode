@@ -178,8 +178,20 @@ export interface McpServer {
   args?: string[];
   /** Workspace directories reported to the server when it asks for `roots/list`. */
   roots?: string[];
-  /** Per-request timeout override in milliseconds. */
+  /** How long one tool call may go without an answer or a progress report, in milliseconds. */
   timeoutMs?: number;
+  /** How long the server may take to start and answer the first request, in milliseconds. */
+  startupTimeoutMs?: number;
+  /** Never close the connection for being idle: for a server that keeps state between calls. */
+  keepAlive?: boolean;
+  /** Values that must not appear in the log or in an error, such as a secret in an argument. */
+  secrets?: string[];
+  /** Get a new access token after the server refused the current one. */
+  refreshAuth?: () => Promise<string | undefined>;
+  /** The server refused the credentials and no new ones could be had: a person has to sign in. */
+  onAuthRequired?: () => void;
+  /** The command was not found. True when the host has since updated its PATH, so a retry may work. */
+  onCommandMissing?: () => Promise<boolean>;
   /** Host identity advertised to the MCP server. Supplied by the extension so release
    *  versions do not get frozen inside the runtime package. */
   client?: { name: string; version: string; title?: string };

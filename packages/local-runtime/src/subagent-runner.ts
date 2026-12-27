@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { buildSanitizedProcessEnv } from "./process-env.js";
+import { buildCommandEnv } from "./process-env.js";
 import { runShellCommand } from "./run-process.js";
 
 export interface WorktreeInfo {
@@ -15,7 +15,7 @@ const WORKTREE_DIR = ".blacksite/worktrees";
 const CHECKOUT_TIMEOUT_MS = 5 * 60_000;
 
 async function git(cwd: string, args: string[], timeoutMs = 30_000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  const result = await runShellCommand({ command: "git", args, shell: false }, cwd, timeoutMs, undefined, buildSanitizedProcessEnv(), undefined, { stdout: 1024 * 1024 });
+  const result = await runShellCommand({ command: "git", args, shell: false }, cwd, timeoutMs, undefined, buildCommandEnv("git"), undefined, { stdout: 1024 * 1024 });
   return { ok: result.exitCode === 0 && !result.timedOut, stdout: result.stdout, stderr: result.timedOut ? `git ${args.slice(0, 2).join(" ")} timed out` : result.stderr.trim() };
 }
 
