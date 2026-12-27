@@ -107,7 +107,7 @@ try {
   const client = new Client({ name: "map-cli-smoke", version: "0" });
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", ws, "--inline"], stderr: "inherit" }));
   const { tools } = await client.listTools();
-  check("mcp: lists the tools", tools.length === 9 && tools.some((tool) => tool.name === "impact"), tools.map((tool) => tool.name).join(", "));
+  check("mcp: lists the tools", tools.length === 10 && tools.some((tool) => tool.name === "impact"), tools.map((tool) => tool.name).join(", "));
   const call = await client.callTool({ name: "impact", arguments: { path: "src/c.ts" } });
   const impactPayload = JSON.parse(call.content[0].text);
   check("mcp: impact", call.isError === false && impactPayload.reachedCount === 2, `reached ${impactPayload.reachedCount ?? impactPayload.code}`);
