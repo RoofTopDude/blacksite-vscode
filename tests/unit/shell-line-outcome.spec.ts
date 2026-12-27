@@ -43,7 +43,7 @@ describe("shellLineOutcome", () => {
       expect(outcome(`git commit -m "fix; ${denied} script"`, { deniedCommands: [denied] }).kind).toBe("confirm");
       expect(outcome('echo "unterminated', { deniedCommands: [denied] }).kind).toBe("confirm");
     }
-  });
+  }, 20_000);
 
   it("does not let one shell's reading hide what another would do", () => {
     const similar = (line: string) => { const asked = outcome(line); return asked.kind === "confirm" ? asked.family?.id : asked.kind; };

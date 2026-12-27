@@ -104,6 +104,19 @@ async function difference(card: Buffer, drawn: string): Promise<number> {
   }, [`data:image/png;base64,${card.toString("base64")}`, drawn]);
 }
 const onCard = (): Promise<Buffer> => page.locator("iframe").last().screenshot();
+/** The card once it has drawn something else than `before` and come to rest. However long that
+ *  takes: without a graphics card one picture of a scene can take seconds. */
+async function redrawn(before: Buffer): Promise<Buffer> {
+  const url = (picture: Buffer): string => `data:image/png;base64,${picture.toString("base64")}`;
+  let last = before;
+  await expect.poll(async () => {
+    const now = await onCard();
+    const settled = await difference(before, url(now)) > 0.01 && await difference(last, url(now)) < 0.002;
+    last = now;
+    return settled;
+  }, { timeout: 20_000, interval: 200 }).toBe(true);
+  return last;
+}
 /** The host's picture, from the numbers alone. */
 async function drawnAgain(content: string, direction: PreviewDirection | undefined, at: number): Promise<string> {
   const drawn = await renderPreview(runner, { type: "script", content, direction, moments: [at], width: 640 }, { workspaceRoot: workspace });
@@ -179,8 +192,7 @@ describe("a scene on a card, set by hand", () => {
     await shot("hands-taken");
     await page.getByRole("radio", { name: /Slow/, checked: true }).waitFor();
     await page.getByRole("button", { name: "Done", exact: true }).click();
-    await page.waitForTimeout(200);
-    const left = await onCard();
+    const left = await redrawn(before);
     save("hands-card.png", left);
     const answer = await answered(id, question);
     expect(answer).toMatchObject({ keys: ["a"], directions: [{ key: "a", direction: { cameras: [{ shot: "Reveal", from: { at: [expect.any(Number), expect.any(Number), expect.any(Number)] } }] } }] });
@@ -214,9 +226,9 @@ describe("a scene on a card, set by hand", () => {
     await page.getByRole("slider", { name: "turn" }).fill("35");
     await shot("hands-sliders");
     await page.keyboard.press("Escape");
+    const atEnd = await onCard();
     await position("Slow").fill("4");
-    await page.waitForTimeout(400);
-    const left = await onCard();
+    const left = await redrawn(atEnd);
     save("hands-film-card.png", left);
     const answer = await answered(id, question);
     const { direction } = answer.directions![0]!;

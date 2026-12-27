@@ -47,7 +47,7 @@ const note = { sessionId: "s" };
 
 afterEach(() => {
   for (const engine of engines.splice(0)) engine.dispose();
-  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe("one project in detail", () => {

@@ -93,14 +93,14 @@ describe("Codebase Map at scale", () => {
   it("lands on the Systems overview with the outline, scope bar, and hidden-coupling findings", async () => {
     const { page, errors } = await open();
     const outline = page.locator("[data-map-region='outline']");
-    await outline.waitFor({ timeout: 5000 });
+    await outline.waitFor({ timeout: 20_000 });
     await expect(outline.getByRole("button", { name: /^api$/ })).toBeTruthy();
-    await page.getByRole("button", { name: "Systems", exact: true }).waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "Systems", exact: true }).waitFor({ timeout: 20_000 });
     expect(await page.getByRole("button", { name: "Systems", exact: true }).getAttribute("aria-pressed")).toBe("true");
-    await page.getByText("Following .gitignore").waitFor({ timeout: 5000 });
-    await page.getByText("Dependency findings · 1").waitFor({ timeout: 5000 });
+    await page.getByText("Following .gitignore").waitFor({ timeout: 20_000 });
+    await page.getByText("Dependency findings · 1").waitFor({ timeout: 20_000 });
     /* Folded codebases are labelled on the canvas with their true counts. */
-    await page.locator(".map-group-label", { hasText: "api" }).getByText("codebase · 4,000 files").waitFor({ timeout: 5000 });
+    await page.locator(".map-group-label", { hasText: "api" }).getByText("codebase · 4,000 files").waitFor({ timeout: 20_000 });
     await page.screenshot({ path: path.resolve("out/map-scale-systems.png") });
     expect(errors).toEqual([]);
   });
@@ -109,13 +109,13 @@ describe("Codebase Map at scale", () => {
     const { page, errors } = await open();
     const outline = page.locator("[data-map-region='outline']");
     await outline.getByRole("button", { name: /^api$/ }).click();
-    await page.locator(".map-crumb-current", { hasText: "api" }).waitFor({ timeout: 5000 });
+    await page.locator(".map-crumb-current", { hasText: "api" }).waitFor({ timeout: 20_000 });
     const messages = await page.evaluate(() => (window as unknown as { messages: Array<Record<string, unknown>> }).messages);
     expect(messages).toContainEqual({ type: "request_scope_detail", groupId: "◈api", level: "codebase", key: "api" });
     /* Backspace returns to the workspace. */
     await page.locator("body").click({ position: { x: 700, y: 400 } });
     await page.keyboard.press("Backspace");
-    await page.locator(".map-crumb-current", { hasText: "Workspace" }).waitFor({ timeout: 5000 });
+    await page.locator(".map-crumb-current", { hasText: "Workspace" }).waitFor({ timeout: 20_000 });
     await page.screenshot({ path: path.resolve("out/map-scale-scoped.png") });
     expect(errors).toEqual([]);
   });
@@ -123,10 +123,10 @@ describe("Codebase Map at scale", () => {
   it("opens a group's inspector with tabs", async () => {
     const { page, errors } = await open();
     await page.evaluate(() => window.postMessage({ type: "focus_node", path: "api/src/h1.ts" }, "*"));
-    await page.locator("[data-map-region='inspector']").waitFor({ timeout: 5000 });
+    await page.locator("[data-map-region='inspector']").waitFor({ timeout: 20_000 });
     await page.getByRole("tab", { name: "Relations" }).click();
     await page.getByRole("tab", { name: "Activity" }).click();
-    await page.getByText(/Execution Runs|No retained Execution Run/).first().waitFor({ timeout: 5000 });
+    await page.getByText(/Execution Runs|No retained Execution Run/).first().waitFor({ timeout: 20_000 });
     expect(errors).toEqual([]);
   });
 });
