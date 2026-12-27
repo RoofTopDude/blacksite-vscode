@@ -45,9 +45,11 @@ async function open(roots: string | string[], declarationsFile: string): Promise
 const declarationsFile = () => path.join(folder({}), "projects.json");
 const note = { sessionId: "s" };
 
-afterEach(() => {
+afterEach(async () => {
   for (const engine of engines.splice(0)) engine.dispose();
-  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
+  /* Not rmSync: a read that was under way when the engine closed keeps its folder open on Windows
+     until this process gets to finish it, which a blocking retry never lets it do. */
+  for (const dir of made.splice(0)) await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10 });
 });
 
 describe("one project in detail", () => {
