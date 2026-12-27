@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "e0983f61d3af0bc7",
+    "bodySha256": "5f018f36a8214bac",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -107,10 +107,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "050595b65e7e7643"
+        "sha256": "3f3a0dc04c8532fb"
       },
       "stream": true,
       "thinking": {
@@ -129,7 +131,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "7b1ff88b31ca1c7f",
+    "bodySha256": "db446b86dd9ce10e",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -260,10 +262,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "050595b65e7e7643"
+        "sha256": "3f3a0dc04c8532fb"
       },
       "stream": true,
       "thinking": {

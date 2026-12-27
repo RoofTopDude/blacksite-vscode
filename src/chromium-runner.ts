@@ -41,6 +41,8 @@ export interface DocumentRequest {
   height: number;
   /** Stop the document's clock before it loads, so time only passes when `advance` says so. */
   holdClock?: boolean;
+  /** Screen pixels for each pixel of the page, for pictures that will be shown large. Default 1. */
+  sharpness?: number;
 }
 
 /** One isolated document, as the host drives it. */
@@ -52,6 +54,8 @@ export interface DocumentPage {
   /** All of it, or one part of it in pixels. */
   screenshot(options?: { type?: "png" | "jpeg"; quality?: number; clip?: { x: number; y: number; width: number; height: number } }): Promise<Buffer>;
   resize(width: number, height: number): Promise<void>;
+  /** The document printed to a PDF, with pages of this size. */
+  pdf(options: { width: number; height: number }): Promise<Buffer>;
   /** Let this much of a held clock pass, animations included. */
   advance(milliseconds: number): Promise<void>;
   wait(milliseconds: number): Promise<void>;
@@ -1473,7 +1477,7 @@ export class ChromiumRunner implements BrowserRunner {
       const browser = await this._acquireRenderBrowser();
       context = await browser.newContext({
         viewport: { width: request.width, height: request.height },
-        deviceScaleFactor: 1,
+        deviceScaleFactor: request.sharpness ?? 1,
         acceptDownloads: false,
         serviceWorkers: "block",
       });
@@ -1611,6 +1615,11 @@ class IsolatedDocument implements DocumentPage {
   async resize(width: number, height: number): Promise<void> {
     this.check();
     await this.page.setViewportSize({ width, height });
+  }
+
+  async pdf({ width, height }: { width: number; height: number }): Promise<Buffer> {
+    this.check();
+    return this.page.pdf({ width: `${width}px`, height: `${height}px`, printBackground: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } });
   }
 
   async advance(milliseconds: number): Promise<void> {

@@ -31,6 +31,8 @@ export interface DiagramInk {
   grid: string;
   /** Axis lines and baselines. */
   axis: string;
+  /** The colour of a chart that has one series, where a deck has a colour of its own. */
+  accent?: string;
 }
 
 export const INK: Record<DiagramTheme, DiagramInk> = {
@@ -281,6 +283,17 @@ function chartVariables(theme: DiagramTheme): Record<string, unknown> {
 /** Every theme variable Mermaid is given, for `themeVariables` in `mermaid.initialize`. */
 export function mermaidThemeVariables(theme: DiagramTheme): Record<string, unknown> {
   return { ...BASE_VARIABLES[theme], ...chartVariables(theme) };
+}
+
+/** The same diagram in the colours of a deck: its accent on its page, without the glow the panel's own look has. */
+export function mermaidInk(ink: DiagramInk & { accent: string }): Record<string, unknown> {
+  const { surface, text, secondary, muted, grid, axis, accent } = ink;
+  const quiet = mix(text, surface, 0.04);
+  return {
+    background: surface, mainBkg: mix(accent, surface, 0.1), primaryColor: mix(accent, surface, 0.1), primaryBorderColor: mix(accent, surface, 0.7), nodeBorder: mix(accent, surface, 0.7), primaryTextColor: text,
+    secondaryColor: mix(text, surface, 0.07), secondaryBorderColor: axis, secondaryTextColor: secondary, tertiaryColor: quiet, tertiaryBorderColor: axis, tertiaryTextColor: secondary,
+    lineColor: muted, textColor: secondary, clusterBkg: quiet, clusterBorder: grid, edgeLabelBackground: surface, useGradient: false, dropShadow: "none",
+  };
 }
 
 /** CSS appended to every Mermaid diagram, for the few styles a theme variable cannot reach.

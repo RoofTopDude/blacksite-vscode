@@ -60,7 +60,7 @@ describe("keeping something", () => {
   it("refuses what it cannot keep, and leaves nothing half made behind", () => {
     expect(library.save({ name: "gone", preview: { type: "audio", content: "sfx/none.wav" } })).toMatchObject({ ok: false, error: expect.stringContaining("does not exist") });
     expect(library.save({ name: "out", preview: { type: "image", content: "../secret.png" } })).toMatchObject({ ok: false, error: expect.stringContaining("outside the workspace") });
-    expect(library.save({ name: "flow", preview: { type: "diagram", content: "graph LR\nA-->B" } })).toMatchObject({ ok: false, error: expect.stringContaining("diagram_save") });
+    expect(library.save({ name: "flow", preview: { type: "code", content: "const a = 1;" } })).toMatchObject({ ok: false });
     expect(library.save({ name: "???", preview: HTML })).toMatchObject({ ok: false, error: expect.stringContaining("`name`") });
     expect(library.list()).toEqual([]);
     expect(new Library("").save({ name: "x", preview: HTML })).toMatchObject({ ok: false });

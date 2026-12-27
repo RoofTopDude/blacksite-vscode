@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AudioLines, MessageSquarePlus, Pause, Play, SlidersHorizontal, Video, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, ChevronLeft, ChevronRight, MessageSquarePlus, Pause, Play, SlidersHorizontal, Video, Volume2, VolumeX } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -59,7 +59,7 @@ export function Transport({ playable, label, onMoment, hands }: { playable: Play
   const me = useRef({}).current;
   const resume = useRef(false);
   const wasSounding = useRef(false);
-  const { duration, kind, sound, compared } = timeline;
+  const { duration, kind, sound, compared, steps, shots } = timeline;
   const alone = kind === "sound";
   /** A door slam is over in a second, which minutes and seconds would call 0:00. */
   const short = duration < 10;
@@ -86,34 +86,39 @@ export function Transport({ playable, label, onMoment, hands }: { playable: Play
     setMuted(next);
     send({ __qcardTransport: "seek", muted: [...next] });
   };
-  const marks = compared ? timeline.tracks : timeline.shots;
+  const marks = steps ? [] : compared ? timeline.tracks : shots;
+  /** Which slide, and how to go to another. */
+  const step = steps ? Math.max(0, shots.findLastIndex(({ at }) => at <= time + 1e-3)) : 0;
+  const go = (to: number) => { if (shots[to]) seek(shots[to].at); };
 
   return (
     <div className="transport" role="group" aria-label={`Playback of ${label}`}>
       <button type="button" className="icon-button size-6" title={playing ? "Pause" : "Play"} aria-label={`${playing ? "Pause" : "Play"} ${label}`} onClick={toggle}>
         {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
       </button>
+      {steps && <button type="button" className="icon-button size-6" title="Previous slide" aria-label={`Previous slide of ${label}`} disabled={step === 0} onClick={() => go(step - 1)}><ChevronLeft className="size-3.5" /></button>}
+      {steps && <button type="button" className="icon-button size-6" title="Next slide" aria-label={`Next slide of ${label}`} disabled={step === shots.length - 1} onClick={() => go(step + 1)}><ChevronRight className="size-3.5" /></button>}
       <div className="transport-track">
         {marks.filter((mark) => mark.at > 0).map((mark) => <i key={`${mark.at}${mark.name}`} style={{ left: `${(mark.at / duration) * 100}%` }} aria-hidden="true" />)}
         <input
           type="range"
           className="question-slider w-full"
-          style={{ ["--fill" as string]: `${(time / duration) * 100}%` }}
+          style={{ ["--fill" as string]: `${(steps ? step / Math.max(1, shots.length - 1) : time / duration) * 100}%` }}
           min={0}
-          max={duration}
-          step={1 / timeline.fps}
-          value={Math.min(time, duration)}
-          aria-label={`Position in ${label}`}
-          aria-valuetext={`${clock(time, true)} of ${clock(duration, true)}${shot ? `, ${shot}` : ""}`}
+          max={steps ? shots.length - 1 : duration}
+          step={steps ? 1 : 1 / timeline.fps}
+          value={steps ? step : Math.min(time, duration)}
+          aria-label={steps ? `Slide of ${label}` : `Position in ${label}`}
+          aria-valuetext={steps ? shot : `${clock(time, true)} of ${clock(duration, true)}${shot ? `, ${shot}` : ""}`}
           onPointerDown={() => { resume.current = playing; if (playing) send({ __qcardTransport: "pause" }); }}
           onPointerUp={() => { if (resume.current) send({ __qcardTransport: "play" }); resume.current = false; }}
-          onChange={(event) => seek(Number(event.target.value))}
+          onChange={(event) => (steps ? go : seek)(Number(event.target.value))}
         />
       </div>
       {shot && <span className="transport-shot" title={shot}>{shot}</span>}
-      <span className="shrink-0 tabular-nums">{short ? time.toFixed(1) : clock(time)}<span className="opacity-60"> / {short ? `${duration.toFixed(1)}s` : clock(Math.round(duration))}</span></span>
+      <span className="shrink-0 tabular-nums">{steps ? step + 1 : short ? time.toFixed(1) : clock(time)}<span className="opacity-60"> / {steps ? shots.length : short ? `${duration.toFixed(1)}s` : clock(Math.round(duration))}</span></span>
       {onMoment && (
-        <button type="button" className="icon-button size-6" title="Comment on this moment" aria-label={`Comment on this moment of ${label}`} onClick={() => onMoment(`${clock(time, true)}${shot ? ` (${shot})` : ""}`)}>
+        <button type="button" className="icon-button size-6" title={steps ? "Comment on this slide" : "Comment on this moment"} aria-label={`Comment on this ${steps ? "slide" : "moment"} of ${label}`} onClick={() => onMoment(steps ? `slide ${shot ?? step + 1}` : `${clock(time, true)}${shot ? ` (${shot})` : ""}`)}>
           <MessageSquarePlus className="size-3.5" />
         </button>
       )}

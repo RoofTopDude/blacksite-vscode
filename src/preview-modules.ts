@@ -38,8 +38,8 @@ export function noModulesUsed(): PreviewModulesUsed {
 }
 
 /** The first three are modules previews import; the others are scripts the host runs beside them. */
-export type RuntimeScript = PreviewModule | "capture" | "encode";
-const PREVIEW_MODULES = ["stage", "models", "look"] as const;
+export type RuntimeScript = PreviewModule | "capture" | "encode" | "drawing" | "measure" | "present";
+const PREVIEW_MODULES = ["stage", "models", "look", "deck"] as const;
 type PreviewModule = (typeof PREVIEW_MODULES)[number];
 
 /** How each script is built when running from source. esbuild.mjs does the same for the package. */
@@ -141,7 +141,7 @@ export function previewModulesPlugin(workspaceRoot: string, contextDir: string, 
   return {
     name: "blacksite-preview-modules",
     setup(build) {
-      build.onResolve({ filter: /^blacksite\/(?:stage|models|look)$/ }, (args) => {
+      build.onResolve({ filter: /^blacksite\/(?:stage|models|look|deck)$/ }, (args) => {
         const name = args.path.slice("blacksite/".length);
         used.stage = true;
         used.look ||= name === "look";

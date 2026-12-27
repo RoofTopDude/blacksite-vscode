@@ -8,15 +8,16 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { randomBytes } from "node:crypto";
 import type { BrowserRunner, DocumentPage } from "./chromium-runner.js";
-import { chooseMoments, openStage, seekStage, stageSound, type MomentRequest } from "./preview-capture.js";
+import { withToolPage } from "./loopback-page.js";
+import { chooseMoments, openStage, resizeStage, seekStage, shown, stageSound, type MomentRequest } from "./preview-capture.js";
 import { runtimeScript } from "./preview-modules.js";
-import { servePage, withPreview, type BuiltPreview, type PreviewOpenOptions } from "./preview-render.js";
+import { withPreview, type BuiltPreview, type PreviewOpenOptions } from "./preview-render.js";
 import type { PreviewTimeline } from "./shared/preview-baseline.js";
 import type { PreviewDirection } from "./shared/preview-direction.js";
 import type { EncodeApi, VideoRequest } from "./shared/preview-tools.js";
 import { wavFile } from "./shared/sound-analysis.js";
+import { readMadeFile } from "./video/video-files.js";
 
 export const EXPORT_FORMATS = ["webm", "mp4", "png", "jpg", "wav", "glb"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
@@ -35,12 +36,16 @@ export interface PreviewExportRequest {
   /** The part to save, in seconds. */
   from?: number;
   to?: number;
+  /** Save only this shot. */
+  shot?: string;
   /** For a still: which moment. */
   moment?: MomentRequest;
   /** How many times to draw each frame of a scene made with `film`. */
   samples?: number;
   /** Camera and sliders set by hand. */
   direction?: PreviewDirection;
+  /** Sound an .mp4 is heard with in VS Code (video/playable.ts). */
+  rawSound?: boolean;
 }
 
 export interface PreviewExportResult {
@@ -59,9 +64,13 @@ export interface PreviewExportResult {
 /** Three minutes at 60 frames per second. */
 const MAX_FRAMES = 10_800;
 const MAX_SIDE = 3_840;
-const READ_PIECE = 4 * 1024 * 1024;
 /** A picture on its own is looked at for longer than one frame of many, and there is only one to draw. */
 const STILL_SAMPLES = 96;
+
+function shotSpan({ shots, duration }: PreviewTimeline, name: string): { from: number; to: number } | undefined {
+  const at = shots.findIndex((shot) => shot.name.toLowerCase() === name.trim().toLowerCase());
+  return at < 0 ? undefined : { from: shots[at]!.at, to: shots[at + 1]?.at ?? duration };
+}
 
 const even = (value: number): number => Math.max(2, Math.round(value / 2) * 2);
 
@@ -83,17 +92,7 @@ function encoder(document: DocumentPage): { [K in keyof EncodeApi]: (...args: Pa
 
 /** A page of its own for the encoder, so a preview can never reach the file being made. */
 async function withEncoder<T>(runner: BrowserRunner, signal: AbortSignal | undefined, use: (document: DocumentPage) => Promise<T>): Promise<T> {
-  const nonce = randomBytes(16).toString("hex");
-  const script = (await runtimeScript("encode")).replace(/<\/(script)/gi, "<\\/$1");
-  const server = await servePage(
-    `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><script nonce="${nonce}">${script}</script></body></html>`,
-    `default-src 'none'; script-src 'nonce-${nonce}'; img-src data: blob:`,
-  );
-  try {
-    return await runner.withDocument!({ url: server.url, width: 320, height: 200 }, use, signal);
-  } finally {
-    await server.close().catch(() => undefined);
-  }
+  return withToolPage(runner, [await runtimeScript("encode")], { signal }, use);
 }
 
 type Save = (contents: Uint8Array, name?: string) => Promise<{ file: string; name?: string; bytes: number }>;
@@ -119,7 +118,7 @@ export async function exportPreview(
   runner: BrowserRunner,
   built: Extract<BuiltPreview, { ok: true }>,
   request: PreviewExportRequest,
-  options: PreviewOpenOptions & { onProgress?: (done: number, total: number) => void },
+  options: Omit<PreviewOpenOptions, "onProgress"> & { onProgress?: (done: number, total: number) => void },
 ): Promise<PreviewExportResult> {
   const format = exportFormat(request.file);
   if (!format) return { ok: false, error: `Give \`path\` one of these endings: ${EXPORT_FORMATS.map((name) => `.${name}`).join(", ")}.` };
@@ -137,14 +136,20 @@ export async function exportPreview(
   const asked = pictureSize(request, 16 / 9);
   const held = !built.timed && (format === "webm" || format === "mp4");
   try {
-    return await withPreview(runner, built, { ...asked, holdClock: held }, options, async (document): Promise<PreviewExportResult> => {
+    return await withPreview(runner, built, { ...asked, holdClock: held }, { projectCss: options.projectCss, signal: options.signal }, async (document): Promise<PreviewExportResult> => {
       const timeline = built.timed ? await openStage(document, request.direction) : undefined;
       if (format === "wav") return saveSound(document, timeline, request, each, save);
       if (format === "glb") return saveModels(document, request, each, save);
       if (timeline?.kind === "sound") return { ok: false, error: "This is a sound, with no picture to save. Use a path ending in .wav." };
 
+      if (request.shot !== undefined && format !== "png" && format !== "jpg") {
+        const span = timeline && shotSpan(timeline, request.shot);
+        if (!span) return { ok: false, error: timeline?.shots.length ? `There is no shot called "${request.shot}". The shots are: ${timeline.shots.map(({ name }) => name).join(", ")}.` : "This preview names no shots, so say which part to save with `from` and `to`." };
+        request = { ...request, from: span.from + (request.from ?? 0), to: request.to === undefined ? span.to : Math.min(span.to, span.from + request.to) };
+      }
+
       const size = timeline ? pictureSize(request, timeline.aspect ?? 16 / 9) : asked;
-      if (size.width !== asked.width || size.height !== asked.height) await document.resize(size.width, size.height);
+      if (size.width !== asked.width || size.height !== asked.height) await resizeStage(document, size.width, size.height);
       return format === "png" || format === "jpg"
         ? await saveStill(document, timeline, size, request, format, save)
         : await saveVideo(runner, document, timeline, size, request, format, save, options);
@@ -154,7 +159,7 @@ export async function exportPreview(
   }
 }
 
-const fileSafe = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "untitled";
+export const fileSafe = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "untitled";
 
 async function saveSound(document: DocumentPage, timeline: PreviewTimeline | undefined, request: PreviewExportRequest, each: boolean, save: Save): Promise<PreviewExportResult> {
   if (!timeline?.sound) return { ok: false, error: "This preview has no sound to save. Give its `stage` a `sound` or `tracks`, or use `sound()` from `blacksite/stage`." };
@@ -192,10 +197,11 @@ async function saveStill(
 ): Promise<PreviewExportResult> {
   let seconds: number | undefined;
   if (timeline) {
-    const chosen = chooseMoments(timeline, [request.moment ?? timeline.shots.find((shot) => shot.at > 0)?.at ?? timeline.duration / 2]);
+    const chosen = chooseMoments(timeline, [request.moment ?? request.shot ?? timeline.shots.find((shot) => shot.at > 0)?.at ?? timeline.duration / 2]);
     if ("error" in chosen) return { ok: false, error: chosen.error };
     seconds = chosen[0]!.time;
     await seekStage(document, seconds, { quality: "final", still: true, samples: request.samples ?? STILL_SAMPLES });
+    await shown(document);
   } else {
     await document.wait(Math.min(10, Math.max(0.35, Number(request.moment) || 0)) * 1_000);
   }
@@ -206,7 +212,7 @@ async function saveStill(
 async function saveVideo(
   runner: BrowserRunner, document: DocumentPage, timeline: PreviewTimeline | undefined, size: { width: number; height: number },
   request: PreviewExportRequest, format: "webm" | "mp4", save: Save,
-  options: PreviewOpenOptions & { onProgress?: (done: number, total: number) => void },
+  options: Omit<PreviewOpenOptions, "onProgress"> & { onProgress?: (done: number, total: number) => void },
 ): Promise<PreviewExportResult> {
   if (!timeline && !request.to) return { ok: false, error: "This preview has no timeline, so say how many seconds to save with `to`, or build it on `blacksite/stage`." };
   const fps = Math.min(60, Math.max(1, Math.round(request.fps ?? timeline?.fps ?? 30)));
@@ -219,7 +225,7 @@ async function saveVideo(
 
   return withEncoder(runner, options.signal, async (page) => {
     const encode = encoder(page);
-    const video: VideoRequest = { format, ...size, fps, ...(sound ? { sound: { sampleRate: sound.sampleRate, channels: sound.channels } } : {}) };
+    const video: VideoRequest = { format, ...size, fps, ...(request.rawSound ? { rawSound: true } : {}), ...(sound ? { sound: { sampleRate: sound.sampleRate, channels: sound.channels } } : {}) };
     const refused = await encode.begin(video);
     if (refused) return { ok: false, error: `The video could not be made: ${refused}. Try ${format === "mp4" ? ".webm" : ".mp4"}${size.width > 1920 ? " or a smaller size" : ""}.` };
     if (!timeline && from > 0) await document.advance(from * 1_000);
@@ -228,6 +234,7 @@ async function saveVideo(
     let encoding: Promise<void> = Promise.resolve();
     for (let index = 0; index < frames; index++) {
       if (timeline) await seekStage(document, from + index / fps, { quality: "final", ...(request.samples ? { samples: request.samples } : {}) });
+      if (timeline && index === 0) await shown(document);
       else if (index > 0) await document.advance(1_000 / fps);
       const picture = await document.screenshot({ type: "jpeg", quality: 96 });
       await encoding;
@@ -239,9 +246,7 @@ async function saveVideo(
     await encoding;
     if (sound) await encode.sound({ data: cut(sound, from, to).toString("base64") });
     const { size: total } = await encode.finish();
-    const pieces: Buffer[] = [];
-    for (let at = 0; at < total; at += READ_PIECE) pieces.push(Buffer.from(await encode.read({ from: at, length: READ_PIECE }), "base64"));
-    const file = await save(Buffer.concat(pieces));
+    const file = await save(await readMadeFile(page, total));
     return { ok: true, files: [file], ...size, fps, frames, seconds: Number((frames / fps).toFixed(3)), sound: !!sound };
   });
 }

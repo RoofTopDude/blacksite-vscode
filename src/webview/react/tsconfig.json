@@ -20,6 +20,7 @@
     "paths": {
       "@/*": ["./*"],
       "blacksite/stage": ["./preview-runtime/stage.ts"],
+      "blacksite/deck": ["./preview-runtime/deck.ts"],
       "blacksite/look": ["./preview-runtime/look.ts"]
     },
     "types": []

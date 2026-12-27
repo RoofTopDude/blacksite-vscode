@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "773a57daf56ae3ea",
+    "bodySha256": "b9e30fbe2713b3e8",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -81,10 +81,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "8dd1c7dada10316a"
+        "sha256": "8ffec12ea40ee99b"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -107,7 +109,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "a9d335016a0c12db",
+    "bodySha256": "dd22315f83fe009d",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -205,10 +207,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "8dd1c7dada10316a"
+        "sha256": "8ffec12ea40ee99b"
       },
       "tool_choice": "auto",
       "stream": true,

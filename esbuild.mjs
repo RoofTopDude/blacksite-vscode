@@ -134,7 +134,7 @@ const searchWorkerBuildOptions = {
 
 /* What a question-card preview runs on (src/preview-modules.ts, which describes the same two
    shapes for running unbuilt): modules previews import, and scripts the host runs beside them. */
-const previewRuntimeBuilds = [["esm", ["stage", "models", "look"]], ["iife", ["capture", "encode"]]].map(([format, names]) => ({
+const previewRuntimeBuilds = [["esm", ["stage", "models", "look", "deck"]], ["iife", ["capture", "encode", "drawing", "measure", "present"]]].map(([format, names]) => ({
   absWorkingDir: __dirname,
   entryPoints: names.map((name) => resolve(__dirname, `src/webview/react/preview-runtime/${name}.ts`)),
   bundle: true,

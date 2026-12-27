@@ -1,6 +1,6 @@
-/* Charts for the webviews: draws a ```chart block.
+/* Charts and `diagram` drawings for the webviews: draws a ```chart or ```diagram block.
  *
- * lib/markdown.ts turns a `chart` fence into a block carrying its JSON source, the same shape
+ * lib/markdown.ts turns either fence into a block carrying its JSON source, the same shape
  * as a Mermaid block; the Markdown component hands each one here after mount. Unlike Mermaid
  * there is nothing to load or wait for — parsing and drawing are a few milliseconds of plain
  * string work — so this runs synchronously, and redraws when the panel is resized, because a
@@ -10,11 +10,26 @@
 import DOMPurify from "dompurify";
 import { renderChartSvg } from "../../../shared/chart-render";
 import { parseChartSpec } from "../../../shared/chart-spec";
+import { renderDiagramSvg } from "../../../shared/diagram-render";
+import { parseDiagramSpec } from "../../../shared/diagram-spec";
 
 /** Redraw only when the width has really changed; the redraw itself changes the height. */
 const MIN_REDRAW_DELTA = 12;
 /** .cb-diagram's horizontal padding. */
 const PADDING = 24;
+
+/** Reads a block's source once, and says how to draw it at a width. */
+function drawingOf(block: Element): { draw: (width: number) => string } | { error: string } {
+  const source = chartBlockSource(block);
+  const diagram = block.classList.contains("cb-parts");
+  if (!source.trim()) return { error: `This ${diagram ? "diagram" : "chart"} block is empty.` };
+  if (diagram) {
+    const parsed = parseDiagramSpec(source);
+    return parsed.ok ? { draw: (width) => renderDiagramSvg(parsed.spec, { theme: "dark", width }) } : parsed;
+  }
+  const parsed = parseChartSpec(source);
+  return parsed.ok ? { draw: (width) => renderChartSvg(parsed.spec, { theme: "dark", width }) } : parsed;
+}
 
 /** The JSON source a `.cb-chart` block was rendered from. */
 export function chartBlockSource(block: Element): string {
@@ -36,10 +51,9 @@ export function renderChartBlock(block: HTMLElement): () => void {
   const target = block.querySelector<HTMLElement>(":scope > .cb-diagram");
   if (!target) return () => {};
 
-  const source = chartBlockSource(block);
-  const parsed = source.trim() ? parseChartSpec(source) : ({ ok: false, error: "This chart block is empty." } as const);
-  if (!parsed.ok) {
-    fail(block, target, parsed.error);
+  const drawing = drawingOf(block);
+  if ("error" in drawing) {
+    fail(block, target, drawing.error);
     return () => {};
   }
 
@@ -50,12 +64,11 @@ export function renderChartBlock(block: HTMLElement): () => void {
     if (drawnWidth && Math.abs(width - drawnWidth) < MIN_REDRAW_DELTA) return;
     drawnWidth = width;
     try {
-      const svg = renderChartSvg(parsed.spec, { theme: "dark", width });
-      target.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } });
+      target.innerHTML = DOMPurify.sanitize(drawing.draw(width), { USE_PROFILES: { svg: true, svgFilters: true } });
       block.classList.add("is-rendered");
       block.classList.remove("is-failed");
     } catch (error) {
-      fail(block, target, error instanceof Error ? error.message : "The chart could not be drawn.");
+      fail(block, target, error instanceof Error ? error.message : "It could not be drawn.");
     }
   };
 

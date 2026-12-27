@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "2c26ae213c1d586f",
+    "bodySha256": "c22b84ab8f1575c1",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -94,10 +94,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "a1fc5d09b820bd0c"
+        "sha256": "8d31a875410b5046"
       },
       "tool_choice": "auto",
       "stream": true,

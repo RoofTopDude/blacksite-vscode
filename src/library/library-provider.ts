@@ -5,6 +5,7 @@
  * one on request, says what was decided about it, and hands it to the chat. */
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { BrowserRunner } from "../chromium-runner.js";
 import { renderWebviewHtml } from "../webview-html.js";
 import { bindWorkspaceUi } from "../workspace-ui-host.js";
 import { Library, LIBRARY_DIR, type LibraryItem } from "./library.js";
@@ -12,6 +13,7 @@ import { libraryPageItem, libraryResourceRoots, showLibraryItem } from "./librar
 
 interface LibraryPageDeps {
   projectCss: () => string;
+  runner?: BrowserRunner;
   injectChatContext: (text: string, label: string) => void;
 }
 
@@ -80,7 +82,8 @@ export class LibraryProvider implements vscode.WebviewViewProvider, vscode.Dispo
     const item = typeof message.name === "string" ? this._library.read(message.name) : undefined;
     if (!item) return;
     switch (message.type) {
-      case "library_show": return showLibraryItem(this._view?.webview, this._workspaceRoot, item.name, this._deps.projectCss());
+      case "library_show": return showLibraryItem(this._view?.webview, this._workspaceRoot, item.name, this._deps.projectCss(), this._deps.runner);
+      case "library_present": await vscode.commands.executeCommand("blacksite.openPresentation", { library: item.name }); return;
       case "library_use": {
         this._deps.injectChatContext(useText(item), item.title);
         await vscode.commands.executeCommand("blacksite.chat.focus");

@@ -76,10 +76,12 @@
         "ui_design_tokens",
         "ui_preview_render",
         "ui_preview_export",
+        "ui_show",
+        "video_clip",
         "library_find",
         "library_save"
       ],
-      "sha256": "b32579778cfe7d44"
+      "sha256": "2b8a67b4c40fc728"
     },
     "hostedSearch": {
       "scope": "approved",
@@ -200,10 +202,12 @@
         "ui_design_tokens",
         "ui_preview_render",
         "ui_preview_export",
+        "ui_show",
+        "video_clip",
         "library_find",
         "library_save"
       ],
-      "sha256": "b32579778cfe7d44"
+      "sha256": "2b8a67b4c40fc728"
     },
     "hostedSearch": {
       "scope": "approved",

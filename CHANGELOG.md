@@ -7,6 +7,26 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Presentations.** Ask for a deck and the agent plans it, builds the slides with charts, diagrams,
+  3D renders and video on them, and checks every slide as a picture before you see it.
+  - Click through it in the chat, or press **Present** for its own tab, with notes and an overview. In
+    a browser there is a speaker's window too.
+  - Save it as PowerPoint, PDF, a web page or a video. In PowerPoint the text, tables, notes and most
+    charts can be edited, and videos play.
+  - A deck is one Markdown file, `<name>.deck.md`, in your project.
+- **Clips from longer videos.** "Cut the crash out of this recording." The agent finds the part, cuts it
+  to the frame, and can save each scene as its own file or join several into one. A slide can show a
+  part of a video, or one shot of a 3D scene, without a file in between.
+- **The agent looks at its own charts and diagrams.** It gets a picture and measurements before you see
+  them, so text too small to read or labels on top of each other are fixed first.
+- **Charts that make a point.** Target lines, shaded periods, notes on a point, one bar that stands out,
+  small charts side by side, logarithmic scales, lines over bars, waterfalls, and numbers read from a
+  `.csv` or `.json` file.
+- **Architecture diagrams that fit the chat.** A new kind for systems with many parts, which stays
+  readable at the width of the panel.
+- **Finished pieces in the reply.** A scene, model, chart or deck shows live where the agent talks
+  about it, and you can comment on a moment or a slide.
+- [Visuals and presentations](https://rooftopdude.github.io/blacksite-vscode/docs/visuals-and-presentations.html)
 - **Google Gemini.** A new provider in **Settings > Model**, with two ways to use it:
   - **An API key** from Google AI Studio gives you Gemini in all of Blacksite: chat, plan runs,
     subagents and Ticket Loops, with pictures, sound and video, thinking levels and live prices.
@@ -47,6 +67,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- Points on a chart stand where their dates and numbers are, so a gap in the data shows as a gap. They
+  used to be spaced evenly.
+- Charts over time can have as many points as the data has. More than 60 were refused.
+- A chart field that is not understood is reported to the agent. It used to be ignored in silence.
 - OpenAI's reasoning models use its Responses API by default, so they keep their reasoning between tool
   calls and can search the web. Newer ones accept tools no other way. Custom endpoints are unchanged.
 - OpenRouter costs are the ones it reports, not estimates.
@@ -58,6 +82,10 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- A video on a question card or in the library could stay black or silent, because VS Code plays only
+  one kind of video. Blacksite now shows a copy it can play, with sound.
+- When the agent looked at a moment of a video, it sometimes got the picture before it. Videos larger
+  than 12 MB could not be looked at at all.
 - Models behind OpenRouter lost their reasoning at every tool call.
 - An `AWS_REGION` set in the environment was ignored when the keys came from an AWS profile.
 - Changing the thinking setting in the chat put Claude's effort back to its default. For newer Claude

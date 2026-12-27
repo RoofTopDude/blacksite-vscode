@@ -6,7 +6,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "c90b93e60a74115a",
+    "bodySha256": "1ba5592f482f360b",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -98,10 +98,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "050595b65e7e7643"
+        "sha256": "3f3a0dc04c8532fb"
       },
       "stream": true,
       "thinking": {
@@ -119,7 +121,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "5b1aef1c2a55acb9",
+    "bodySha256": "6eb207fa3f4af173",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -242,10 +244,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "050595b65e7e7643"
+        "sha256": "3f3a0dc04c8532fb"
       },
       "stream": true,
       "thinking": {

@@ -1,8 +1,8 @@
 import * as fs from "node:fs";
-import * as http from "node:http";
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
-import type { BrowserDispatchScope, BrowserRunner, DocumentPage } from "./chromium-runner.js";
+import type { BrowserRunner, DocumentPage } from "./chromium-runner.js";
+import { servePage } from "./loopback-page.js";
 import { lookAtDocument, type CloseLook, lookAtStage, openStage, playedSeconds, type HeardTrack, type PreviewClip, type Look, type LookedAtMoment, type MomentRequest } from "./preview-capture.js";
 import { runtimeScript } from "./preview-modules.js";
 import { buildPreviewBaselineCss, buildPreviewDocument, PREVIEW_ALLOW, PREVIEW_SANDBOX, type PreviewTimeline } from "./shared/preview-baseline.js";
@@ -11,6 +11,12 @@ import { previewType, readAssets, type QCardPreview } from "./shared/questions.j
 import type { PreviewDirection } from "./shared/preview-direction.js";
 import type { SoundFacts } from "./shared/sound-analysis.js";
 import { buildCodePreview, buildMountPreview, type PreviewMount } from "./preview-build.js";
+import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
+import { lookAtDeck, MAX_EMBEDDED_BYTES } from "./deck/outputs.js";
+import { dataUrl, deckBytes, loadDeck, readDeckSource, readyDeck } from "./deck/prepare.js";
+import { deckCss, slideHtml } from "./shared/deck-html.js";
+import { lookAtVideo } from "./video/video-files.js";
+import { CHAT_WIDTH, lookAtDrawing } from "./visuals/drawing.js";
 
 /**
  * Renders a candidate preview headlessly and hands the screenshot back to the agent.
@@ -85,6 +91,14 @@ export interface PreviewRenderResult {
   facts?: unknown;
   /** One picture on its own, where `dataUrl` may be a sheet of several. For the host to keep. */
   still?: string;
+  /** For a deck: what each slide is and how it is laid out, and what the picture left out. */
+  slides?: Array<{ slide: number; name: string; layout: string; smallestText?: number }>;
+  more?: string;
+  /** What a chart or diagram shows, in a few words, and what drew it. */
+  about?: string;
+  engine?: string;
+  /** The smallest text in it, in pixels, at the size it was drawn. */
+  smallestText?: number;
   /** How tall the content came out; the height the card will give it when none is set. */
   contentHeight?: number;
   /** Non-empty when a mount build overlaid files. */
@@ -104,13 +118,6 @@ const MIN_DIMENSION = 120;
 /** Enough for fonts to load and a mount bundle to hydrate, short enough not to stall a turn. */
 const DEFAULT_SETTLE_MS = 350;
 const MAX_SETTLE_MS = 3_000;
-
-interface PreviewDocumentServer {
-  url: string;
-  scope: BrowserDispatchScope;
-  close(): Promise<void>;
-}
-
 
 /**
  * A page that hosts the preview the way the question card does: a `blob:` document in a sandboxed
@@ -157,54 +164,6 @@ function framePolicy(nonce: string): string {
   ].join("; ");
 }
 
-/** Serve one page to the headless browser, on an address nobody can guess, until it is closed. */
-export async function servePage(page: string, policy: string): Promise<PreviewDocumentServer> {
-  const route = `/${randomBytes(18).toString("base64url")}`;
-  const server = http.createServer((request, response) => {
-    if (request.method !== "GET" || request.url !== route) {
-      response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-      response.end("Not found");
-      return;
-    }
-    response.writeHead(200, {
-      "Cache-Control": "no-store",
-      "Connection": "close",
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": policy,
-      "X-Content-Type-Options": "nosniff",
-    });
-    response.end(page);
-  });
-  // A transport-level failure after listen() (a reset socket, EMFILE) emits "error" on the
-  // server, and an "error" event with no listener throws — here, inside the extension host.
-  server.on("error", () => { /* the render reports its own failure; never crash the host */ });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      server.off("error", reject);
-      resolve();
-    });
-  });
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    throw new Error("Preview server did not acquire a loopback port.");
-  }
-  const origin = `http://127.0.0.1:${address.port}`;
-  return {
-    url: `${origin}${route}`,
-    scope: { allowedOrigins: [origin], localOnly: true },
-    // close() alone only stops accepting new connections and resolves once every existing socket
-    // is gone — a browser that preconnected or kept the connection alive would hold the render
-    // open until an idle timeout. The document has already been screenshotted by this point, so
-    // tear the sockets down rather than waiting on the peer.
-    close: () => new Promise<void>((resolve) => {
-      server.closeAllConnections();
-      server.close(() => resolve());
-    }),
-  };
-}
-
 function clamp(value: unknown, fallback: number, min: number, max: number): number {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -242,35 +201,6 @@ export type BuiltPreview =
   | { ok: false; error: string }
   | { ok: true; html?: string; code?: string; css?: string; patchedFiles?: string[]; warnings?: string[]; timed?: boolean };
 
-/** The program that puts a video file on a timeline, so that any moment of it can be looked at. */
-function videoProgram(file: string): string {
-  return `import { stage } from "blacksite/stage";
-import file from ${JSON.stringify(file)};
-const video = document.createElement("video");
-video.muted = true;
-video.preload = "auto";
-const loaded = new Promise((resolve, reject) => {
-  video.onloadeddata = resolve;
-  video.onerror = () => reject(new Error("The browser cannot read this video. Previews play H.264 in .mp4 and VP8, VP9 or AV1 in .webm."));
-});
-video.src = file;
-await loaded;
-const seek = (time) => new Promise((resolve) => {
-  if (Math.abs(video.currentTime - time) < 0.001) return resolve();
-  video.onseeked = () => resolve();
-  video.currentTime = time;
-});
-// A recording made in a browser does not say how long it is until it has been read to the end.
-if (!Number.isFinite(video.duration)) { await seek(1e7); await seek(0); }
-const sound = await fetch(file).then((response) => response.arrayBuffer()).then((data) => new OfflineAudioContext(2, 1, 48000).decodeAudioData(data)).catch(() => undefined);
-video.style.cssText = "display:block;width:100%;height:100%;object-fit:contain;background:#000";
-stage({
-  duration: Math.min(600, video.duration), aspect: video.videoWidth / video.videoHeight, view: video,
-  draw: (time) => seek(Math.min(time, Math.max(0, video.duration - 0.05))),
-  ...(sound ? { tracks: [{ name: "Sound", src: sound }] } : {}),
-});`;
-}
-
 /** The program that shows a list of models or sounds, side by side. */
 function assetProgram(workspaceRoot: string, type: "model" | "audio", content: string): { code: string } | { error: string } {
   const assets = readAssets(content);
@@ -294,16 +224,34 @@ function assetProgram(workspaceRoot: string, type: "model" | "audio", content: s
   };
 }
 
+/** The slides on a stage, with everything they show inside the page. */
+async function buildDeck(workspaceRoot: string, content: string, deps: PreviewBuildDeps): Promise<BuiltPreview> {
+  const read = readDeckSource(workspaceRoot, content);
+  if ("error" in read) return { ok: false, error: read.error };
+  const prepared = await loadDeck(read, { workspaceRoot, ...deps });
+  if (!prepared.ok) return prepared;
+  const weight = deckBytes(prepared.deck);
+  if (weight > MAX_EMBEDDED_BYTES) return { ok: false, error: `The pictures and videos on the slides come to ${Math.round(weight / 1024 / 1024)} MB, and a preview holds ${MAX_EMBEDDED_BYTES / 1024 / 1024} MB. Shorten the clips with \`from\` and \`to\`, or use smaller pictures.` };
+  const ready = readyDeck(prepared.deck, dataUrl);
+  const built = await buildCodePreview(workspaceRoot, { code: 'import "blacksite/deck";' });
+  if (!built.ok) return { ok: false, error: built.error ?? "The slides could not be built." };
+  return {
+    ...built, ok: true, css: `${built.css ?? ""}${deckCss(ready.theme)}`, html: ready.slides.map((slide) => slideHtml(slide, ready.logo, true)).join("\n"),
+    ...(prepared.deck.findings.length ? { warnings: [...(built.warnings ?? []), ...prepared.deck.findings] } : {}),
+  };
+}
+
+/** What making some previews needs: a deck draws diagrams and cuts clips on its way. */
+export interface PreviewBuildDeps { runner?: BrowserRunner; signal?: AbortSignal; projectCss?: string; onProgress?: (said: string) => void }
+
 /** Build a sandboxed preview, whichever way it was written. */
-export async function buildSandboxPreview(workspaceRoot: string, given: QCardPreview): Promise<BuiltPreview> {
+export async function buildSandboxPreview(workspaceRoot: string, given: QCardPreview, deps: PreviewBuildDeps = {}): Promise<BuiltPreview> {
   const preview = { ...given };
   const missing = fillFromLibrary(workspaceRoot, preview);
   if (missing) return { ok: false, error: missing };
   const type = previewType(preview);
-  if (type === "model" || type === "audio" || type === "video") {
-    const file = type === "video" ? readAssets(preview.content ?? "")[0]?.path : undefined;
-    const program = type !== "video" ? assetProgram(workspaceRoot, type, preview.content ?? "")
-      : file && fs.existsSync(path.resolve(workspaceRoot, file)) ? { code: videoProgram(`./${file}`) } : { error: `"${file ?? ""}" does not exist in the workspace.` };
+  if (type === "model" || type === "audio") {
+    const program = assetProgram(workspaceRoot, type, preview.content ?? "");
     if ("error" in program) return { ok: false, error: program.error };
     const built = await buildCodePreview(workspaceRoot, program);
     return built.ok ? { ...built, ok: true } : { ok: false, error: built.error ?? "The preview could not be built." };
@@ -314,6 +262,7 @@ export async function buildSandboxPreview(workspaceRoot: string, given: QCardPre
     return built.ok ? { ...built, ok: true } : { ok: false, error: built.error ?? "The preview could not be built." };
   }
   const content = preview.content ?? "";
+  if (type === "deck") return buildDeck(workspaceRoot, content, deps);
   if (type === "html") {
     const html = content || preview.html || "";
     return html.trim() ? { ok: true, html } : { ok: false, error: "Nothing to render: the preview has no content." };
@@ -325,6 +274,8 @@ export async function buildSandboxPreview(workspaceRoot: string, given: QCardPre
 }
 
 export interface PreviewOpenOptions {
+  /** Told in words how far a slow one has come. */
+  onProgress?: (said: string) => void;
   /** The project's stylesheet, from resolvePreviewProjectCss, so a check carries the same design
    *  system the live surfaces do. */
   projectCss?: string;
@@ -364,6 +315,41 @@ export async function withPreview<T>(
   }
 }
 
+/** The kinds looked at in a way of their own: a chart, a diagram, a video file, a deck slide by slide. */
+async function renderDrawn(runner: BrowserRunner, request: PreviewRenderRequest, options: PreviewOpenOptions & { workspaceRoot?: string }): Promise<PreviewRenderResult | undefined> {
+  const type = request.type;
+  if (type !== "chart" && type !== "diagram" && type !== "video" && type !== "deck") return undefined;
+  if (!runner.withDocument) return { ok: false, error: `A ${type} can only be looked at with a local browser.` };
+  const root = options.workspaceRoot ?? "";
+  try {
+    if (type === "deck") {
+      const read = readDeckSource(root, request.content ?? "");
+      if ("error" in read) return { ok: false, error: read.error };
+      const prepared = await loadDeck(read, { workspaceRoot: root, runner, signal: options.signal, projectCss: options.projectCss, onProgress: options.onProgress });
+      if (!prepared.ok) return prepared;
+      const seen = await lookAtDeck(runner, prepared.deck, { at: request.moments, signal: options.signal });
+      if ("error" in seen) return { ok: false, error: seen.error };
+      const { moments: _moments, findings, ...rest } = seen;
+      return { ok: true, about: `${prepared.deck.slides.length} slides`, ...rest, ...(findings.length ? { findings } : {}) };
+    }
+    if (type !== "video") {
+      const { width, height } = request;
+      const seen = await lookAtDrawing(runner, type, request.content ?? "", { workspaceRoot: root, signal: options.signal, ...(width ? { width: clamp(width, CHAT_WIDTH, 240, MAX_DIMENSION) } : {}), ...(height ? { height: clamp(height, 0, 0, MAX_DIMENSION) } : {}) });
+      return seen;
+    }
+    const named = readAssets(request.content ?? "")[0]?.path ?? "";
+    const file = path.resolve(root, named);
+    if (!named || !fs.existsSync(file)) return { ok: false, error: `"${named}" does not exist in the workspace.` };
+    if (!isPhysicallyWithinWorkspace(root, file)) return { ok: false, error: `"${named}" is outside the workspace.` };
+    const look = await lookAtVideo(runner, file, { width: clamp(request.width, CARD_PREVIEW_WIDTH, MIN_DIMENSION, MAX_DIMENSION), moments: request.moments, listen: request.listen, signal: options.signal });
+    if ("error" in look) return { ok: false, error: look.error };
+    const { flat, findings, dataUrl, ...rest } = look;
+    return { ok: true, dataUrl, ...rest, ...(flat ? { blank: true } : {}), ...(findings.length ? { findings } : {}) };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 /** Build a preview, draw it out of sight, and say what there was to see and hear. */
 export async function renderPreview(
   runner: BrowserRunner,
@@ -378,7 +364,9 @@ export async function renderPreview(
   const height = clamp(request.height, DEFAULT_HEIGHT, MIN_DIMENSION, MAX_DIMENSION);
   const settleMs = clamp(request.settleMs, DEFAULT_SETTLE_MS, 0, MAX_SETTLE_MS);
 
-  const built = options.built ?? await buildSandboxPreview(options.workspaceRoot ?? "", request);
+  const drawn = options.built ? undefined : await renderDrawn(runner, request, options);
+  if (drawn) return drawn;
+  const built = options.built ?? await buildSandboxPreview(options.workspaceRoot ?? "", request, { runner, signal: options.signal, projectCss: options.projectCss });
   if (!built.ok) return { ok: false, error: built.error };
   if (request.direction && !built.timed) return { ok: false, error: "`direction` sets the camera and sliders of a scene on a `stage`, and this preview has none." };
   const { patchedFiles, warnings: buildWarnings } = built;

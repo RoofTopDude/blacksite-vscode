@@ -303,7 +303,7 @@ export function Markdown({
     const toggleBtn = target.closest(".cb-toggle") as HTMLElement | null;
     if (toggleBtn) {
       const showingSource = toggleBtn.closest(".cb-mermaid, .cb-chart")?.classList.toggle("show-source") ?? false;
-      toggleBtn.textContent = showingSource ? (toggleBtn.closest(".cb-chart") ? "Chart" : "Diagram") : "Source";
+      toggleBtn.textContent = showingSource ? (toggleBtn.closest(".cb-chart:not(.cb-parts)") ? "Chart" : "Diagram") : "Source";
       toggleBtn.setAttribute("aria-pressed", String(showingSource));
       return;
     }

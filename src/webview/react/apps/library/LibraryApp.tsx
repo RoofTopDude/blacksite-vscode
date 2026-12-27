@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Check, FolderOpen, MessageSquarePlus, Search, Shapes, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, FolderOpen, MessageSquarePlus, Presentation, Search, Shapes, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -63,6 +63,7 @@ function Detail({ item, shown, onBack }: { item: LibraryPageItem; shown: Library
       <div className="flex min-w-0 items-center gap-1">
         <button ref={back} type="button" className="workspace-action" title="Back to all" aria-label="Back to all" onClick={onBack}><ArrowLeft /></button>
         <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground" title={item.title}>{item.title}</h1>
+        {item.kind === "deck" && <button type="button" className="workspace-action" title="Present" aria-label="Present" onClick={() => post({ type: "library_present", name: item.name })}><Presentation /></button>}
         {files.length > 0 && <button type="button" className="workspace-action" title={item.source ? "Open the source" : "Show the file"} aria-label={item.source ? "Open the source" : "Show the file"} onClick={() => post({ type: "library_open", name: item.name })}><FolderOpen /></button>}
         <button type="button" className="workspace-action" title="Remove from the library" aria-label="Remove from the library" onClick={() => post({ type: "library_remove", name: item.name })}><Trash2 /></button>
       </div>
@@ -122,7 +123,7 @@ export function LibraryApp() {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
         <Shapes className="size-5 text-muted-foreground" aria-hidden="true" />
-        <p className="max-w-[280px] text-sm leading-snug text-muted-foreground">Interfaces, scenes, models, and sounds the agent shows you are kept here, with what you chose.</p>
+        <p className="max-w-[280px] text-sm leading-snug text-muted-foreground">Interfaces, presentations, scenes, models, and sounds the agent shows you are kept here, with what you chose.</p>
       </div>
     );
   }

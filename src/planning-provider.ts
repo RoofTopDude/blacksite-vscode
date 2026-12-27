@@ -4,6 +4,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { PlanningStore, normalizePlanStatus, type PlanningDocument } from "./planning-store.js";
 import { Library } from "./library/library.js";
+import type { BrowserRunner } from "./chromium-runner.js";
 import { libraryPageItem, libraryResourceRoots, showLibraryItem } from "./library/library-page.js";
 import type { LibraryPageItem } from "./shared/library-item.js";
 import { fromNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
@@ -23,6 +24,7 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
       has somewhere to go that isn't scope creep. */
   private _fileTicket?: (input: Record<string, unknown>) => void;
   private _previewCss: () => string = () => "";
+  private _runner?: BrowserRunner;
 
   constructor(
     private readonly _context: vscode.ExtensionContext,
@@ -45,8 +47,9 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /** The project's stylesheet, for drawing the library items a plan shows. */
-  setPreviewCss(read: () => string): void {
+  setPreviewCss(read: () => string, runner?: BrowserRunner): void {
     this._previewCss = read;
+    this._runner = runner;
   }
 
   setMapRevealer(reveal: (nodeId: string) => void): void {
@@ -111,7 +114,7 @@ export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disp
         this._postState();
         break;
       case "library_show":
-        void showLibraryItem(this._view?.webview, this._workspaceRoot, String(msg.name ?? ""), this._previewCss());
+        void showLibraryItem(this._view?.webview, this._workspaceRoot, String(msg.name ?? ""), this._previewCss(), this._runner);
         break;
       case "clear_completed":
         this._store.clearCompleted();

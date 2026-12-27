@@ -83,6 +83,7 @@ import { RunProvider } from "./run-provider.js";
 import { RunTheaterPanel } from "./run-theater-panel.js";
 import { RunFocusCoordinator } from "./runs/run-focus-coordinator.js";
 import { WindowsDesktopCaptureService } from "./sequences/windows-desktop-capture.js";
+import { DeckViewer } from "./deck/viewer.js";
 import { DiagramViewer, MermaidCodeLensProvider } from "./diagrams/diagram-viewer.js";
 import { extendMarkdownItWithMermaid } from "./diagrams/markdown-preview-mermaid.js";
 import { describeHooks, setHookRunLog } from "./hook-settings.js";
@@ -375,11 +376,13 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   );
   const libraryProvider = new LibraryProvider(context, workspaceRoot, {
     projectCss: () => chatProvider?.previewProjectCss() ?? "",
+    runner: chromium,
     injectChatContext: (text, label) => chatProvider?.injectContext(text, label),
   });
   chatProvider.setSkillsChangedListener(() => skillsProvider.refresh());
   const planningProvider = new PlanningProvider(context, planning, workspaceRoot, getGraphRoots);
-  planningProvider.setPreviewCss(() => chatProvider?.previewProjectCss() ?? "");
+  planningProvider.setPreviewCss(() => chatProvider?.previewProjectCss() ?? "", chromium);
+  context.subscriptions.push(new DeckViewer(workspaceRoot, chromium, () => chatProvider?.previewProjectCss() ?? "").register());
   /* The plan vocabulary the ticket surfaces link against. Titles come along so the picker
      offers "Retire the legacy gateway" rather than an opaque id the user has to recognize. */
   const linkablePlans = (): Array<{ id: string; title: string; status?: string }> =>

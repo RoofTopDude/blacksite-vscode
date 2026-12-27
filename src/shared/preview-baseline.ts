@@ -183,6 +183,8 @@ export interface PreviewTimeline {
   tracks: Array<{ name: string; at: number; seconds?: number }>;
   /** The tracks are alternatives heard one after another, not parts heard together. */
   compared?: boolean;
+  /** The shots are steps to go through one at a time: the slides of a deck. */
+  steps?: boolean;
   /** It has a camera that can be moved by hand. */
   camera?: boolean;
   /** Sliders the scene offers. */
@@ -204,7 +206,7 @@ export interface PreviewTransport {
 
 /** Names and times off a timeline that crossed from a preview, which can send anything. */
 function readMarks(value: unknown): Array<{ name: string; at: number; seconds?: number }> {
-  return (Array.isArray(value) ? value : []).slice(0, 60).flatMap((mark: unknown) => {
+  return (Array.isArray(value) ? value : []).slice(0, 100).flatMap((mark: unknown) => {
     const { name, at, seconds } = (mark ?? {}) as Record<string, unknown>;
     return typeof name === "string" && typeof at === "number" && Number.isFinite(at)
       ? [{ name: name.slice(0, 80), at, ...(typeof seconds === "number" && seconds > 0 ? { seconds } : {}) }]
@@ -214,7 +216,7 @@ function readMarks(value: unknown): Array<{ name: string; at: number; seconds?: 
 
 export function readPreviewTimeline(value: unknown): PreviewTimeline | null {
   if (!value || typeof value !== "object") return null;
-  const { kind, duration, fps, aspect, shots, sound, tracks, compared, camera, controls } = value as Record<string, unknown>;
+  const { kind, duration, fps, aspect, shots, sound, tracks, compared, steps, camera, controls } = value as Record<string, unknown>;
   if (typeof duration !== "number" || !(duration > 0) || !Number.isFinite(duration)) return null;
   return {
     kind: kind === "sound" ? "sound" : "scene",
@@ -225,6 +227,7 @@ export function readPreviewTimeline(value: unknown): PreviewTimeline | null {
     sound: sound === true,
     tracks: readMarks(tracks),
     ...(compared === true ? { compared: true } : {}),
+    ...(steps === true ? { steps: true } : {}),
     ...(camera === true ? { camera: true } : {}),
     ...(readControls(controls).length ? { controls: readControls(controls) } : {}),
   };

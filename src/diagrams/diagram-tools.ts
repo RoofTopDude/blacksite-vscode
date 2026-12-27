@@ -8,14 +8,21 @@
 
 import * as path from "node:path";
 import { chartSeriesNames, describeChart, parseChartSpec } from "../shared/chart-spec.js";
+import { describeDiagram, isDiagramSpec, parseDiagramSpec } from "../shared/diagram-spec.js";
 import { MAX_DIAGRAM_SOURCE_CHARS, describeMermaid } from "../shared/mermaid-source.js";
 import { applyDiagramEdits, excerptAround, normalizeSource, numberedLines, type DiagramEdit } from "./diagram-edit.js";
 import type { DiagramCheck } from "./diagram-checker.js";
 import { DIAGRAMS_DIR, type DiagramStore } from "./diagram-store.js";
+import { withChartData } from "../visuals/chart-data.js";
+import type { DrawingType, LookedAtDrawing } from "../visuals/drawing.js";
 
 export interface DiagramToolDeps {
   store: DiagramStore;
   checker: { check(source: string): Promise<DiagramCheck> };
+  /** Where a chart's `file` is looked for. */
+  workspaceRoot?: string;
+  /** Draws it out of sight as the chat will. Undefined when there is no browser to do it with. */
+  draw?: (type: DrawingType, source: string) => Promise<LookedAtDrawing | { ok: false; error: string } | undefined>;
   /** Show a saved diagram in the viewer, which then follows the file as it changes. */
   openInViewer?: (absolutePath: string) => void | Promise<void>;
 }
@@ -35,6 +42,16 @@ function text(value: unknown): string | undefined {
 
 function flag(value: unknown): boolean {
   return value === true;
+}
+
+/** Two kinds of JSON arrive here, and a chart is the one that says what type it is or has rows. */
+function isChart(source: string): boolean {
+  try {
+    const parsed = JSON.parse(source) as Record<string, unknown>;
+    return !Array.isArray(parsed["nodes"]) && !Array.isArray(parsed["links"]);
+  } catch {
+    return !/"(?:nodes|links)"\s*:/.test(source);
+  }
 }
 
 /** The size facts that decide how a diagram should be drawn and maintained. */
@@ -115,6 +132,16 @@ export class DiagramToolService {
     return { check: await this._deps.checker.check(source), kind, ...(title ? { title } : {}) };
   }
 
+  /** What it looks like, for a result that says it is valid. Nothing here can make it invalid. */
+  private async _look(type: DrawingType, source: string, payload: Payload, picture = true): Promise<Result> {
+    if (payload["draw"] === false || !this._deps.draw) return {};
+    const drawn = await this._deps.draw(type, source).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
+    if (!drawn) return { drawn: false };
+    if (!drawn.ok) return { drawn: false, notDrawn: drawn.error };
+    const { dataUrl, findings, width, height, smallestText } = drawn;
+    return { drawn: true, width, height, ...(smallestText ? { smallestText } : {}), ...(findings ? { findings } : {}), ...(picture ? { dataUrl } : {}) };
+  }
+
   private async _check(payload: Payload): Promise<Result> {
     let source = text(payload["source"]);
     let file: string | undefined;
@@ -127,9 +154,8 @@ export class DiagramToolService {
       file = saved.file;
     }
     const language = text(payload["language"]);
-    if (language === "chart" || (language === undefined && !file && source.trimStart().startsWith("{"))) {
-      return this._checkChart(source);
-    }
+    if (!file && isDiagramSpec(source)) return language === "chart" || (language !== "diagram" && isChart(source)) ? this._checkChart(source, payload) : this._checkParts(source, payload);
+    if (language === "chart") return this._checkChart(source, payload);
     if (source.length > MAX_DIAGRAM_SOURCE_CHARS) {
       return { ok: false, error: `The diagram is ${source.length.toLocaleString()} characters; Mermaid draws at most ${MAX_DIAGRAM_SOURCE_CHARS.toLocaleString()}. Split it.` };
     }
@@ -140,6 +166,7 @@ export class DiagramToolService {
     return {
       ok: true,
       checked: check.checked,
+      ...await this._look("diagram", source, payload),
       ...(check.checked ? {} : { note: `Not verified: ${check.note ?? "the checker is unavailable"}. The diagram was not shown to be wrong.` }),
       kind,
       ...(title ? { title } : {}),
@@ -150,9 +177,12 @@ export class DiagramToolService {
   }
 
   /** A `chart` block's JSON, checked by the parser the chat draws it with. */
-  private _checkChart(source: string): Result {
-    const parsed = parseChartSpec(source);
+  private async _checkChart(source: string, payload: Payload): Promise<Result> {
+    const filled = withChartData(this._deps.workspaceRoot ?? "", source);
+    if (!filled.ok) return { ok: false, language: "chart", error: filled.error };
+    const parsed = parseChartSpec(filled.source);
     if (!parsed.ok) return { ok: false, language: "chart", error: parsed.error };
+    const look = await this._look("chart", source, payload);
     const { spec } = parsed;
     return {
       ok: true,
@@ -162,6 +192,26 @@ export class DiagramToolService {
       type: spec.type,
       rows: spec.rows.length,
       series: chartSeriesNames(spec).length || undefined,
+      ...(filled.from ? { from: filled.from, note: "A `file` is read for previews, saved pictures and slides. A `chart` block in a reply needs its rows in `data`." } : {}),
+      ...(look["findings"] || !parsed.warnings.length ? {} : { findings: parsed.warnings }),
+      ...look,
+    };
+  }
+
+  /** A `diagram` block: nodes, links and groups as JSON. */
+  private async _checkParts(source: string, payload: Payload): Promise<Result> {
+    const parsed = parseDiagramSpec(source);
+    if (!parsed.ok) return { ok: false, language: "diagram", error: parsed.error };
+    const look = await this._look("diagram", source, payload);
+    return {
+      ok: true,
+      checked: true,
+      language: "diagram",
+      kind: describeDiagram(parsed.spec),
+      nodes: parsed.spec.nodes.length,
+      links: parsed.spec.links.length,
+      ...(look["findings"] || !parsed.warnings.length ? {} : { findings: parsed.warnings }),
+      ...look,
     };
   }
 
@@ -207,6 +257,7 @@ export class DiagramToolService {
     const advice = check.ok ? diagramAdvice(body, kind) : [];
     return {
       ok: true,
+      ...(check.ok ? await this._look("diagram", body, payload, false) : {}),
       saved: true,
       created: written.created,
       name: written.name,
@@ -246,6 +297,7 @@ export class DiagramToolService {
     const advice = check.ok ? diagramAdvice(applied.source, kind) : [];
     return {
       ok: true,
+      ...(check.ok ? await this._look("diagram", applied.source, payload, false) : {}),
       saved: true,
       name: written.name,
       file: written.file,

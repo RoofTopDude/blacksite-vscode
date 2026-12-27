@@ -974,7 +974,7 @@ export function answerQuestionCard(turn: Turn, toolCallId: string, questionIndex
  * the execution drawer: a report the agent wrote *for you* is not debug output, and
  * burying it two disclosure levels down is how it ends up never being read.
  */
-const ARTIFACT_TOOLS = new Set(["transcript_document"]);
+const ARTIFACT_TOOLS = new Set(["transcript_document", "ui_show"]);
 
 /** Completed artifact-producing calls, in the order they were issued. */
 export function artifactCallsOf(turn: Turn): ToolCall[] {

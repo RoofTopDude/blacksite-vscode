@@ -15,6 +15,10 @@ Mermaid diagrams, and scatter, stacked-bar, histogram, heatmap and box-plot char
 before sending it, and keeps a large one as a file it patches in place instead of redrawing. Open any
 of them in a full-size viewer with pan, zoom, a minimap, live source editing, and SVG or PNG export.
 
+**Presentations** — ask for a deck and get slides with charts, diagrams, 3D renders and video clips on
+them. The agent checks every slide as a picture. Present from VS Code or a browser, or save an editable
+PowerPoint file, a PDF or a video. Clips can be cut from any longer video. All of it is made locally.
+
 **Codebase Map** — a rendered star-field of your repository. Files are stars, relationships are
 arcs, and folders form territories; a separate Services lens shows deployable units and typed
 routes. The agent queries the same graph for impact analysis, path finding, and neighborhood lookup.

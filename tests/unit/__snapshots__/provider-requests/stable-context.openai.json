@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "c13ed630097843e1",
+    "bodySha256": "86b1c238cf61d26c",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -87,10 +87,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "a1fc5d09b820bd0c"
+        "sha256": "8d31a875410b5046"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -108,7 +110,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "a44220d812ce57ca",
+    "bodySha256": "a70584242f277418",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -209,10 +211,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "a1fc5d09b820bd0c"
+        "sha256": "8d31a875410b5046"
       },
       "tool_choice": "auto",
       "stream": true,

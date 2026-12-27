@@ -203,6 +203,15 @@ real camera moves, take your comments on particular moments, then do the look, t
 finished video file. The parts it builds on the way, such as the set, the camera moves and the sound
 effects, stay in the project's library, so a correction to one of them reaches every shot.
 
+It can also [cut parts out of a longer video](visuals-and-presentations.html#cutting-parts-out-of-longer-videos).
+
+### Presentations
+
+Ask for a deck and the agent writes the slides, with charts, diagrams and 3D renders on them, checks
+each one as a picture, and saves it for PowerPoint, as a PDF or as a video. A finished piece shows live
+in the reply, and **Present** opens a deck in its own tab. See
+[Visuals & Presentations](visuals-and-presentations.html).
+
 ---
 
 ## Approvals
@@ -321,9 +330,13 @@ architecture and C4 diagrams for systems, and pie, Sankey, quadrant, radar, tree
 for quantities. The newer kinds Mermaid has added, such as fishbone, Venn, Wardley map, event model
 and swimlane diagrams, are drawn too.
 
-The agent has a tool that checks a diagram with Mermaid's own parser, and uses it on anything but a
-small diagram, so a typo is usually fixed before you see it. If a diagram still cannot be parsed, you
+The agent has a tool that draws a diagram out of sight and looks at it, and uses it on anything but a
+small one. A typo, or labels too small to read at the width of the chat, are usually fixed before you
+see it. If a diagram still cannot be parsed, you
 see the parser's error above the source; ask the agent to fix it.
+
+For a system with many parts it has a `diagram` block of its own, which groups them and fits the width
+of the panel. See [Architecture diagrams](visuals-and-presentations.html#architecture-diagrams).
 
 ### The diagram viewer
 
@@ -347,7 +360,8 @@ survives a window reload, and **Revert** in the source panel brings back the ori
 
 Mermaid cannot draw every chart, so the agent has its own `chart` block for the rest: grouped and
 stacked bars, several lines with a legend, areas, scatter and bubble plots, histograms, heatmaps,
-donuts and box plots. It describes the chart as data plus a few choices, and Blacksite draws it in
+donuts, waterfalls and box plots. Targets, shaded periods, notes and small charts side by side are
+covered in [Visuals & Presentations](visuals-and-presentations.html#charts). It describes the chart as data plus a few choices, and Blacksite draws it in
 the same colours as the diagrams. Hover a bar, point, slice or cell to see its exact value. A chart is
 laid out for the width of the panel and redrawn when you resize it, so its labels stay readable.
 **Source** shows the data it was drawn from, and the agent is told, by field name, when a chart's data

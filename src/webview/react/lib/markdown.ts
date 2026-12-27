@@ -8,6 +8,7 @@
 
 import DOMPurify from "dompurify";
 import MarkdownIt from "markdown-it";
+import { isDiagramSpec } from "../../../shared/diagram-spec";
 import hljs from "highlight.js/lib/core";
 import hljsBash from "highlight.js/lib/languages/bash";
 import hljsCss from "highlight.js/lib/languages/css";
@@ -214,12 +215,13 @@ function createMarkdownEngine(): MarkdownIt {
     // A diagram is drawn after mount by the Markdown component (lib/mermaid.ts), into the
     // empty .cb-diagram slot. The escaped source stays in the <pre> beneath it: it is what
     // Open, Copy, and the Source toggle read, and what the block shows if drawing fails.
-    if (lang === "mermaid") {
+    if (lang === "mermaid" || (lang === "diagram" && !isDiagramSpec(token.content))) {
       return `<div class="cb cb-mermaid"><div class="cb-header"><span class="cb-lang">mermaid</span><span class="cb-actions"><button class="cb-open" type="button" title="Open in the diagram viewer, with pan and zoom">Open</button><button class="cb-save" type="button" title="Save to this project, where the agent can read and edit it">Save</button><button class="cb-toggle" type="button">Source</button><button class="cb-copy" type="button">Copy</button></span></div><div class="cb-diagram"></div>${rendered}</div>`;
     }
     // A chart is drawn the same way (lib/chart.ts) from its JSON, for what Mermaid cannot draw.
-    if (lang === "chart") {
-      return `<div class="cb cb-chart"><div class="cb-header"><span class="cb-lang">chart</span><span class="cb-actions"><button class="cb-toggle" type="button">Source</button><button class="cb-copy" type="button">Copy</button></span></div><div class="cb-diagram"></div>${rendered}</div>`;
+    // So is a `diagram`, which is an architecture drawing as data. Mermaid under that name is Mermaid.
+    if (lang === "chart" || (lang === "diagram" && isDiagramSpec(token.content))) {
+      return `<div class="cb cb-chart${lang === "diagram" ? " cb-parts" : ""}"><div class="cb-header"><span class="cb-lang">${lang}</span><span class="cb-actions"><button class="cb-toggle" type="button">Source</button><button class="cb-copy" type="button">Copy</button></span></div><div class="cb-diagram"></div>${rendered}</div>`;
     }
     // An auto-detected block is labelled with what it was detected as, marked so the
     // label reads as an inference rather than something the model declared.

@@ -68,6 +68,10 @@ export interface StageSpec {
   /** The moment shown when it is held still. Defaults to the second shot, or the middle. */
   poster?: number;
   loop?: boolean;
+  /** Begin to play when it is first seen. Default true. */
+  autoplay?: boolean;
+  /** The shots are steps to go through one at a time, like slides. */
+  steps?: boolean;
   /** The element to show, such as a renderer's canvas. Without one, the stage makes a canvas. */
   view?: HTMLElement;
   /** Anything to wait for before the first frame: models, textures, fonts. */
@@ -526,7 +530,7 @@ export function stage(spec: StageSpec): void {
   const poster = clamp(spec.poster ?? shots.find((shot) => shot.at > 0)?.at ?? duration / 2, 0, duration);
   const info: StageInfo = {
     kind: "scene", duration, fps, aspect, shots, sound: tracks.length > 0, tracks: tracks.map(({ name, at = 0 }) => ({ name, at })),
-    ...(spec.camera ? { camera: true } : {}), ...(controls.length ? { controls } : {}),
+    ...(spec.steps ? { steps: true } : {}), ...(spec.camera ? { camera: true } : {}), ...(controls.length ? { controls } : {}),
   };
   present({
     info,
@@ -534,7 +538,7 @@ export function stage(spec: StageSpec): void {
     // Played, it opens at the beginning; held still, it opens on something worth looking at.
     start: window.__previewCapture || still() ? poster : 0,
     loop: spec.loop !== false,
-    autoplay: true,
+    autoplay: spec.autoplay !== false,
     ...(tracks.length ? { clips: once(() => renderClips(tracks, duration)) } : {}),
     master: spec.master,
     ready: Promise.resolve().then(() => spec.load?.()).then(() => window.__previewSurfaces?.()),

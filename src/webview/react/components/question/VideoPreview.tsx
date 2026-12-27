@@ -55,7 +55,7 @@ export function VideoPreview({ src, label, fill = false, onMoment, onProblem }: 
         onPlay={tell}
         onPause={tell}
         onVolumeChange={tell}
-        onError={() => onProblem?.("The editor cannot play this video. It plays H.264 in .mp4, and VP8, VP9 or AV1 in .webm.")}
+        onError={() => onProblem?.("VS Code cannot play this video. It plays H.264 in .mp4 only.")}
       />
       {playable && <Transport playable={playable} label={label} onMoment={onMoment} />}
     </div>

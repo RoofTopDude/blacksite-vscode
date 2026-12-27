@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-import { AudioLines, Box, Clapperboard, Code2, Image as ImageIcon, LayoutTemplate, Palette, Video, X, type LucideIcon } from "lucide-react";
+import { AudioLines, Box, Clapperboard, Code2, Image as ImageIcon, LayoutTemplate, Palette, Presentation, Video, Workflow, X, type LucideIcon } from "lucide-react";
 import { PreviewHostContext, type PreviewHost } from "@/components/question/preview-host";
 import { PreviewOverlay } from "@/components/question/PreviewOverlay";
 import { onMessage, post } from "@/lib/bridge";
@@ -12,6 +12,8 @@ export const LIBRARY_KIND_INFO: Record<LibraryKind, { label: string; icon: Lucid
   sound: { label: "Sounds", icon: AudioLines },
   image: { label: "Images", icon: ImageIcon },
   video: { label: "Videos", icon: Video },
+  deck: { label: "Presentations", icon: Presentation },
+  diagram: { label: "Charts and diagrams", icon: Workflow },
   palette: { label: "Palettes", icon: Palette },
   kit: { label: "Modules", icon: Code2 },
 };
@@ -28,7 +30,8 @@ export function LibraryPicture({ item }: { item: LibraryPageItem }) {
 /** The live version of the item called `name`, asked for again whenever `version` changes. */
 export function useLibraryPreview(name: string, version: string | undefined): { shown?: LibraryPagePreview; projectCss: string } {
   const [shown, setShown] = useState<LibraryPagePreview & { projectCss?: string }>();
-  useEffect(() => onMessage((message) => { if (message.type === "library_preview") setShown(message as LibraryPagePreview); }), []);
+  // Several on one page each ask for their own, and hear every answer.
+  useEffect(() => onMessage((message) => { if (message.type === "library_preview" && message.name === name) setShown(message as LibraryPagePreview); }), [name]);
   useEffect(() => { if (name && version) post({ type: "library_show", name }); }, [name, version]);
   return { shown: shown?.name === name ? shown : undefined, projectCss: shown?.projectCss ?? "" };
 }

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Maximize2 } from "lucide-react";
 import { Markdown } from "@/components/ui/markdown";
 import { cn } from "@/lib/utils";
+import { isDiagramSpec } from "../../../../shared/diagram-spec";
 import { isDrawnPreview, parseSwatches, previewType, type QCardPreview } from "../../../../shared/questions";
 import type { PreviewDirection } from "../../../../shared/preview-direction";
 import { PreviewOverlay } from "./PreviewOverlay";
@@ -43,7 +44,7 @@ function DrawnPreview({ preview, label }: { preview: QCardPreview; label: string
     case "colors":
       return <Swatches content={content} />;
     case "diagram":
-      return <Markdown raw={fenced("mermaid", content)} density="compact" className="preview-drawn" />;
+      return <Markdown raw={fenced(isDiagramSpec(content) ? "diagram" : "mermaid", content)} density="compact" className="preview-drawn" />;
     case "chart":
       return <Markdown raw={fenced("chart", content)} density="compact" className="preview-drawn" />;
     case "code":

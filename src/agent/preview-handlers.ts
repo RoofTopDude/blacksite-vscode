@@ -1,30 +1,23 @@
 /* What the agent does with a preview before and after anybody sees it: look at it, save it to a
  * file, keep it in the project's library and find it again. */
-import * as fs from "node:fs";
 import * as path from "node:path";
-import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
-import type { ApprovalScope } from "../approval-scope.js";
-import { describeChoice, fillFromLibrary, Library, LIBRARY_DIR, LIBRARY_KINDS, type LibraryItem, type LibraryKind, type OfferedPreview } from "../library/library.js";
+import { describeChoice, fillFromLibrary, isKeepable, Library, LIBRARY_DIR, LIBRARY_KINDS, librarySlug, type LibraryItem, type LibraryKind, type OfferedPreview } from "../library/library.js";
 import type { CloseLook, MomentRequest } from "../preview-capture.js";
-import { EACH, exportFormat, exportPreview } from "../preview-export.js";
-import { buildSandboxPreview, renderPreview } from "../preview-render.js";
+import { buildSandboxPreview, renderPreview, type PreviewBuildDeps } from "../preview-render.js";
+import { describeSave, savePreview, type SaveRequest } from "../preview-save.js";
 import { describeAnswer, isDrawnPreview, previewType, questionKind, readPreview, type QCardPreview, type QCardQuestion, type QuestionAnswer } from "../shared/questions.js";
 import type { AgentEvent } from "./contracts.js";
+import { browserFor, fail, mayWrite, NO_BROWSER, number, target, text } from "./handler-parts.js";
 import { recordUiPreferenceFromAnswer } from "./question-card.js";
 import type { Payload, ToolCall, ToolHandler, ToolHost } from "./tool-host.js";
 
-const EDIT_WRITE_SCOPE: ApprovalScope = { category: "edit", tier: "write" };
-/** Blacksite's own folders: writing there changes nothing of the project's. */
-const OWN_FOLDERS = [`${LIBRARY_DIR}/`, ".blacksite/scratch/"];
-const NO_BROWSER = "The local browser runtime is unavailable, so previews cannot be drawn out of sight.";
+/** Drawn by the card without a sandbox, and still worth looking at first. */
+const LOOKED_AT: ReadonlySet<string> = new Set(["video", "chart", "diagram"]);
+/** Says how far a long job is, in the row of its call. */
+const teller = (host: ToolHost, { tc }: ToolCall) => (said: string): void => { host.opts.onToolOutput?.({ toolCallId: tc.id, toolName: tc.name, stream: "stdout", text: `${said}\n` }); };
 
-const fail = (error: string): Payload => ({ ok: false, error });
-const text = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
-const number = (value: unknown): number | undefined => (value !== undefined && value !== null && Number.isFinite(Number(value)) ? Number(value) : undefined);
-
-function browserFor(host: ToolHost) {
-  return host.browserUnavailable() ? undefined : host.opts.browserRunner;
-}
+/** What making a preview can need: a deck draws its diagrams and cuts its clips on the way. */
+const buildDeps = (host: ToolHost, call: ToolCall): PreviewBuildDeps => ({ runner: browserFor(host), signal: host.signal, projectCss: host.projectCss().css, onProgress: teller(host, call) });
 
 /** The preview a call describes, with anything it names from the library filled in. */
 function requested(host: ToolHost, payload: Payload): QCardPreview | { error: string } {
@@ -36,77 +29,56 @@ function requested(host: ToolHost, payload: Payload): QCardPreview | { error: st
 
 const isProblem = (value: QCardPreview | { error: string }): value is { error: string } => "error" in value;
 
-export const renderUiPreview: ToolHandler = async (host, { payload }) => {
+export const renderUiPreview: ToolHandler = async (host, call) => {
+  const { payload } = call;
   const runner = browserFor(host);
   if (!runner) return fail(`${NO_BROWSER} Author the preview conservatively and tell the user it could not be verified.`);
   const preview = requested(host, payload);
   if (isProblem(preview)) return fail(preview.error);
-  if (isDrawnPreview(preview) && previewType(preview) !== "video") {
+  if (isDrawnPreview(preview) && !LOOKED_AT.has(previewType(preview))) {
     return fail(`A ${previewType(preview)} preview is drawn by the card itself, so there is nothing to render here. Put it straight on the question; it is checked before the card is shown.`);
   }
   const at = Array.isArray(payload["at"]) ? payload["at"] as MomentRequest[] : payload["at"] !== undefined ? [payload["at"] as MomentRequest] : undefined;
   const { still: _still, ...rendered } = await renderPreview(runner, {
     ...preview,
+    type: previewType(preview),
     height: number(payload["height"]),
     settleMs: number(payload["settleMs"]),
     ...(at?.length ? { moments: at } : {}),
     ...(Array.isArray(payload["close"]) && payload["close"].length ? { close: payload["close"] as CloseLook[] } : {}),
     listen: host.takes("audio", "audio/wav"),
-  }, { workspaceRoot: host.opts.workspaceRoot, projectCss: host.projectCss().css, signal: host.signal });
+  }, { workspaceRoot: host.opts.workspaceRoot, projectCss: host.projectCss().css, signal: host.signal, onProgress: teller(host, call) });
   host.noteBrowserResult(rendered);
   return rendered;
 };
 
-export async function* exportUiPreview(host: ToolHost, { tc, payload }: ToolCall): AsyncGenerator<AgentEvent, unknown> {
+export async function* exportUiPreview(host: ToolHost, call: ToolCall): AsyncGenerator<AgentEvent, unknown> {
+  const { payload } = call;
   const root = host.opts.workspaceRoot;
-  const target = text(payload["path"]);
-  if (!target) return fail("Give the `path` to save to.");
   if (!root) return fail("Saving a preview needs an open workspace folder.");
-  const file = path.resolve(root, target);
-  if (!isPhysicallyWithinWorkspace(root, file)) return fail(`"${target}" is outside the workspace.`);
-  const relative = path.relative(root, file).split(path.sep).join("/");
+  const output = target(root, payload["path"]);
+  if ("error" in output) return fail(output.error);
   const runner = browserFor(host);
   if (!runner) return fail(NO_BROWSER);
   const preview = requested(host, payload);
   if (isProblem(preview)) return fail(preview.error);
-  if (isDrawnPreview(preview)) return fail(`A ${previewType(preview)} preview has nothing to save that is not in the project already.`);
-  const format = exportFormat(file);
+  const refused = yield* mayWrite(host, call, output.relative, `Save ${output.relative} with ${describeSave(output.file)} drawn from a preview`);
+  if (refused) return refused;
 
-  if (!host.editsAllowed() && !OWN_FOLDERS.some((folder) => relative.startsWith(folder))) {
-    const what = format === "wav" ? "sound" : format === "glb" ? "3D model" : format === "png" || format === "jpg" ? "picture" : "video";
-    const outcome = yield* host.approve(tc, EDIT_WRITE_SCOPE, `${fs.existsSync(file) ? "Replace" : "Save"} ${relative} with a ${what} drawn from a preview`, undefined, payload);
-    if (!outcome.granted) {
-      return outcome.deferredMessage
-        ? { ok: false, deferred: true, error: outcome.deferredMessage }
-        : fail(outcome.deniedByPolicy ? "Saving this file requires approval, and this run has nobody to give it. Save it in the library folder instead." : "User denied saving the file.");
-    }
-  }
-
-  const built = await buildSandboxPreview(root, preview);
-  if (!built.ok) return fail(built.error);
-  if (!relative.includes(EACH)) await host.journalBeforeApply(tc)?.([relative]);
-  let shown = 0;
-  const result = await exportPreview(runner, built, {
-    file,
+  const given = (value: unknown): string | number | undefined => (typeof value === "number" ? value : text(value));
+  const result = await savePreview(runner, preview, {
+    file: output.file,
     only: text(payload["only"]),
     width: number(payload["width"]),
     height: number(payload["height"]),
     fps: number(payload["fps"]),
-    from: number(payload["from"]),
-    to: number(payload["to"]),
-    moment: payload["at"] as MomentRequest | undefined,
+    from: given(payload["from"]),
+    to: given(payload["to"]),
+    at: given(payload["at"]),
+    shot: text(payload["shot"]),
     samples: number(payload["samples"]),
-    direction: preview.direction,
-  }, {
-    projectCss: host.projectCss().css,
-    signal: host.signal,
-    onProgress: (done, total) => {
-      const share = Math.floor((done / total) * 10);
-      if (share === shown) return;
-      shown = share;
-      host.opts.onToolOutput?.({ toolCallId: tc.id, toolName: tc.name, stream: "stdout", text: `Drew ${done} of ${total} frames\n` });
-    },
-  });
+    ...(payload["theme"] === "dark" || payload["theme"] === "light" ? { theme: payload["theme"] } : {}),
+  } satisfies SaveRequest, { workspaceRoot: root, projectCss: host.projectCss().css, signal: host.signal, onProgress: teller(host, call) });
   if (!result.ok) return result;
   const files = result.files!.map(({ file: saved, name, bytes }) => ({ path: path.relative(root, saved).split(path.sep).join("/"), ...(name ? { name } : {}), bytes }));
   return { ...result, ...(files.length === 1 ? { path: files[0]!.path } : {}), files };
@@ -153,7 +125,34 @@ export const libraryFind: ToolHandler = (host, { payload }) => {
   };
 };
 
-export const librarySave: ToolHandler = async (host, { payload }) => {
+/** Checks that a preview works and what it looks like, before it is kept or shown. */
+async function check(host: ToolHost, call: ToolCall, given: QCardPreview): Promise<{ error: string } | { picture?: string; seen: Payload }> {
+  const deps = buildDeps(host, call);
+  const { runner } = deps;
+  const type = previewType(given);
+  if (type === "deck") {
+    // Looked at slide by slide, which finds more than playing it does.
+    if (!runner?.withDocument) return { seen: {} };
+    const { still, ok, error, findings, slides } = await renderPreview(runner, { ...given, type }, { ...deps, workspaceRoot: host.opts.workspaceRoot });
+    if (!ok) return { error: error ?? "It could not be drawn." };
+    return { ...(still ? { picture: still } : {}), seen: { ...(findings ? { findings } : {}), slides: slides?.length } };
+  }
+  if (isDrawnPreview(given)) {
+    if (!LOOKED_AT.has(type) || !runner?.withDocument) return { seen: {} };
+    const drawn = await renderPreview(runner, { ...given, type }, { ...deps, workspaceRoot: host.opts.workspaceRoot });
+    return drawn.ok ? { ...(drawn.still ?? drawn.dataUrl ? { picture: drawn.still ?? drawn.dataUrl } : {}), seen: drawn.findings ? { findings: drawn.findings } : {} } : { error: drawn.error ?? "It could not be drawn." };
+  }
+  const built = await buildSandboxPreview(host.opts.workspaceRoot, given, deps);
+  if (!built.ok) return { error: built.error };
+  if (!runner?.withDocument) return { seen: {} };
+  const drawn = await renderPreview(runner, { ...given, height: given.height }, { projectCss: host.projectCss().css, signal: host.signal, built });
+  host.noteBrowserResult(drawn);
+  if (drawn.previewErrors?.length) return { error: `it fails when it runs: ${drawn.previewErrors.slice(0, 3).join(" · ")}` };
+  return { ...(drawn.still ? { picture: drawn.still } : {}), seen: { ...(drawn.findings ? { findings: drawn.findings } : {}), ...(drawn.facts === undefined ? {} : { facts: drawn.facts }) } };
+}
+
+export const librarySave: ToolHandler = async (host, call) => {
+  const { payload } = call;
   const library = new Library(host.opts.workspaceRoot);
   const kind = LIBRARY_KINDS.find((known) => known === payload["kind"]);
   const given = payload["preview"] === undefined ? undefined : readPreview(payload["preview"]);
@@ -162,21 +161,8 @@ export const librarySave: ToolHandler = async (host, { payload }) => {
     const missing = fillFromLibrary(host.opts.workspaceRoot, given);
     if (missing) return fail(missing);
   }
-
-  let picture: string | undefined;
-  let seen: Payload = {};
-  if (given && !isDrawnPreview(given)) {
-    const built = await buildSandboxPreview(host.opts.workspaceRoot, given);
-    if (!built.ok) return fail(`It was not kept, because it does not work: ${built.error}`);
-    const runner = browserFor(host);
-    if (runner?.withDocument) {
-      const drawn = await renderPreview(runner, { ...given, height: given.height }, { projectCss: host.projectCss().css, signal: host.signal, built });
-      host.noteBrowserResult(drawn);
-      if (drawn.previewErrors?.length) return fail(`It was not kept, because it fails when it runs: ${drawn.previewErrors.slice(0, 3).join(" · ")}`);
-      picture = drawn.still;
-      seen = { ...(drawn.findings ? { findings: drawn.findings } : {}), ...(drawn.facts === undefined ? {} : { facts: drawn.facts }) };
-    }
-  }
+  const checked = given && await check(host, call, given);
+  if (checked && "error" in checked) return fail(`It was not kept, because it does not work: ${checked.error}`);
   const saved = library.save({
     name: text(payload["name"]),
     title: text(payload["title"]),
@@ -184,10 +170,44 @@ export const librarySave: ToolHandler = async (host, { payload }) => {
     about: text(payload["about"]),
     ...(Array.isArray(payload["tags"]) ? { tags: payload["tags"].map(String).filter((tag) => tag.trim()).slice(0, 12) } : {}),
     ...(given ? { preview: given } : {}),
-    ...(picture ? { picture } : {}),
+    ...(checked?.picture ? { picture: checked.picture } : {}),
     replace: payload["replace"] === true,
   });
-  return saved.ok ? { ok: true, created: saved.created, ...describeItem(saved.item), ...seen } : saved;
+  return saved.ok ? { ok: true, created: saved.created, ...describeItem(saved.item), ...checked?.seen } : saved;
+};
+
+/**
+ * Puts a finished piece in the reply, live. It is kept in the library first, and the reply shows the
+ * library's item: the transcript then holds a name instead of a scene, and still shows it next week.
+ */
+export const showUi: ToolHandler = async (host, call) => {
+  const { payload } = call;
+  const root = host.opts.workspaceRoot;
+  if (!root) return fail("Showing something in the reply keeps it in the project's library, which needs an open workspace folder.");
+  const library = new Library(root);
+  const existing = text(payload["library"]);
+  const title = text(payload["title"]);
+  if (existing) {
+    const found = library.preview(existing);
+    if ("error" in found) return fail(found.error);
+    return { ok: true, shown: true, library: existing, title: title ?? found.item.title, kind: found.item.kind, type: previewType(found.preview), ...(found.item.about ? { about: found.item.about } : {}) };
+  }
+  const given = readPreview(payload);
+  if (!given) return fail("Nothing to show: give `type` and `content`, `mount`, or the name of a `library` item.");
+  if (!isKeepable(given)) return fail(`A ${previewType(given)} belongs in the reply itself, as text or a fenced block.`);
+  const name = librarySlug(text(payload["name"]) ?? title ?? "");
+  if (!name) return fail("Give it a `title`: what the user reads above it.");
+  const checked = await check(host, call, given);
+  if ("error" in checked) return fail(`It was not shown, because it does not work: ${checked.error}`);
+  // The next version of the same piece takes its place; something else of that name is left alone.
+  const before = library.read(name);
+  const free = !before || payload["replace"] === true ? name : Array.from({ length: 200 }, (_, index) => `${name}-${index + 2}`).find((each) => !library.read(each)) ?? name;
+  const saved = library.save({ name: free, title: title ?? name, about: text(payload["about"]), preview: given, ...(checked.picture ? { picture: checked.picture } : {}), replace: payload["replace"] === true });
+  if (!saved.ok) return saved;
+  return {
+    ok: true, shown: true, library: saved.item.name, title: saved.item.title, kind: saved.item.kind, type: previewType(given), ...(saved.item.about ? { about: saved.item.about } : {}),
+    ...checked.seen, note: `It is in the reply now, and in the library as "${saved.item.name}". Do not repeat its content; say in a sentence what to look at. To change it, call this again with \`name\`: "${saved.item.name}" and \`replace\`: true.`,
+  };
 };
 
 // ── What the user decided ───────────────────────────────────────────────────────────────────

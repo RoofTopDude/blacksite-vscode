@@ -59,6 +59,13 @@ const PUBLISHED = [
     icon: "message-square",
   },
   {
+    file: "guide/visuals-and-presentations.md",
+    title: "Visuals & Presentations",
+    blurb: "Charts, diagrams, 3D scenes and whole slide decks made in the chat, clips cut from longer videos, and saving to PowerPoint, PDF or video.",
+    group: "Using Blacksite",
+    icon: "presentation",
+  },
+  {
     file: "guide/map-guide.md",
     title: "Using the Codebase Map",
     blurb: "What the map shows, how to navigate it, the queries the agent runs against it, and how notes turn knowledge into graph edges.",

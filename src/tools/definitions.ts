@@ -1250,16 +1250,19 @@ export const DIAGRAM_TOOLS: ToolDefinition[] = [
   tool(
     "diagram_check",
     "diagram.check",
-    "Check diagram source before you put it in a reply: runs the same Mermaid parser the chat draws with, and for a `chart` block the same validator. " +
-    "Returns ok, or the parser's error with the line it blames and a numbered excerpt around it. Also reports the diagram's size and, for a large flowchart, whether to switch to the ELK layout or split it. " +
-    "Use it on any diagram that is not small and simple, and on every fix for a diagram that failed to draw. Pass `source`, or the `name` of a saved diagram. " +
+    "Check a chart or diagram before you put it in a reply, and see it: it is parsed and drawn as the chat will draw it, at the chat's width, and the picture comes back with `findings` about text too small or cut off, overlaps, and anything wider than the chat. " +
+    "A source that does not parse comes back with the line it blames and a numbered excerpt around it. Look at the picture for what no check can say: whether the point is what stands out. " +
+    "Use it on any drawing that is not small and simple, and on every fix for one that failed. Pass `source`, or the `name` of a saved diagram. " +
+    "For parts and how they talk (architecture, services, data flow) write a `diagram` block instead of a Mermaid flowchart: one JSON object that is laid out for the space it is given, so it stays readable with thirty parts. {\"nodes\": [{\"id\", \"label\", \"detail\", \"kind\", \"group\", \"highlight\"}], \"links\": [[\"from\", \"to\", \"words\"] or {\"from\", \"to\", \"label\", \"dashed\", \"both\", \"step\", \"highlight\"}], \"groups\": [{\"id\", \"label\"}], \"title\", \"direction\": \"auto\" | \"right\" | \"down\"}. `kind` picks the icon: service, browser, mobile, person, database, cache, queue, storage, cloud, function, model, file, security, schedule, external, tool. Everything else is Mermaid. " +
     "Mermaid types beyond the common ones: `timeline`, `gitGraph`, `journey`, `kanban`, `treeView-beta` (file trees), `ishikawa-beta` (cause and effect), `treemap-beta` (nested sizes), `architecture-beta` (groups and services), `C4Context`, `block-beta` (grids), `swimlane-beta`, `wardley-beta`, `eventmodeling`, `venn-beta`, `packet-beta`, `requirementDiagram`, `sankey-beta` (flows between stages), `quadrantChart`, `radar-beta`, `pie` (8 slices at most), `xychart-beta` (one bar series and one line series). The `-beta` types have stricter syntax, so always check them. " +
     "Colour belongs to the renderer (no `theme` or `themeVariables`); emphasise with `classDef`. Front matter `config:` may set `layout: elk` (better for a flat, dense flowchart, worse for one with subgraphs), `flowchart.curve`, `gantt.axisFormat`, `xyChart.showDataLabel`, or `xyChart.chartOrientation`. " +
-    "A `chart` block is one JSON object: `type` (`bar` `line` `area` `scatter` `histogram` `heatmap` `donut` `box`), `title`, `subtitle`, `x`, `y` (a field, or an array of fields with one series each), `series` (a field whose values become the series, alongside a single `y`), `size` (scatter), `value` and `category` (histogram, heatmap, donut, box), `data` (row objects, or the cheaper {\"columns\": [...], \"rows\": [[...]]}), and optionally `stack` (true or \"percent\"), `horizontal`, `bins`, `unit`, `xLabel`, `yLabel`, `names`. At most 8 series and 2,000 rows, so aggregate first.",
+    "A `chart` block is one JSON object: `type` (`bar` `line` `area` `scatter` `histogram` `heatmap` `donut` `box` `waterfall`), `title`, `subtitle`, `x`, `y` (a field, or an array of fields with one series each), `series` (a field whose values become the series, alongside a single `y`), `size` (scatter), `value` and `category` (histogram, heatmap, donut, box), `data` (row objects, or the cheaper {\"columns\": [...], \"rows\": [[...]]}), and optionally `stack` (true or \"percent\"), `horizontal`, `bins`, `unit`, `xLabel`, `yLabel`, `names`, `sort` (\"desc\"), `lineSeries` (fields drawn as lines over bars), `facet` (a field whose every value gets a small chart on the same scales), `totals` (waterfall), `yScale` (\"log\"), `yMin`, `yMax`. " +
+    "Dates along `x` (2026-03-05) are spaced by time. Say what the data means on the chart: `target` ({\"value\": 200, \"label\": \"Target\"}), `lines` ({\"x\": \"2026-03-01\", \"label\": \"Launch\"}), `bands` ({\"from\", \"to\", \"label\"}), `notes` ({\"x\", \"text\"}), and `highlight` for the one series or category to look at. At most 8 series and 2,000 rows, so aggregate first.",
     {
-      source: str("The diagram source to check (Mermaid, or the JSON of a chart block). Omit it to check a saved diagram by name."),
+      source: str("The source to check: Mermaid, or the JSON of a chart or diagram block. Omit it to check a saved diagram by name."),
       name: str("Name of a saved diagram, e.g. request-flow.mmd."),
-      language: enumStr("What the source is: mermaid (default) or chart. A source starting with { is taken as a chart.", ["mermaid", "chart"]),
+      language: enumStr("What the source is. Worked out from the source when left out.", ["mermaid", "chart", "diagram"]),
+      draw: bool("false to check the source without drawing it. Default true."),
     },
   ),
   tool(
@@ -2228,7 +2231,7 @@ const previewFields = () => ({
   type: enumStr("What `content` is.", [...PREVIEW_TYPES]),
   content: str("What to show, written as `type` says:\n"
     + "- html: markup for a mock-up; a fragment is enough. Style it with <style>, inline styles, the project's own classes (its stylesheet is loaded), or the ready-made bs-card, bs-row, bs-between, bs-stack, bs-grid, bs-list, bs-btn, bs-btn-primary, bs-input, bs-badge, bs-title, bs-muted, bs-small, bs-active, bs-bar, bs-line, bs-avatar, bs-window. Colours that follow the editor theme: var(--bs-bg), --bs-fg, --bs-muted, --bs-accent, --bs-surface, --bs-border, --bs-danger, --bs-warning, --bs-success. A <script> runs; onclick=\"\" attributes do not.\n"
-    + "- diagram: Mermaid source. - chart: the same JSON as a ```chart block. - code: a snippet, or a diff with `language`: \"diff\". - markdown: a table or short text.\n"
+    + "- diagram: Mermaid source, or the JSON of a ```diagram block. - chart: the same JSON as a ```chart block; here `file` may name a CSV or JSON of the workspace instead of `data`. - deck: a presentation, as the path of a `.deck.md` file or its Markdown (the presentations skill has the format). - code: a snippet, or a diff with `language`: \"diff\". - markdown: a table or short text.\n"
     + "- colors: one colour per line, optionally named (\"Accent: #7c5cff\"). - image: path of a picture in the workspace. - video: path of a video in the workspace.\n"
     + "- model: paths of 3D models (.glb, .gltf, .fbx, .obj, .stl, .ply), one per line, optionally named (\"Crate: assets/crate.glb\"). Several are shown apart and then to scale. - audio: paths of sounds, one per line, optionally named; several can be compared.\n"
     + "- script: JavaScript, TypeScript or JSX for something that moves, responds, or is 3D or heard. Draw into document.body, or `export default` a React component. Installed packages, CSS, images, models and sounds import normally, and so does anything in the library (`library/<name>`). "
@@ -2317,11 +2320,11 @@ export const UI_TOOLS: ToolDefinition[] = [
     "ui.preview_render",
     "Draw a preview out of sight and see it, exactly as question_card would show it. Takes the same fields as an option's `preview`. "
       + "question_card already checks that a preview works; use this when how it looks or sounds is worth checking first, as with a scene, a sound, a real component, or a design you mean to stand behind. Look at the image for layout, hierarchy, cropping and legibility, not only at `ok`. "
-      + "Something on a timeline comes back as a labelled sheet of moments, two per shot unless `at` names others. A sheet shows whether a scene works and is too small to show whether it is well made: `close` draws parts of it large, as they would be saved. Its sound comes back as a waveform, a spectrogram and measurements, for the mix and for each track, and as sound when you can hear. A model comes back with its size, triangles, materials and animations. "
+      + "Something on a timeline comes back as a labelled sheet of moments, two per shot unless `at` names others. A sheet shows whether a scene works and is too small to show whether it is well made: `close` draws parts of it large, as they would be saved. Its sound comes back as a waveform, a spectrogram and measurements, for the mix and for each track, and as sound when you can hear. A model comes back with its size, triangles, materials and animations. A deck comes back as a sheet of its slides, each one measured for text that is cut off, too small or overlapping; give `at` a slide number to see one large. "
       + "`findings` says what the pictures and samples show that you probably did not intend, `previewErrors` what went wrong inside, and `contentHeight` the height the card will give it. A video file in the workspace can be looked at the same way. Needs a local browser.",
     {
       ...previewFields(),
-      at: arr(str(""), "Moments to look at, up to 12: seconds (\"2.5\"), how far through (\"50%\"), or a shot's name. Anything not on a timeline is played through to them, up to 30 seconds."),
+      at: arr(str(""), "Moments to look at, up to 12: seconds (\"2.5\"), how far through (\"50%\"), or a shot's name. For a deck: slides (\"3\", \"5-8\", or words of a title). Anything not on a timeline is played through to them, up to 30 seconds."),
       close: arr(obj("", {
         x: num("Left edge of the part, as a share of the picture (0 to 1)."),
         y: num("Top edge, as a share of the picture."),
@@ -2337,8 +2340,9 @@ export const UI_TOOLS: ToolDefinition[] = [
     "ui_preview_export",
     "ui.preview_export",
     "Save a preview to a file in the workspace, drawn at full quality from the same source the user saw. Takes the same fields as an option's `preview`, plus where to put it. "
-      + "The ending of `path` says what is saved: .webm or .mp4 for a video with its sound, .png or .jpg for a still, .wav for the sound, .glb for a 3D model shown with `showModels`. "
-      + "Put {name} in the file name to save every track or every model to a file of its own (\"assets/sfx/{name}.wav\"), or name one with `only`. "
+      + "The ending of `path` says what is saved. A scene: .webm or .mp4 for a video with its sound, .png or .jpg for a still, .wav for the sound, .glb for a 3D model shown with `showModels`. "
+      + "A deck: .pptx (text, tables, charts and notes stay editable, and videos play), .pdf, .html (one file that plays in any browser), .mp4 or .webm, .png or .jpg for slides. A chart or diagram: .svg, .png or .jpg. A video file: any of the video, still and sound endings, to convert it or keep a part. "
+      + "Put {name} in the file name to save every track, model or slide to a file of its own (\"assets/sfx/{name}.wav\"), or name one with `only`. "
       + "Use it once something is agreed, or to turn a sound or model built in code into an asset the project can load. A video is drawn frame by frame and takes longer than it plays.",
     {
       path: str("Workspace-relative file to write."),
@@ -2347,17 +2351,59 @@ export const UI_TOOLS: ToolDefinition[] = [
       width: num("Width in pixels (default 1280, up to 3840)."),
       height: num("Height in pixels. Defaults to what the preview's shape gives."),
       fps: num("Frames per second for a video, up to 60. Defaults to the stage's own."),
+      shot: str("For a video of a scene: only this shot, by name."),
+      theme: enumStr("For a chart or diagram: the page it will be put on. Default light.", ["light", "dark"]),
       from: num("Where in the timeline to begin, in seconds."),
       to: num("Where to end, in seconds. Needed for a video of something that is not on a timeline."),
-      at: str("For a still: the moment to save, as seconds, \"50%\", or a shot's name."),
+      at: str("For a still: the moment to save, as seconds, \"50%\", or a shot's name. For a deck: which slide."),
       samples: num("For a scene made with `film`: how many times each frame is drawn and averaged, 1 to 256. More is smoother and slower. Default 96 for a still, 24 for a video."),
+    },
+    ["path"],
+  ),
+  tool(
+    "ui_show",
+    "ui.show",
+    "Put something you made into the reply, live: a 3D scene that plays, a presentation the user can click through, a mock-up, a model, a sound, a video, a chart. It appears as a card with a full-size view, and stays there when the conversation is opened again. Takes the same fields as an option's `preview`, and a `title`. "
+      + "Use it to hand over finished work that has to be seen or heard; for a choice between things use question_card, and a simple chart or diagram can go in the reply as a fenced block. "
+      + "It is checked first, and not shown if it does not work. It is kept in the project's library, so to change it later call this again with the same `name` and `replace`.",
+    {
+      title: str("What the user reads above it, in a few words."),
+      about: str("A sentence under the title, when it needs one."),
+      name: str("Library name, with dashes. Made from the title when left out."),
+      replace: bool("Put this in place of the item that has this name now, and in the card that shows it."),
+      ...previewFields(),
+    },
+  ),
+  tool(
+    "video_clip",
+    "video.clip",
+    "Cut parts out of a video in the workspace: a few seconds of a long render for a slide, each scene of a recording as its own file, several parts joined into one. The cut is exact to the frame, and picture and sound stay together. Nothing else needs to be installed. "
+      + "Give `video` with `from` and `to` for one part, or `segments` for several. Segments are joined in order, or saved separately when `path` has {name} in it (\"clips/{name}.mp4\"). A segment can name another `video`, so clips from different files can be put together. "
+      + "The ending of `path` says what is written: .mp4 (plays everywhere, PowerPoint included), .webm (smaller, for the web), .png or .jpg for the picture at `from`, .wav for the sound. "
+      + "You get back the first and last picture of each clip: check that it does not begin or end in the middle of something. To find the times first, look at the video with ui_preview_render (type \"video\"), whose `at` shows any moments you name. "
+      + "For a scene you made in code, ui_preview_export with `from`, `to` or `shot` draws just that part from the source, which is sharper than cutting a file. A deck needs no file at all: its video block takes `from` and `to` itself.",
+    {
+      video: str("The video: a workspace path, or \"library/<name>\"."),
+      from: str("Where to begin: seconds (\"12.5\"), a clock time (\"1:23.5\"), or how far through (\"40%\"). Defaults to the start."),
+      to: str("Where to end, written the same way. Defaults to the end."),
+      segments: arr(obj("", {
+        name: str("Stands for {name} in the path."),
+        video: str("Another video than the call's."),
+        from: str("Where it begins."),
+        to: str("Where it ends."),
+      }), "Several parts, in the order they should play."),
+      path: str("Workspace-relative file to write."),
+      width: num("Width in pixels. Defaults to the video's own."),
+      height: num("Height in pixels. Defaults to what the video's shape gives."),
+      fps: num("Frames per second. Defaults to the video's own."),
+      mute: bool("Leave the sound out."),
     },
     ["path"],
   ),
   tool(
     "library_find",
     "library.find",
-    "Look through the project's library: interface mock-ups, scenes, 3D models, sounds, pictures, palettes and reusable code kept from earlier work, with what the user decided about each. "
+    "Look through the project's library: interface mock-ups, scenes, 3D models, sounds, pictures, palettes, presentations, charts and reusable code kept from earlier work, with what the user decided about each. "
       + "Look here before making something that may already exist, when the user mentions something from before (\"the second one\", \"last week's door sound\"), or to see what they tend to choose. "
       + "Each item says how to use it: `show` goes into a preview, `import` into a script, and `source` and `files` can be read, copied and edited like any other file.",
     {

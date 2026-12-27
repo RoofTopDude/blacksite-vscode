@@ -96,6 +96,7 @@ import { TranscriptDocumentService } from "./transcript-document.js";
 import { DiagramChecker } from "./diagrams/diagram-checker.js";
 import { DiagramStore } from "./diagrams/diagram-store.js";
 import { DiagramToolService } from "./diagrams/diagram-tools.js";
+import { lookAtDrawing } from "./visuals/drawing.js";
 import { OPEN_DIAGRAM_COMMAND } from "./diagrams/diagram-viewer.js";
 import { showMarkdownPreview } from "./markdown-preview.js";
 import { AgentActivityBus } from "./agent-activity-bus.js";
@@ -139,6 +140,8 @@ import { renderWebviewHtml } from "./webview-html.js";
 import type { ApprovalDecision } from "./approval-gate.js";
 import { resolveExistingWorkspaceFile } from "./workspace-paths.js";
 import { QuestionPanel } from "./question-panel.js";
+import { Library } from "./library/library.js";
+import { libraryCard, showLibraryItem } from "./library/library-page.js";
 import { readAnswer, type QCardQuestion, type QuestionAnswer } from "./shared/questions.js";
 import type { QuestionCardReply } from "./agent/contracts.js";
 import type { PreviewProblem } from "./question-previews.js";
@@ -1795,6 +1798,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._diagramService ??= new DiagramToolService({
       store: new DiagramStore(this._workspaceRoot),
       checker: this._diagramChecker,
+      workspaceRoot: this._workspaceRoot,
+      draw: async (type, source) => (this._chromium.available() ? lookAtDrawing(this._chromium, type, source, { workspaceRoot: this._workspaceRoot, signal: this._runner.signal }) : undefined),
       openInViewer: (file) => { void vscode.commands.executeCommand(OPEN_DIAGRAM_COMMAND, { file }); },
     });
     const service = this._diagramService;
@@ -3324,6 +3329,25 @@ export class ChatProvider implements vscode.WebviewViewProvider {
             }))
           : [];
         await this._attachments.pasteAll(files);
+        break;
+      }
+
+      case "library_card":
+        this._post({ type: "library_card", ...libraryCard(this._workspaceRoot, String(msg.name ?? "")) });
+        break;
+      case "library_show":
+        void showLibraryItem(this._view?.webview, this._workspaceRoot, String(msg.name ?? ""), this.previewProjectCss(), this._chromium);
+        break;
+      case "library_present":
+        await vscode.commands.executeCommand("blacksite.openPresentation", { library: String(msg.name ?? "") });
+        break;
+      case "library_open": {
+        const item = new Library(this._workspaceRoot).read(String(msg.name ?? ""));
+        const file = item?.source ?? item?.files[0]?.path;
+        if (!file) break;
+        const uri = vscode.Uri.file(path.resolve(this._workspaceRoot, file));
+        if (item!.source || item!.kind === "deck") await vscode.window.showTextDocument(uri, { preview: true });
+        else await vscode.commands.executeCommand("revealInExplorer", uri);
         break;
       }
 

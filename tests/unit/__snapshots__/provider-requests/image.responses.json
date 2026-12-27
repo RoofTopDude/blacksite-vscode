@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "6431d30d432e96ba",
+    "bodySha256": "ed9f0c4d0b7b5bcd",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -91,10 +91,12 @@
           "ui_design_tokens",
           "ui_preview_render",
           "ui_preview_export",
+          "ui_show",
+          "video_clip",
           "library_find",
           "library_save"
         ],
-        "sha256": "8dd1c7dada10316a"
+        "sha256": "8ffec12ea40ee99b"
       },
       "tool_choice": "auto",
       "stream": true,

@@ -10,7 +10,8 @@ import type { DocumentPage } from "./chromium-runner.js";
 import { readPreviewTimeline, type PreviewTimeline } from "./shared/preview-baseline.js";
 import { listeningCopy, startsLate, type SoundFacts } from "./shared/sound-analysis.js";
 import type { PreviewDirection } from "./shared/preview-direction.js";
-import type { CaptureApi, SheetResult, SoundLane, SoundResult, SoundSource, TrackReport } from "./shared/preview-tools.js";
+import { runtimeScript } from "./preview-modules.js";
+import type { CaptureApi, LayoutReport, MomentPicture, SheetResult, SoundLane, SoundResult, SoundSource, TrackReport } from "./shared/preview-tools.js";
 
 /** A moment to look at: seconds, the name of a shot, or how far through ("50%"). */
 export type MomentRequest = number | string;
@@ -71,6 +72,9 @@ const STAGE_TIMEOUT_MS = 10_000;
 const MAX_FACTS_CHARS = 4_000;
 /** Vision models scale anything wider than this down. */
 const SHEET_WIDTH = 1_540;
+
+/** Text smaller than this cannot be read on a card. */
+const SMALLEST_TEXT = 9;
 
 const seconds = (time: number): string => `${Number(time.toFixed(2))}s`;
 export const momentLabel = ({ time, shot }: Moment): string => (shot ? `${seconds(time)} · ${shot}` : seconds(time));
@@ -148,6 +152,22 @@ export function seekStage(document: DocumentPage, time: number, take: StageTake 
   return document.evaluate(`window.__previewStage.seek(${JSON.stringify({ time, ...take })})`, "frame");
 }
 
+/** Give the page another size and wait until the preview has it. The preview runs in a process of its
+ *  own, which hears of the new size a little later: a moment drawn before that is drawn for the old
+ *  one, and nothing draws it again. */
+export async function resizeStage(document: DocumentPage, width: number, height: number): Promise<void> {
+  await document.resize(width, height);
+  for (let tries = 0; tries < 60; tries++) {
+    if (await document.evaluate(`innerWidth === ${width} && innerHeight === ${height}`, "frame") === true) return;
+    await document.wait(16);
+  }
+}
+
+/** Wait until what was drawn last is on the screen, for the same reason. */
+export function shown(document: DocumentPage): Promise<unknown> {
+  return document.evaluate("new Promise(function (done) { var late = setTimeout(done, 250); requestAnimationFrame(function () { requestAnimationFrame(function () { clearTimeout(late); done(); }); }); })", "frame");
+}
+
 /** The finished mix, or one track of it. */
 export function stageSound(document: DocumentPage, track?: number): Promise<{ sampleRate: number; channels: number; data: string } | null> {
   return document.evaluate(`window.__previewStage.pcm(${track ?? ""})`, "frame") as Promise<{ sampleRate: number; channels: number; data: string } | null>;
@@ -170,14 +190,25 @@ export function momentFindings(moments: readonly LookedAtMoment[], canvas: boole
   return findings;
 }
 
-async function layOut(document: DocumentPage, shots: readonly Shot[], width: number, below?: string) {
-  const columns = shots.length <= 3 ? shots.length : shots.length === 4 ? 2 : shots.length <= 9 ? 3 : 4;
+function layOut(document: DocumentPage, shots: readonly Shot[], width: number, below?: string) {
+  return layOutPictures(document, shots.map((shot) => ({ url: jpegUrl(shot.picture), label: momentLabel(shot) })), width, below);
+}
+
+async function layOutPictures(document: DocumentPage, pictures: MomentPicture[], width: number, below?: string) {
+  const columns = pictures.length <= 3 ? pictures.length : pictures.length === 4 ? 2 : pictures.length <= 9 ? 3 : 4;
   return captureApi(document).sheet({
-    pictures: shots.map((shot) => ({ url: jpegUrl(shot.picture), label: momentLabel(shot) })),
+    pictures,
     columns,
     cell: Math.min(width, Math.floor((SHEET_WIDTH - (columns + 1) * 8) / columns)),
     ...(below ? { below } : {}),
   });
+}
+
+/** Lay out pictures that have been taken already, and say what they show. */
+export async function lookAtPictures(document: DocumentPage, shots: ReadonlyArray<Moment & { url: string }>, width: number, below?: string): Promise<Look> {
+  const { sheet, moments } = await layOutPictures(document, shots.map((shot) => ({ url: shot.url, label: momentLabel(shot) })), width, below);
+  const seen = shots.map(({ time, shot }, index) => ({ time, ...(shot ? { shot } : {}), ...moments[index] }));
+  return { dataUrl: sheet, still: shots[shots.length >> 1]!.url, moments: seen, findings: momentFindings(seen, true), flat: seen.every((moment) => moment.flat) };
 }
 
 /** Hear a stage: the mix, and when it has several sounds, each of them. */
@@ -195,7 +226,7 @@ async function hearStage(document: DocumentPage, timeline: PreviewTimeline, titl
     // Alternatives one after another have no mix worth measuring, only the gaps between them.
     ...(timeline.compared ? {} : { sound: heard.facts }),
     ...(tracks.length ? { tracks } : {}),
-    ...(listen ? { clips: [clipOf(pcm, timeline.compared ? `Each sound in turn (${tracks.map((track) => track.name).join(", ")})` : tracks.length ? "The finished mix" : title)] } : {}),
+    ...(listen ? { clips: [listeningClip(pcm, timeline.compared ? `Each sound in turn (${tracks.map((track) => track.name).join(", ")})` : tracks.length ? "The finished mix" : title)] } : {}),
     findings: [
       ...(timeline.compared ? [] : faults(heard.facts, timeline.kind === "sound")),
       ...tracks.flatMap((track) => faults(track.sound, placed(track)).map((problem) => `${track.name}: ${problem}`)),
@@ -203,7 +234,8 @@ async function hearStage(document: DocumentPage, timeline: PreviewTimeline, titl
   };
 }
 
-function clipOf(pcm: { sampleRate: number; channels: number; data: string }, name: string): PreviewClip {
+/** A soundtrack made small enough to be played to a model. */
+export function listeningClip(pcm: { sampleRate: number; channels: number; data: string }, name: string): PreviewClip {
   const bytes = Buffer.from(pcm.data, "base64");
   const samples = new Int16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + (bytes.byteLength & ~1)));
   return { name, mediaType: "audio/wav", data: Buffer.from(listeningCopy(samples, pcm.channels, pcm.sampleRate)).toString("base64") };
@@ -246,10 +278,11 @@ export async function lookAtStage(document: DocumentPage, timeline: PreviewTimel
 
   const chosen = chooseMoments(timeline, options.moments);
   if ("error" in chosen) return chosen;
-  await document.resize(options.width, options.height ?? Math.round(options.width / (timeline.aspect ?? 16 / 9)));
+  await resizeStage(document, options.width, options.height ?? Math.round(options.width / (timeline.aspect ?? 16 / 9)));
   const shots: Shot[] = [];
   for (const moment of chosen) {
     await seekStage(document, moment.time);
+    await shown(document);
     shots.push({ ...moment, picture: await document.screenshot({ type: "jpeg", quality: 92 }) });
   }
   const { sheet, moments } = await layOut(document, shots, options.width, heard?.picture);
@@ -280,8 +313,9 @@ async function lookClosely(document: DocumentPage, timeline: PreviewTimeline, cl
     if ("error" in chosen) return chosen;
     const width = Math.round(Math.min(WIDEST, CLOSE_WIDTH / part.width));
     const height = Math.round(width / aspect);
-    await document.resize(width, height);
+    await resizeStage(document, width, height);
     await seekStage(document, chosen[0]!.time, { quality: "final", still: true });
+    await shown(document);
     const picture = await document.screenshot({ type: "jpeg", quality: 92, clip: { x: Math.round(part.x * width), y: Math.round(part.y * height), width: Math.round(part.width * width), height: Math.round(part.width * height) } });
     shots.push({ ...chosen[0]!, picture, part: `${Math.round(part.x * 100)}% across, ${Math.round(part.y * 100)}% down, ${Math.round(part.width * 100)}% wide` });
   }
@@ -292,6 +326,15 @@ async function lookClosely(document: DocumentPage, timeline: PreviewTimeline, cl
   });
   const seen = shots.map(({ time, shot, part }, index) => ({ time, ...(shot ? { shot } : {}), part, ...(measured[index]?.flat ? { flat: measured[index].flat } : {}) }));
   return { dataUrl: sheet, timeline, moments: seen, findings: await stageNotes(document), flat: seen.every((moment) => moment.flat) };
+}
+
+/** What is wrong with how the preview's page is laid out, measured where it is drawn. */
+async function measurePage(document: DocumentPage): Promise<string[]> {
+  try {
+    await document.evaluate(await runtimeScript("measure"), "frame");
+    const report = await document.evaluate(`window.__measureLayout({ smallest: ${SMALLEST_TEXT} })`, "frame") as Partial<LayoutReport> | null;
+    return report?.findings ?? [];
+  } catch { return []; }
 }
 
 const HAS_CANVAS = "!!document.querySelector('canvas')";
@@ -318,10 +361,11 @@ export async function lookAtDocument(document: DocumentPage, options: { width: n
   const picture = await document.screenshot();
   const canvas = await document.evaluate(HAS_CANVAS, "frame").catch(() => false) === true;
   const dataUrl = `data:image/png;base64,${picture.toString("base64")}`;
-  if (!canvas) return { dataUrl, still: dataUrl, findings: [], flat: false };
+  const layout = await measurePage(document);
+  if (!canvas) return { dataUrl, still: dataUrl, findings: layout, flat: false };
   const { moments } = await captureApi(document).sheet({ pictures: [{ url: dataUrl, label: "" }], columns: 1, cell: 0 });
   const seen = [{ time: options.settleMs / 1_000, ...moments[0] }];
-  return { dataUrl, still: dataUrl, findings: momentFindings(seen, true), flat: !!moments[0]?.flat };
+  return { dataUrl, still: dataUrl, findings: [...momentFindings(seen, true), ...layout], flat: !!moments[0]?.flat };
 }
 
 /** The seconds to play through to, or why they cannot be used. */

@@ -34,7 +34,7 @@ export interface QCardPreviewMount {
 /** Drawn by the card itself: nothing runs, so nothing can fail at the moment the user looks. */
 export const DRAWN_PREVIEW_TYPES = ["diagram", "chart", "code", "colors", "image", "video", "markdown"] as const;
 /** Drawn inside the sandboxed frame. */
-export const SANDBOX_PREVIEW_TYPES = ["html", "script", "component", "model", "audio"] as const;
+export const SANDBOX_PREVIEW_TYPES = ["html", "script", "component", "model", "audio", "deck"] as const;
 export const PREVIEW_TYPES = [...SANDBOX_PREVIEW_TYPES, ...DRAWN_PREVIEW_TYPES] as const;
 export type QCardPreviewType = (typeof PREVIEW_TYPES)[number];
 

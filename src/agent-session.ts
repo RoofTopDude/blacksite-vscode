@@ -248,6 +248,16 @@ const RESULT_IMAGES: Readonly<Record<string, { field: string; describe: string; 
     optional: true,
     describe: "This is a scene as the user framed it by hand. Describe the framing exactly: where the subject sits, how much of it is seen, the height and angle of the camera, and what is in front of and behind it.",
   },
+  diagram_check: {
+    field: "dataUrl",
+    optional: true,
+    describe: "Review this chart or diagram as the user will see it in the chat. Say what it shows, then name anything wrong: text that is cut off, tiny, faint or overlapping, lines that cross labels, colours that cannot be told apart, a shape that does not fit the data.",
+  },
+  video_clip: {
+    field: "dataUrl",
+    optional: true,
+    describe: "These are the first and last picture of each clip that was cut, labelled. Say what each shows, and whether a clip starts or ends in the middle of something: a fade, a blur, the previous or the next scene.",
+  },
   // The whole point of this tool is that the agent *looks* at its own preview before the user does,
   // so the screenshot has to arrive as a real vision block.
   ui_preview_render: {
@@ -2805,7 +2815,7 @@ export class AgentSession {
     const problems = await prepareQuestionPreviews(questions, {
       workspaceRoot: this.opts.workspaceRoot,
       projectCss: this._previewProjectCss().css,
-      ...(diagrams ? { checkDiagram: (source, language) => diagrams.dispatch("check", { source, language }) } : {}),
+      ...(diagrams ? { checkDiagram: (source, language) => diagrams.dispatch("check", { source, language, draw: false }) } : {}),
       ...(this.opts.browserRunner && !this._browserUnavailable ? { runner: this.opts.browserRunner } : {}),
       signal: this._signal,
       onPicture: (question, option, dataUrl) => pictures[question]!.set(option ?? "", dataUrl),

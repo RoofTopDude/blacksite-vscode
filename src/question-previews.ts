@@ -11,6 +11,9 @@ import type { BrowserRunner } from "./chromium-runner.js";
 import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
 import { fillFromLibrary } from "./library/library.js";
 import { buildSandboxPreview, CARD_PREVIEW_WIDTH, renderPreview, type BuiltPreview } from "./preview-render.js";
+import { isDiagramSpec } from "./shared/diagram-spec.js";
+import { forEditor } from "./video/playable.js";
+import { withChartData } from "./visuals/chart-data.js";
 import { isDrawnPreview, parseSwatches, previewType, readAssets, type QCardPreview, type QCardQuestion } from "./shared/questions.js";
 
 export interface PreviewProblem {
@@ -24,12 +27,14 @@ export interface PreviewPreparation {
   /** The stylesheet the card will load into the sandbox. */
   projectCss?: string;
   /** Parses Mermaid and chart sources. Absent where the diagram tools are. */
-  checkDiagram?: (source: string, language: "mermaid" | "chart") => Promise<Record<string, unknown>>;
+  checkDiagram?: (source: string, language: "mermaid" | "diagram" | "chart") => Promise<Record<string, unknown>>;
   /** Draws sandboxed previews out of sight. Absent when there is no local browser. */
   runner?: BrowserRunner;
   signal?: AbortSignal;
   /** Told how each preview looked, by question and option key. */
   onPicture?: (question: number, option: string | undefined, dataUrl: string) => void;
+  /** Build them and leave it at that: they have been looked at before. */
+  unchecked?: boolean;
   /** Longest the user waits for their question while previews are checked. */
   timeoutMs?: number;
 }
@@ -54,7 +59,7 @@ const MEDIA: Record<"image" | "video", { megabytes: number; types: Record<string
   video: { megabytes: 24, types: { ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/mp4" } },
 };
 
-function loadMedia(workspaceRoot: string, preview: QCardPreview, kind: "image" | "video"): string | null {
+async function loadMedia(preview: QCardPreview, kind: "image" | "video", { workspaceRoot, runner }: PreviewPreparation, signal: AbortSignal): Promise<string | null> {
   const { megabytes, types } = MEDIA[kind];
   const written = (preview.content ?? "").trim();
   if (written.startsWith("data:") && new RegExp(`^data:${kind}/[a-z+.-]+[;,]`, "i").test(written)) {
@@ -64,10 +69,16 @@ function loadMedia(workspaceRoot: string, preview: QCardPreview, kind: "image" |
   const content = readAssets(written)[0]?.path ?? "";
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(content)) return `Previews have no network. Give the path of ${kind === "image" ? "an image" : "a video"} in the workspace.`;
   if (!workspaceRoot) return `${kind === "image" ? "An image" : "A video"} preview needs an open workspace folder.`;
-  const file = path.resolve(workspaceRoot, content);
-  const mime = types[path.extname(file).toLowerCase()];
+  let file = path.resolve(workspaceRoot, content);
+  let mime = types[path.extname(file).toLowerCase()];
   if (!mime) return `"${content}" is not ${kind === "image" ? "an image" : "a video"} type the card can show (${Object.keys(types).join(", ")}).`;
   if (!isPhysicallyWithinWorkspace(workspaceRoot, file)) return `"${content}" is outside the workspace.`;
+  if (kind === "video" && runner?.withDocument && fs.existsSync(file)) {
+    // Without a copy it is sent as it is, and the card says so if VS Code cannot play it.
+    const copy = await forEditor(runner, workspaceRoot, file, signal).catch(() => null);
+    if (copy && "error" in copy && /minutes long/.test(copy.error)) return `"${content}": ${copy.error}`;
+    if (copy && "file" in copy && copy.file !== file) { file = copy.file; mime = "video/mp4"; }
+  }
   try {
     const { size } = fs.statSync(file);
     if (size > megabytes * 1024 * 1024) return `"${content}" is ${(size / 1024 / 1024).toFixed(1)} MB; the card shows ${kind}s up to ${megabytes} MB.`;
@@ -78,13 +89,18 @@ function loadMedia(workspaceRoot: string, preview: QCardPreview, kind: "image" |
   }
 }
 
-async function checkDrawn(preview: QCardPreview, deps: PreviewPreparation): Promise<string | null> {
+async function checkDrawn(preview: QCardPreview, deps: PreviewPreparation, signal: AbortSignal): Promise<string | null> {
   const type = previewType(preview);
+  if (type === "chart") {
+    const filled = withChartData(deps.workspaceRoot, preview.content ?? "");
+    if (!filled.ok) return filled.error;
+    preview.content = filled.source;
+  }
   const content = preview.content ?? "";
-  if (type === "image" || type === "video") return loadMedia(deps.workspaceRoot, preview, type);
+  if (type === "image" || type === "video") return loadMedia(preview, type, deps, signal);
   if (type === "colors") return parseSwatches(content).length ? null : "No colours were found. Write one per line, optionally named: `Accent: #7c5cff`.";
   if ((type === "diagram" || type === "chart") && deps.checkDiagram) {
-    const checked = await deps.checkDiagram(content, type === "chart" ? "chart" : "mermaid").catch(() => null);
+    const checked = await deps.checkDiagram(content, type === "chart" ? "chart" : isDiagramSpec(content) ? "diagram" : "mermaid").catch(() => null);
     if (checked?.["ok"] === false) {
       const line = typeof checked["line"] === "number" ? ` (line ${checked["line"]})` : "";
       return `The ${type} does not parse${line}: ${String(checked["error"] ?? "unknown error").slice(0, 400)}`;
@@ -95,7 +111,7 @@ async function checkDrawn(preview: QCardPreview, deps: PreviewPreparation): Prom
 
 /** Build the preview in place, draw it, and say what is wrong with it. */
 async function checkSandboxed(preview: QCardPreview, deps: PreviewPreparation, signal: AbortSignal, onPicture: (dataUrl: string) => void): Promise<string | null> {
-  const built = await buildSandboxPreview(deps.workspaceRoot, preview);
+  const built = await buildSandboxPreview(deps.workspaceRoot, preview, { runner: deps.runner, signal, projectCss: deps.projectCss });
   if (!built.ok) return built.error;
   // The card gets finished markup and code only: it has no files to resolve anything against, and
   // the source would travel to the webview twice.
@@ -109,7 +125,7 @@ async function checkSandboxed(preview: QCardPreview, deps: PreviewPreparation, s
 
   // Only a runner that can draw privately. The other route goes through the agent's own browser
   // page and would raise an approval for a document the host wrote.
-  if (!deps.runner?.withDocument) return null;
+  if (!deps.runner?.withDocument || deps.unchecked) return null;
   const shown = await drawBuilt(deps.runner, preview, built, deps.projectCss, signal);
   // A stage that will not start is broken. Anything else that stops the check (no browser, no time
   // left) says nothing about the preview.
@@ -138,7 +154,7 @@ function drawBuilt(runner: BrowserRunner, preview: QCardPreview, built: BuiltPre
 export async function preparePreview(preview: QCardPreview, deps: PreviewPreparation, signal = AbortSignal.timeout(DEFAULT_TIMEOUT_MS), onPicture: (dataUrl: string) => void = () => undefined): Promise<string | null> {
   try {
     return fillFromLibrary(deps.workspaceRoot, preview)
-      ?? (isDrawnPreview(preview) ? await checkDrawn(preview, deps) : await checkSandboxed(preview, deps, signal, onPicture));
+      ?? (isDrawnPreview(preview) ? await checkDrawn(preview, deps, signal) : await checkSandboxed(preview, deps, signal, onPicture));
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }

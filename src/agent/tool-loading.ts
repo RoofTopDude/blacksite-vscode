@@ -54,7 +54,7 @@ const TOOL_FAMILIES: ReadonlyArray<{ label: string; tools: readonly ToolDefiniti
   { label: "Work graph (dependencies, blockers, impact and evidence across tickets, plans and code)", tools: WORK_GRAPH_TOOLS },
   { label: "Codebase Map (overview, find, impact, paths, relationships, notes)", tools: GRAPH_TOOLS },
   { label: "Memory and past context", tools: [...MEMORY_TOOLS, ...AGENT_MEMORY_TOOLS, ...TRANSCRIPT_TOOLS, ...TRANSCRIPT_DOCUMENT_TOOLS] },
-  { label: "Diagrams saved with the project (check, read, save, edit Mermaid and chart source)", tools: DIAGRAM_TOOLS },
+  { label: "Diagrams and charts (check and look at one, and read, save or edit the diagrams saved with the project)", tools: DIAGRAM_TOOLS },
   { label: "Skills", tools: SKILL_TOOLS },
   { label: "Subagents", tools: SUBAGENT_TOOLS },
   { label: "Large-result paging", tools: RESULT_PAGING_TOOLS },
@@ -66,7 +66,7 @@ const TOOL_FAMILIES: ReadonlyArray<{ label: string; tools: readonly ToolDefiniti
   { label: "Browser automation", tools: BROWSER_TOOLS },
   { label: "Web research (domain-approved reads and search)", tools: RESEARCH_TOOLS },
   { label: "External services (configured integrations)", tools: SERVICE_TOOLS },
-  { label: "User interface, scenes and sound (questions, design tokens, looking at previews and saving them to files, the library of earlier work)", tools: UI_TOOLS },
+  { label: "User interface, presentations, scenes, video and sound (questions, design tokens, looking at previews, showing them live in the reply, saving them as PowerPoint, PDF, video or pictures, cutting clips from videos, the library of earlier work)", tools: UI_TOOLS },
 ];
 
 export function isCoreTool(name: string): boolean {

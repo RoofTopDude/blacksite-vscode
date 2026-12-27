@@ -72,6 +72,7 @@ const ICONS = {
   "circle-check-big": "circle-check-big",
   "loader-circle": "loader-circle",
   play: "play",
+  presentation: "presentation",
   "rotate-ccw": "rotate-ccw",
 
   // concepts

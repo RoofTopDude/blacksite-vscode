@@ -4,6 +4,7 @@
  *
  * Types only, shared so the two sides cannot disagree across a call that carries plain JSON.
  */
+import type { DiagramInk, DiagramTheme } from "./diagram-theme.js";
 import type { SoundFacts } from "./sound-analysis.js";
 
 export interface MomentPicture { url: string; label: string }
@@ -39,6 +40,8 @@ export interface VideoRequest {
   height: number;
   fps: number;
   sound?: { sampleRate: number; channels: number };
+  /** Sound that is not compressed, for an .mp4 to be heard in VS Code (src/video/playable.ts). */
+  rawSound?: boolean;
 }
 
 export interface EncodeApi {
@@ -50,4 +53,49 @@ export interface EncodeApi {
   finish(): Promise<{ size: number }>;
   /** The finished file, a piece at a time, in base64. */
   read(request: { from: number; length: number }): string;
+}
+
+/** How a page came out, measured (webview/react/preview-runtime/layout.ts). */
+export interface LayoutReport {
+  findings: string[];
+  texts: number;
+  words: number;
+  /** The smallest text on the page, in page pixels. */
+  smallestText?: number;
+}
+
+export interface ShowRequest {
+  svg: string;
+  width: number;
+  background: string;
+  dark: boolean;
+  /** Text under this many pixels is reported. */
+  smallest: number;
+}
+
+/** Offered by the page that draws charts and diagrams (webview/react/preview-runtime/drawing.ts). */
+export interface DrawingApi {
+  /** `script` is where Mermaid itself is read from, the first time it is needed. */
+  mermaid(request: { source: string; theme: DiagramTheme; font: string; script: string; /** The colours of a deck. */ ink?: DiagramInk & { accent: string } }): Promise<{ svg: string; width: number; height: number } | { error: string }>;
+  show(request: ShowRequest): Promise<LayoutReport & { height: number }>;
+}
+
+/** What a video file holds. */
+export interface VideoFacts { duration: number; width: number; height: number; fps: number; video: string; audio?: string }
+
+export interface ClipPart { url: string; from?: number; to?: number }
+
+/** One file made of these parts, one after another. */
+export interface ClipRequest { parts: ClipPart[]; format: "webm" | "mp4"; width?: number; height?: number; fps?: number; mute?: boolean; /** As in {@link VideoRequest}. */ rawSound?: boolean; /** What a different shape does: bars at the sides, or the edges cut off. */ fit?: "contain" | "cover" }
+
+export interface ClipMade { size: number; seconds: number; width: number; height: number; fps: number; sound: boolean; parts: number[] }
+
+/** Offered by the encoder's page for files it is served (webview/react/preview-runtime/clip.ts). */
+export interface ClipApi {
+  facts(request: { url: string }): Promise<VideoFacts>;
+  /** JPEG data URLs, one for each time. */
+  frames(request: { url: string; times: number[]; width: number }): Promise<string[]>;
+  sound(request: { url: string }): Promise<{ sampleRate: number; channels: number; data: string } | null>;
+  /** The finished file is read with {@link EncodeApi.read}. */
+  cut(request: ClipRequest): Promise<ClipMade>;
 }

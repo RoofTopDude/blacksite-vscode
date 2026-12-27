@@ -33,6 +33,7 @@ export function mutationTargets(toolName: string, input: Record<string, unknown>
     case "file_delete":
     case "file_mkdir":
     case "ui_preview_export":
+    case "video_clip":
       return text(input.path);
     case "file_copy":
       return text(input.destination);

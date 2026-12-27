@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "73d87dd4294068a8",
+    "bodySha256": "da92e947eec085bc",
     "body": {
       "modelId": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
       "messages": [
@@ -112,11 +112,13 @@
             "ui_design_tokens",
             "ui_preview_render",
             "ui_preview_export",
+            "ui_show",
+            "video_clip",
             "library_find",
             "library_save",
             "<cachePoint>"
           ],
-          "sha256": "a8c630bea13929dc"
+          "sha256": "7bdccd80a0fecf2c"
         }
       },
       "additionalModelRequestFields": {

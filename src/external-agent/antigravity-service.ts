@@ -28,6 +28,16 @@ export const MODEL_REFUSED = "Antigravity could not switch to the model";
 const SIGN_IN_METHOD = "oauth-personal";
 /** How long a stopped turn gets to wind down before it is treated as ended. */
 const CANCEL_GRACE_MS = 5_000;
+/** Said once, at the start of a session. Antigravity has tools and instructions of its own and does not
+ *  know where its words end up, or that what it draws there is seen. */
+export const PANEL_NOTE = [
+  "(About where you are, from the editor and not from the user: your replies are shown as Markdown in a narrow panel that draws three kinds of fenced block.",
+  "```mermaid for sequences, states, tables and timelines.",
+  "```chart for numbers, one JSON object: {\"type\":\"line\",\"title\":\"…\",\"x\":\"week\",\"y\":[\"p95\"],\"unit\":\"ms\",\"data\":[{\"week\":\"2026-03-02\",\"p95\":310}],\"target\":{\"value\":200,\"label\":\"Target\"},\"notes\":[{\"x\":\"2026-03-02\",\"text\":\"Cache on\"}]}; type is bar, line, area, scatter, histogram, heatmap, donut, box or waterfall.",
+  "```diagram for the parts of a system, one JSON object: {\"nodes\":[{\"id\":\"api\",\"label\":\"API\",\"detail\":\"rate limits\",\"kind\":\"service\",\"group\":\"edge\"}],\"links\":[[\"api\",\"db\",\"writes\"]],\"groups\":[{\"id\":\"edge\",\"label\":\"Edge\"}]}.",
+  "A presentation is a Markdown file ending in .deck.md: slides separated by ---, ## for a slide's title, those same blocks on the slides, and `Notes:` for the speaker. The user opens it with Present and can save it as PowerPoint or PDF.",
+  "Use these when a picture says it better, with real numbers only.)",
+].join("\n");
 /** Opening a session loads the account, its models and the workspace's configuration. */
 const SESSION_TIMEOUT_MS = 120_000;
 const METHOD_NOT_FOUND = -32601;
@@ -158,7 +168,7 @@ export class AntigravityService implements ExternalAgent {
         abandoned: () => this._abandon(connection, session),
         explain: (error) => this._explain(error),
       });
-      turn.prompt(transcript ? `${transcript}\n\n${input.text}` : input.text, input.media);
+      turn.prompt([...(resumed ? [] : [PANEL_NOTE]), ...(transcript ? [transcript] : []), input.text].join("\n\n"), input.media);
     } catch (error) {
       session.turn = undefined;
       throw error;

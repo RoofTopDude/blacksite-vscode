@@ -8,9 +8,10 @@
  * one never pays for it.
  */
 
-import type { Mermaid, MermaidConfig } from "mermaid";
-import { mermaidThemeCss, mermaidThemeVariables, type DiagramTheme } from "../../../shared/diagram-theme";
-import { MERMAID_SECURITY_CONFIG, SVG_SANITIZE_CONFIG } from "../../../shared/mermaid-security";
+import type { Mermaid } from "mermaid";
+import type { DiagramTheme } from "../../../shared/diagram-theme";
+import { mermaidConfig, MIN_MERMAID_SCALE } from "../../../shared/mermaid-config";
+import { SVG_SANITIZE_CONFIG } from "../../../shared/mermaid-security";
 
 export type MermaidResult = { svg: string } | { error: string };
 
@@ -29,18 +30,6 @@ function panelFontFamily(): string {
     if (value) return value;
   } catch { /* fall through to the default stack */ }
   return "Lexend, system-ui, sans-serif";
-}
-
-function mermaidConfig(theme: DiagramTheme, htmlLabels: boolean, fontFamily: string): MermaidConfig {
-  return {
-    ...MERMAID_SECURITY_CONFIG,
-    theme: "base",
-    themeVariables: { ...mermaidThemeVariables(theme), fontFamily, fontSize: "14px" },
-    themeCSS: mermaidThemeCss(theme),
-    fontFamily,
-    htmlLabels,
-    flowchart: { htmlLabels },
-  };
 }
 
 let loading: Promise<Mermaid> | null = null;
@@ -181,10 +170,6 @@ export async function renderMermaidBlocks(blocks: readonly HTMLElement[], isCurr
   }
 }
 
-/** Below this, a wide diagram scrolls sideways instead of shrinking further. Mermaid lays
- *  text out at 14px, so 0.75 keeps labels at roughly the size of the panel's small text. */
-const MIN_DIAGRAM_SCALE = 0.75;
-
 /** Mermaid's own rendered width, from the max-width it sets when useMaxWidth is on. */
 function naturalWidth(svg: SVGSVGElement): number {
   const fromStyle = Number.parseFloat(svg.style.maxWidth);
@@ -236,7 +221,7 @@ export async function renderMermaidBlock(
   target.title = "Open in the diagram viewer";
   const svg = target.querySelector("svg");
   const width = svg ? naturalWidth(svg) : 0;
-  if (svg && width > 0) svg.style.minWidth = `${Math.round(width * MIN_DIAGRAM_SCALE)}px`;
+  if (svg && width > 0) svg.style.minWidth = `${Math.round(width * MIN_MERMAID_SCALE)}px`;
   block.classList.add("is-rendered");
   block.classList.remove("is-failed");
 }

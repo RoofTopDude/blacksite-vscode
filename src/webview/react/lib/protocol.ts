@@ -516,6 +516,8 @@ export type OutgoingMessage =
   | { type: "request_attach_files" }
   | { type: "attach_pasted_file"; payload: { name: string; mimeType: string; base64: string } }
   | { type: "attach_pasted_files"; payload: { files: Array<{ name: string; mimeType: string; base64: string }> } }
+  /** Something in the library: its picture, its live version, its file, or its slides in a tab. */
+  | { type: "library_card" | "library_show" | "library_open" | "library_present"; name: string }
   | { type: "load_transcript_document"; documentId: string }
   | { type: "open_transcript_document"; documentId: string }
   | { type: "remove_attachment"; id: string }

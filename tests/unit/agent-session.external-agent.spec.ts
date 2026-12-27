@@ -10,7 +10,7 @@ import { LocalRuntime, type CommandPolicy } from "@blacksite/local-runtime";
 import { AgentSession, STEER_PREFIX, type AgentEvent, type AgentSessionOptions } from "../../src/agent-session.js";
 import { triageAutoApproval } from "../../src/auto-approval-policy.js";
 import { AcpError } from "../../src/external-agent/acp-connection.js";
-import { AntigravityService } from "../../src/external-agent/antigravity-service.js";
+import { PANEL_NOTE, AntigravityService } from "../../src/external-agent/antigravity-service.js";
 import { EditDiffJournal } from "../../src/edit-diff-journal.js";
 import * as vscodeMock from "./helpers/vscode-mock.js";
 import { FakeAcpAgent, until } from "./helpers/fake-acp-agent.js";
@@ -81,7 +81,7 @@ function setup(scripts: Script[], { policy, options, answer = "allow" }: Setup =
     externalAgent: service, supportsVision: true, maxIterations: 5, checkpointingEnabled: false,
     ...options,
   } as unknown as AgentSessionOptions);
-  const prompts = (): string[] => agents.flatMap((agent) => agent.requests("session/prompt")).map((params) => (params["prompt"] as Array<{ text: string }>)[0]!.text);
+  const prompts = (): string[] => agents.flatMap((agent) => agent.requests("session/prompt")).map((params) => (params["prompt"] as Array<{ text: string }>)[0]!.text.replace(`${PANEL_NOTE}\n\n`, ""));
   return { session: create(), create, service, agents, asked, prompts };
 }
 

@@ -15,7 +15,8 @@ import { isMutatingServiceTool } from "../tools/definitions.js";
 import type { ConfirmationRequired } from "@blacksite/local-runtime";
 import type { AgentEvent, AgentSessionOptions } from "./contracts.js";
 import { followUpLane, spawnLane } from "./lanes.js";
-import { drawWhatWasSet, exportUiPreview, keepVisualChoices, libraryFind, librarySave, renderUiPreview } from "./preview-handlers.js";
+import { videoClip } from "./video-handlers.js";
+import { drawWhatWasSet, exportUiPreview, keepVisualChoices, libraryFind, librarySave, renderUiPreview, showUi } from "./preview-handlers.js";
 import type { GateOutcome, Payload, ToolCall, ToolHandler, ToolHost } from "./tool-host.js";
 import { isConfirmationRequired, runtimeResultOrError } from "./tool-results.js";
 
@@ -320,6 +321,8 @@ const OPERATIONS: Readonly<Record<string, ToolHandler>> = {
   "ui.design_tokens": designTokens,
   "ui.preview_render": renderUiPreview,
   "ui.preview_export": exportUiPreview,
+  "ui.show": showUi,
+  "video.clip": videoClip,
   "library.find": libraryFind,
   "library.save": librarySave,
   "editor.apply_edit": applyEdit,

@@ -79,19 +79,25 @@ export function librarySlug(text: string): string {
   return text.normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
 }
 
-const SOURCE_FILES: Partial<Record<QCardPreviewType, string>> = { html: "source.html", script: "source.tsx", colors: "colors.txt" };
+const SOURCE_FILES: Partial<Record<QCardPreviewType, string>> = { html: "source.html", script: "source.tsx", colors: "colors.txt", chart: "chart.json", diagram: "diagram.mmd", deck: "slides.deck.md" };
 const ASSET_TYPES: ReadonlySet<QCardPreviewType> = new Set(["model", "audio", "image", "video"]);
-/** Preview types that show something worth using again. A diagram has diagram_save. */
+/** Preview types that show something worth using again. */
 export function isKeepable(preview: QCardPreview): boolean {
   const type = previewType(preview);
   return type === "component" || type in SOURCE_FILES || ASSET_TYPES.has(type);
 }
+/** On a question these illustrate a choice and are drawn anew each time, so they are kept only when asked for. */
+const ILLUSTRATIONS: ReadonlySet<QCardPreviewType> = new Set(["chart", "diagram"]);
+/** A deck that is a file of the project stays where it is. */
+const isPath = (type: QCardPreviewType, written: string): boolean => type === "deck" && !written.trim().includes("\n") && /\.(?:md|markdown)$/i.test(written.trim());
 
 export function kindOfPreview(preview: QCardPreview): LibraryKind {
   const type = previewType(preview);
   if (type === "model" || type === "image" || type === "video") return type;
   if (type === "audio") return "sound";
   if (type === "colors") return "palette";
+  if (type === "deck") return "deck";
+  if (type === "chart" || type === "diagram") return "diagram";
   const source = type === "script" ? preview.content ?? preview.code ?? "" : "";
   if (/from\s+["']blacksite\/stage["']/.test(source) && !/\bstage\s*\(/.test(source)) return "sound";
   if (/from\s+["'](?:blacksite\/(?:stage|models|look)|three(?:\/[^"']*)?)["']/.test(source)) return "scene";
@@ -256,7 +262,8 @@ export class Library {
     const kept = readItemFile(path.join(this.directory, name, ITEM_FILE))?.preview;
     if (!kept) return { error: `"${name}" is a module to import (\`library/${name}\`), not something to show. ${item.exports?.length ? `It exports ${item.exports.join(", ")}.` : ""}`.trim() };
     const content = item.source ? fs.readFileSync(path.resolve(this.workspaceRoot, item.source), "utf8")
-      : item.files.length ? item.files.map((file) => `${file.name}: ${file.path}`).join("\n") : undefined;
+      : item.kind === "deck" && item.files.length ? item.files[0]!.path
+        : item.files.length ? item.files.map((file) => `${file.name}: ${file.path}`).join("\n") : undefined;
     return { item, preview: { ...kept, ...(content !== undefined ? { content } : {}) } };
   }
 
@@ -295,7 +302,7 @@ export class Library {
       }, false);
     }
     if (this.read(name) && !request.replace) return { ok: false, error: `"${name}" is already in the library. Pass \`replace: true\` to put this in its place, or use another name.` };
-    if (!isKeepable(request.preview)) return { ok: false, error: `A ${previewType(request.preview)} is not something the library keeps. Save a diagram with diagram_save.` };
+    if (!isKeepable(request.preview)) return { ok: false, error: `A ${previewType(request.preview)} is not something the library keeps.` };
 
     const { content, code, mountCss: _css, src: _src, poster: _poster, problem: _problem, expandHint: _hint, library: _library, ...how } = request.preview;
     const type = previewType(request.preview);
@@ -303,12 +310,13 @@ export class Library {
     const now = stamp();
     fs.mkdirSync(folder, { recursive: true });
     try {
-      const files = ASSET_TYPES.has(type) ? this.takeAssets(folder, type, written) : [];
+      const inProject = isPath(type, written);
+      const files = ASSET_TYPES.has(type) || inProject ? this.takeAssets(folder, type, written) : [];
       if (typeof files === "string") {
         if (!before) fs.rmSync(folder, { recursive: true, force: true });
         return { ok: false, error: files };
       }
-      const source = SOURCE_FILES[type];
+      const source = inProject ? undefined : type === "diagram" && /^\s*\{/.test(written) ? "diagram.json" : SOURCE_FILES[type];
       if (source) fs.writeFileSync(path.join(folder, source), written.endsWith("\n") ? written : `${written}\n`);
       if (request.picture) this.writePicture(folder, request.picture);
       return this.write(name, {
@@ -415,7 +423,7 @@ export class Library {
     const mark = fingerprint(preview);
     let name = preview.library ?? [...items].find(([, item]) => item.fingerprint === mark)?.[0];
     if (!name) {
-      if (!isKeepable(preview)) return undefined;
+      if (!isKeepable(preview) || ILLUSTRATIONS.has(previewType(preview))) return undefined;
       const base = librarySlug(`${element ?? ""} ${title}`) || "option";
       for (let n = 1; name === undefined; n++) {
         const candidate = n === 1 ? base : `${base}-${n}`;

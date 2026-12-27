@@ -4,7 +4,7 @@ import type { PreviewDirection } from "./preview-direction.js";
 import type { PreviewAsset, QCardPreview } from "./questions.js";
 
 export const LIBRARY_DIR = ".blacksite/library";
-export const LIBRARY_KINDS = ["interface", "scene", "model", "sound", "image", "video", "palette", "kit"] as const;
+export const LIBRARY_KINDS = ["interface", "scene", "model", "sound", "image", "video", "deck", "diagram", "palette", "kit"] as const;
 export type LibraryKind = (typeof LIBRARY_KINDS)[number];
 
 /** What the user did with an item when it was put to them. */

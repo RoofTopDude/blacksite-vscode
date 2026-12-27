@@ -129,6 +129,10 @@ building and saving models.
 `.glb`. `{name}` in the file name saves each track or model to its own file. That is how a sound or
 model made in code becomes an asset the project can load.
 
+Keep one shot of a scene with `shot`, or a few seconds with `from` and `to`. `video_clip` cuts parts out of a
+video that is already a file, exact to the frame, and joins several into one. To put a scene on a slide,
+point a `video` block at its source; the `presentations` skill has the rest.
+
 Other tools can make the files too. If Blender or ffmpeg is installed, or an MCP server generates
 sounds, video or models, use it: what an MCP server returns is saved under
 `.blacksite/scratch/received/`, and its path goes straight into a preview.

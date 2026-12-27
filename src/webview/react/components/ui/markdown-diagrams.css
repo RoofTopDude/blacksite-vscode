@@ -45,7 +45,7 @@
 .md .cb-mermaid.is-failed > pre { display: block; }
 .md .cb-mermaid.show-source > .cb-diagram { display: none; }
 
-/* Wide diagrams shrink to the panel only so far (see MIN_DIAGRAM_SCALE), then scroll. */
+/* Wide diagrams shrink to the panel only so far (see MIN_MERMAID_SCALE), then scroll. */
 .md .cb-diagram { background: #0d0d0f; overflow-x: auto; padding: 12px; }
 .md .cb-diagram svg { display: block; margin: 0 auto; height: auto; }
 .md-compact .cb-diagram { padding: 8px 9px; }
@@ -131,3 +131,5 @@
   overflow-wrap: anywhere;
 }
 .md .cb-chart.is-failed > .cb-diagram::before { content: "Chart could not be drawn\A"; font-family: var(--font-sans); font-weight: 600; }
+.md .cb-parts:not(.is-rendered):not(.is-failed) > .cb-diagram::before { content: "Drawing diagram…"; }
+.md .cb-parts.is-failed > .cb-diagram::before { content: "Diagram could not be drawn\A"; }

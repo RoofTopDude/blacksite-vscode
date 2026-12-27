@@ -9,7 +9,7 @@ type Behaviour = "ok" | "reset";
 const requests: Array<{ method: string; path: string; hostname: string }> = [];
 let behaviour: Behaviour = "ok";
 
-vi.mock("https", () => {
+vi.mock("node:https", () => {
   const request = (options: { method: string; path: string; hostname: string }, onResponse: (res: EventEmitter) => void) => {
     requests.push({ method: options.method, path: options.path, hostname: options.hostname });
     const req = new EventEmitter() as EventEmitter & { write: () => void; end: () => void; setTimeout: () => void };

@@ -19,6 +19,7 @@ import { ErrorCard } from "./ErrorCard";
 import { QuestionCard } from "./QuestionCard";
 import { Sources } from "./Sources";
 import { Delta, openChange } from "./StatusBar";
+import { ShownCard } from "./ShownCard";
 import { TranscriptDocumentCard } from "./TranscriptDocumentCard";
 import { ActivityLine, WorkLine, useRevealTarget } from "./Work";
 
@@ -158,7 +159,7 @@ function AssistantBody({ turn }: { turn: TurnModel }) {
       {empty && !live && <p className="text-sm text-muted-foreground">{placeholderText(turn)}</p>}
       {problem && <ErrorCard problem={problem} resumable={steps > 0 || !!reply} interactive={actionable} />}
       {/* Reports land mid-run, so the user can start reading while the agent is still working. */}
-      {artifactCallsOf(turn).map((call) => <TranscriptDocumentCard key={call.id} result={call.result} />)}
+      {artifactCallsOf(turn).map((call) => (call.toolName === "ui_show" ? <ShownCard key={call.id} result={call.result} /> : <TranscriptDocumentCard key={call.id} result={call.result} />))}
       {!live && !turn.isTile && <Changes turn={turn} />}
     </>
   );

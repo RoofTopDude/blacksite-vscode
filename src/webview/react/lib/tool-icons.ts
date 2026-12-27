@@ -80,7 +80,8 @@ export function toolIconCategory(toolName: string): ToolIconCategory {
     // family in the transcript rather than as unrelated utilities.
     case "ui_design_tokens": return "question";
     case "ui_preview_render": return "question";
-    case "ui_preview_export": return "file-write";
+    case "ui_preview_export": case "video_clip": return "file-write";
+    case "ui_show": return "question";
     case "library_find": return "search";
     case "library_save": return "memory";
     case "approval": return "approval";

@@ -299,7 +299,7 @@ The paging family is why one enormous grep result cannot exhaust your context wi
 
 | Tool | Purpose |
 | --- | --- |
-| `diagram_check` | Check Mermaid source, or a `chart` block, and get the parser's line and an excerpt on failure |
+| `diagram_check` | Check a Mermaid diagram, a `diagram` block or a `chart` block, and draw it as the chat would: its size, its smallest text, and a picture. On failure, the parser's line and an excerpt |
 | `diagram_read` | List the diagrams saved with the project, or read one with line numbers |
 | `diagram_save` | Save a diagram to `.blacksite/context/diagrams/`, refused unchanged if it does not parse |
 | `diagram_edit` | Change a saved diagram by exact text, line range or insertion, all-or-nothing and checked before saving |
@@ -364,8 +364,10 @@ Headed is the better default. An agent driving a browser invisibly is an agent y
 | --- | --- |
 | `question_card` | Ask up to six questions on one card: choose, rank, scale or free text, each option with an optional preview |
 | `ui_design_tokens` | List the project stylesheet's tokens, component classes and font stacks for use in previews |
-| `ui_preview_render` | Draw a preview out of sight and return what it looks like: a screenshot, or a sheet of moments for something that plays, with its sound drawn and measured. `close` draws parts of a scene large |
-| `ui_preview_export` | Save a preview to a file: `.mp4` or `.webm` with sound, `.png`, `.jpg`, `.wav`, or `.glb` |
+| `ui_preview_render` | Draw a preview, a deck, a chart or a diagram out of sight and return what it looks like: a screenshot, or a sheet of moments or slides, with its sound drawn and measured, and a list of problems such as text that is cut off. `close` draws parts of a scene large |
+| `ui_preview_export` | Save a preview to a file: `.mp4` or `.webm` with sound, `.png`, `.jpg`, `.wav` or `.glb`; a deck as `.pptx`, `.pdf`, `.html`, video or pictures; a chart or diagram as `.svg`, `.png` or `.jpg` |
+| `ui_show` | Put a finished piece in the reply, live, and keep it in the library |
+| `video_clip` | Cut parts out of video files: one part, one file for each part, or several joined into one |
 | `library_find` | Search the project's library of earlier previews, models, sounds and reusable code, with what you decided about each |
 | `library_save` | Keep a preview in the library, or give a kept one a better name, description or tags |
 
@@ -382,6 +384,7 @@ Besides mock-ups, diagrams, charts and code, a preview can be:
 - **3D models.** `.glb`, `.gltf`, `.fbx`, `.obj`, `.stl` and `.ply`, one or several, each on its own
   and then to scale.
 - **Video and image files** from the workspace.
+- **A deck**, clicked through slide by slide. See [Visuals & Presentations](visuals-and-presentations.html).
 
 [three.js](https://threejs.org) and its add-ons ship with Blacksite for previews, so a project does
 not have to install it. If the project has its own copy, that one is used. The exception is a scene

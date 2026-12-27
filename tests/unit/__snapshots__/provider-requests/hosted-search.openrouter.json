@@ -7,7 +7,7 @@
       "http-referer": "https://blacksite.dev",
       "x-title": "Blacksite"
     },
-    "bodySha256": "75af732b59999f4b",
+    "bodySha256": "b97116a35d473f31",
     "body": {
       "model": "anthropic/claude-sonnet-4.6",
       "messages": [
@@ -53,7 +53,7 @@
           "tool_search",
           "openrouter:web_search"
         ],
-        "sha256": "e36f5625daabf778"
+        "sha256": "64d619aa954131f1"
       },
       "tool_choice": "auto",
       "stream": true,

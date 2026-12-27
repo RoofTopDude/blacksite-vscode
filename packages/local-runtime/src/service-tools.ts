@@ -1,4 +1,5 @@
-import https from "https";
+// With its prefix: a package called "https" is among the PowerPoint writer's dependencies.
+import https from "node:https";
 
 const SERVICE_TIMEOUT_MS = 30_000;
 const MAX_SERVICE_RESPONSE_BYTES = 10 * 1024 * 1024;

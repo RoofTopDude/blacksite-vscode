@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AcpError } from "../../src/external-agent/acp-connection.js";
-import { AntigravityService, type AntigravityDeps } from "../../src/external-agent/antigravity-service.js";
+import { PANEL_NOTE, AntigravityService, type AntigravityDeps } from "../../src/external-agent/antigravity-service.js";
 import type { AntigravityState } from "../../src/external-agent/antigravity-state.js";
 import type { ExternalTurn, ExternalTurnEvent, ExternalTurnInput } from "../../src/external-agent/external-agent.js";
 import { FakeAcpAgent, until } from "./helpers/fake-acp-agent.js";
@@ -174,7 +174,7 @@ describe("a turn", () => {
     expect(agent.requests("session/new")).toHaveLength(1);
     expect(agent.requests("session/set_model")).toEqual([{ sessionId: "session-1", modelId: "gemini-flash" }]);
     expect(agent.requests("session/set_mode")).toEqual([{ sessionId: "session-1", modeId: "default" }]);
-    expect(agent.requests("session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: "Earlier: yes\n\nhello" }] });
+    expect(agent.requests("session/prompt")[0]).toMatchObject({ prompt: [{ type: "text", text: `${PANEL_NOTE}\n\nEarlier: yes\n\nhello` }] });
   });
 
   it("carries on with a chat's conversation, and does not repeat what it has seen", async () => {
@@ -196,7 +196,7 @@ describe("a turn", () => {
     const gone = setup({ "session/resume": () => { throw new AcpError("Unknown session", -32002); } });
     const events = await untilIdle(gone.service.startTurn(turnInput({ sessionId: "old", transcript: () => "The record" })));
     expect(sessionOf(events)).toBe("session-1");
-    expect(gone.agents[0]!.requests("session/prompt")[0]).toMatchObject({ prompt: [{ text: "The record\n\nhello" }] });
+    expect(gone.agents[0]!.requests("session/prompt")[0]).toMatchObject({ prompt: [{ text: `${PANEL_NOTE}\n\nThe record\n\nhello` }] });
   });
 
   it("switches to plan mode and back, and refuses to plan with a version that has no modes", async () => {

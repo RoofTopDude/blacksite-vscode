@@ -663,6 +663,8 @@ export const TOOL_LABELS: Record<string, string> = {
   ui_design_tokens: "Design Tokens",
   ui_preview_render: "Look at Preview",
   ui_preview_export: "Save Preview",
+  ui_show: "Show in Reply",
+  video_clip: "Cut Video",
   library_find: "Search Library",
   library_save: "Keep in Library",
   browser_navigate: "Browser Navigate",

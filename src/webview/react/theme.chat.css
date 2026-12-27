@@ -445,6 +445,34 @@
   border-radius: var(--radius-lg);
   padding: 9px 10px;
 }
+/* Something the agent made, live in its reply. The frame is the card's: what is inside has none. */
+.shown-card { overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.shown-card > header { display: flex; min-width: 0; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; min-height: 34px; }
+.shown-card .preview-box { border-width: 1px 0 0; border-radius: 0; }
+.shown-card .preview-drawn, .shown-card video { border-radius: 0; }
+.shown-card .preview-drawn .cb { border-width: 1px 0 0; border-radius: 0; }
+.shown-card .transport, .shown-card .camera-bar { padding: 4px 8px; }
+.shown-action {
+  display: inline-flex; flex: none; align-items: center; gap: 5px; height: 24px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--foreground); font-size: var(--text-xs);
+  transition: background-color var(--dur-1) var(--ease-out);
+}
+.shown-action:hover { background: color-mix(in srgb, var(--foreground) 7%, transparent); }
+.shown-action:focus-visible, .shown-picture:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.shown-picture { position: relative; display: block; width: 100%; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--foreground) 3%, transparent); }
+.shown-picture > img { display: block; width: 100%; max-height: 420px; object-fit: contain; }
+.shown-blank { display: grid; place-items: center; aspect-ratio: 16 / 9; max-height: 240px; width: 100%; color: var(--muted-foreground); }
+.shown-play {
+  position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 40px; height: 40px; margin: -20px 0 0 -20px;
+  border-radius: 999px; background: rgba(0, 0, 0, 0.66); color: #fff;
+  transition: transform var(--dur-1) var(--ease-out), background-color var(--dur-1) var(--ease-out);
+}
+.shown-play > svg { margin-left: 2px; fill: currentColor; }
+.shown-picture:hover:enabled .shown-play { background: rgba(0, 0, 0, 0.86); transform: scale(1.05); }
+@media (prefers-reduced-motion: no-preference) {
+  .shown-play[data-opening] { animation: shown-opening 1.2s ease-in-out infinite; }
+  @keyframes shown-opening { 50% { opacity: 0.45; } }
+}
 .transcript-document-icon {
   display: grid; place-items: center; width: 25px; height: 25px; flex: 0 0 auto;
   color: var(--muted-foreground);
