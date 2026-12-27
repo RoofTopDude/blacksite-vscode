@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { ProviderExecutor, type ProviderOutcome } from "./lsp/provider-executor.js";
 
-export { relationsForKind, symbolEdgeKey, type SymbolRelation } from "./graph/symbol-relations.js";
+export { relationsForKind, symbolEdgeKey, type SymbolRelation } from "@blacksite-agent/map-core";
 export type { ProviderOutcome } from "./lsp/provider-executor.js";
 
 export const LSP_TIMEOUT_MS = 9_000;

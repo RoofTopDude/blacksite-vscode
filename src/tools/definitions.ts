@@ -2390,8 +2390,9 @@ export const GRAPH_TOOLS: ToolDefinition[] = [
   tool(
     "map_overview",
     "graph.overview",
-    "Orient yourself in the whole workspace using the Codebase Map's precomputed architecture index. Returns the codebases in the workspace (across every open folder) with what each depends on and any hidden coupling (co-change nothing structural explains), detected projects and project-to-project references, dependency findings (manifest dependencies with no imports behind them, and cross-project imports no manifest declares), major code areas, dependency hubs, cross-service flows, structural findings (cross-project cycles, orphan files, single-access pockets), index coverage, and recent durable map notes. Use this before a broad or architectural change; then map_find to enumerate an area it named, map_relationships for the specific files you expect to touch, and map_impact to size what a change reaches. This is more accurate and cheaper than reconstructing repository structure with repeated globs and text searches. Every ranked section is capped by `limit` — treat it as the top of a list, not the whole list, and drill in with map_find rather than assuming what was omitted doesn't exist.",
+    "Orient yourself in the whole workspace using the Codebase Map's precomputed architecture index. Returns the codebases in the workspace (across every open folder) with what each depends on and any hidden coupling (co-change nothing structural explains), detected projects and project-to-project references, dependency findings (manifest dependencies with no imports behind them, and cross-project imports no manifest declares), major code areas, dependency hubs, cross-service flows, structural findings (cross-project cycles, orphan files, single-access pockets), index coverage, and recent durable map notes. Use this before a broad or architectural change; then map_find to enumerate an area it named, map_relationships for the specific files you expect to touch, and map_impact to size what a change reaches. This is more accurate and cheaper than reconstructing repository structure with repeated globs and text searches. Every ranked section is capped by `limit` — treat it as the top of a list, not the whole list, and drill in with map_find rather than assuming what was omitted doesn't exist. In a workspace of many projects, pass `project` before working in one: it returns that project's size and languages, what it depends on, what depends on it, its most depended-on files and the notes written about it.",
     {
+      project: str("One project, by folder or name (as listed under `projects`), instead of the whole workspace"),
       limit: num("Maximum entries in each ranked section (default 10, max 30)"),
     },
   ),
@@ -2455,11 +2456,22 @@ export const GRAPH_TOOLS: ToolDefinition[] = [
     },
   ),
   tool(
+    "map_project_set",
+    "graph.project_set",
+    "Say that a folder is a project, or that it is not one, when the Codebase Map's detection from manifests gets it wrong: a folder that is plainly its own thing but has no manifest, or a fixture or example that is mistaken for a project. Do this only when the user says so or asks you to organise the workspace. The choice is stored for the user, not in the repository, and the map is rebuilt to apply it.",
+    {
+      path: str("Workspace-relative path of the folder"),
+      state: enumStr("project: it is one. not_project: it is not. detected: forget what was said and go by its manifests", ["project", "not_project", "detected"]),
+      name: str("Optional name for the project (up to 80 characters)"),
+    },
+    ["path", "state"],
+  ),
+  tool(
     "map_note_add",
     "graph.add",
-    "Attach a working-memory note to the Codebase Map — either to a single file, or (when `to` is given) to a relation between two files (e.g. 'this button handler triggers this service'). Use a file note to record what you learned about it (its role, a gotcha, a non-obvious constraint); use a relation note for a meaningful non-import link worth showing spatially — event flows, IPC/message routes, config-to-consumer links. Record the durable, non-obvious 'why' — a fact obvious from the code or import graph isn't worth a note. Give it a `category` so it reads as classified knowledge, not a flat log; for a relation note, set `relationKind` to say which relationship it's about when the file pair could carry more than one (an import AND an event flow, say) — this is descriptive metadata, not a strict edge match, so pick the closest kind. A short `title` makes it skimmable in the timeline and on the map's floating edge labels. Before adding, call map_note_list on the file(s) — if a related note already exists, call map_note_update to refine it instead of creating a near-duplicate. Notes render on the map and in the user's Notes timeline; body text has room for the full non-obvious reasoning (not just one clause), but stay tight — this is a note, not a report.",
+    "Attach a working-memory note to the Codebase Map — to a single file or folder, or (when `to` is given) to a relation between two of them (e.g. 'this button handler triggers this service'). Use a file note to record what you learned about it (its role, a gotcha, a non-obvious constraint); use a relation note for a meaningful non-import link worth showing spatially — event flows, IPC/message routes, config-to-consumer links. Record the durable, non-obvious 'why' — a fact obvious from the code or import graph isn't worth a note. Give it a `category` so it reads as classified knowledge, not a flat log; for a relation note, set `relationKind` to say which relationship it's about when the file pair could carry more than one (an import AND an event flow, say) — this is descriptive metadata, not a strict edge match, so pick the closest kind. A short `title` makes it skimmable in the timeline and on the map's floating edge labels. Before adding, call map_note_list on the file(s) — if a related note already exists, call map_note_update to refine it instead of creating a near-duplicate. Notes render on the map and in the user's Notes timeline; body text has room for the full non-obvious reasoning (not just one clause), but stay tight — this is a note, not a report.",
     {
-      from: str("Workspace-relative path of the file the note is about (or the relation's source file)"),
+      from: str("Workspace-relative path of the file or folder the note is about (or the relation's source). A folder's note applies to every file in it, so put what is true of a whole project on its folder"),
       to: str("Optional workspace-relative path of the relation's target file — omit for a single-file note"),
       note: str("Note body — the durable, non-obvious 'why'. Up to ~1000 characters; a few tight sentences, not a single clause."),
       title: str("Optional short heading (<= 80 chars) so the note is skimmable in a list, e.g. 'Retry backoff must match gateway TTL'"),

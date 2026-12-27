@@ -9,24 +9,17 @@
    not change. */
 
 import type { GraphAnnotationContext, GraphAnnotationProvider, GraphAnnotationStore } from "./graph-annotation-store.js";
-import type { MapIndexReader, ServiceRelationshipReader } from "./graph/index-reader.js";
-import type { StructuralSnapshot } from "./graph/structural-snapshot.js";
-import type { HierarchySnapshot } from "./graph/hierarchy-snapshot.js";
-import type { GraphEdge } from "./graph/graph-model.js";
-import type { WorkspaceRoot } from "./graph/workspace-roots.js";
-import {
-  formatWorkspaceOverview,
-  MapQueryService,
-  type FindQuery,
-  type ImpactQuery,
-  type OverviewQuery,
-  type PathsQuery,
-  type QueryFailure,
-  type RoutesQuery,
-} from "./graph/map-query-service.js";
+import { type FindQuery, formatWorkspaceOverview, type GraphEdge, type HierarchySnapshot, type ImpactQuery, type MapIndexReader, MapQueryService, applyProjectSetting, type ProjectBook, type OverviewQuery, type PathsQuery, type QueryFailure, type RoutesQuery, type ServiceRelationshipReader, type StructuralSnapshot, type WorkspaceRoot } from "@blacksite-agent/map-core";
 
 const OVERVIEW_NOT_READY = "The Codebase Map has not finished indexing yet. Continue with code intelligence and call map_overview again once the index is ready.";
 const QUERY_NOT_READY = "The Codebase Map has not finished indexing yet — try again shortly.";
+
+/** The sentences the map_* tools have always used in their results. */
+const TOOL_WORDING = {
+  indexedOffProjection: "This file is indexed but outside the rendered Codebase Map sample; its import and service facts above are complete.",
+  notIndexed: "This file isn't on the Codebase Map index. Full indexed import and service facts are still queried when available; the file may be beyond the index cap or excluded by the indexing profile.",
+  partialStructure: "Computed over the rendered map projection, which is smaller than the indexed corpus — verify an 'orphan' with map_relationships before treating it as unreferenced.",
+};
 
 /** A query result in the shape the map_* tools return. */
 function toolResult(op: string, result: { ok: true } | QueryFailure): Record<string, unknown> {
@@ -57,12 +50,24 @@ export class GraphAgentGateway implements GraphAnnotationProvider {
     /** Codebase-level relationships and dependency findings. Optional for the
         same reason as `structure`. */
     hierarchy: HierarchySnapshot | null = null,
+    /** What counts as a project, and how to wait for a change to it to be indexed. */
+    private readonly _projects: { book: ProjectBook; settled(): Promise<void> } | null = null,
   ) {
-    this._queries = new MapQueryService({ index: indexer, relationships, roots, notes: _annotations, symbolEdges, structure, hierarchy });
+    this._queries = new MapQueryService({ index: indexer, relationships, roots, notes: _annotations, symbolEdges, structure, hierarchy, wording: TOOL_WORDING });
   }
 
   async dispatch(op: string, payload: Record<string, unknown>, ctx: GraphAnnotationContext): Promise<Record<string, unknown>> {
-    if (op === "overview") return toolResult(op, await this._queries.overview(payload as OverviewQuery, { waitForRelationships: true }));
+    if (op === "overview") {
+      const project = typeof payload.project === "string" ? payload.project.trim() : "";
+      return toolResult(op, project
+        ? await this._queries.project({ project, limit: typeof payload.limit === "number" ? payload.limit : undefined })
+        : await this._queries.overview(payload as OverviewQuery, { waitForRelationships: true }));
+    }
+    if (op === "project_set") {
+      return this._projects
+        ? applyProjectSetting(this._projects.book, payload, () => this._projects!.settled())
+        : { ok: false, error: "Projects cannot be changed here." };
+    }
     if (op === "relationships") return toolResult(op, await this._queries.relationships(payload as PathsQuery));
     if (op === "impact") return toolResult(op, await this._queries.impact(payload as ImpactQuery));
     if (op === "routes") return toolResult(op, await this._queries.routes(payload as RoutesQuery));

@@ -7,7 +7,7 @@ import { bindWorkspaceUi } from "./workspace-ui-host.js";
 import * as vscode from "vscode";
 import { TicketStore } from "./ticket-store.js";
 import { TicketSurfaceHost } from "./ticket-surface-host.js";
-import { type WorkspaceRoot } from "./graph/workspace-roots.js";
+import { type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { renderWebviewHtml } from "./webview-html.js";
 
 export class TicketProvider implements vscode.WebviewViewProvider, vscode.Disposable {

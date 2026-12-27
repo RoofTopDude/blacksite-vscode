@@ -12,7 +12,7 @@ import {
   type DiagnosticLike, type TicketProposal,
 } from "./ticket-sweep.js";
 import type { Ticket } from "./ticket-store.js";
-import { fromNodeId, toNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
+import { fromNodeId, toNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 
 /** Files scanned for markers in one sweep. Bounded so a sweep is a quick action, not a job. */
 const MAX_SCANNED_FILES = 1_200;

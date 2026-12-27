@@ -1,6 +1,6 @@
 # Map SDK — the Codebase Map as an open-source, headless SDK
 
-Status: **Phases 0–2 done** · Written 2026-11-12 · The packages live in this repository as `@blacksite-agent/map-*` until there are outside users (§0.1)
+Status: **Phases 0–5 done** · Written 2026-11-12 · The packages live in this repository as `@blacksite-agent/map-*` until there are outside users (§0.1)
 
 The goal is to extract the indexing, analysis and query engine behind Blacksite's Codebase Map
 into an open-source SDK. Agents will reach it through MCP, other products will embed it
@@ -17,9 +17,9 @@ settled (§5, Phase 7).
 | 0 — Decide | done 2026-11-13 | License, registry and home decided. The public name is chosen; claiming it is part of Phase 6 |
 | 1 — Characterize | done 2026-11-12 | Goldens and baselines below; branch `map-sdk/phase-1-2` |
 | 2 — Cut seams in place | done 2026-11-13, except the Extension Development Host pass | Eight commits on `map-sdk/phase-1-2`; record below |
-| 3 — Incubate packages | not started | |
-| 4 — Node defaults | not started | |
-| 5 — Protocol, MCP, CLI | not started | First release candidate |
+| 3 — Incubate packages | done 2026-11-13 | `packages/map-core`, `packages/map-node`; record below |
+| 4 — Node defaults | done 2026-11-13 | `createMapEngine`, `openMapEngine`, walker, watcher, notes file; record below |
+| 5 — Protocol, MCP, CLI | done 2026-11-13, except a live check in Claude Code | 0.1.0 candidate built in-repo; record below |
 | 6 — Publish | deferred until there are outside users | Claim the name, rename, separate repository, npm 0.1.0 |
 
 ### Phase 1 record (2026-11-12)
@@ -57,6 +57,113 @@ or `/` specifiers that did not resolve, the true misses; the rest are external p
 | json | 97 | 398 | 22 | 5.5 | 15 |
 | mjs | 20 | 82 | 4 | 4.9 | 0 |
 | html | 5 | 26 | 5 | 19.2 | 0 |
+
+### Phase 5 record (2026-11-13)
+
+**What was built:**
+
+- **map-core:**
+  - `MAP_TOOLS` and `callMapTool`: the agent tool catalog, nine tools with JSON Schemas;
+  - `protocol.ts`: the JSON-RPC methods, notifications, error codes and `handleMapRequest`;
+  - `exportGraph`: the map-graph/v1 document.
+- **map-node:** `serveStdio`, JSON-RPC 2.0 with `Content-Length` framing, the
+  initialize/shutdown/exit lifecycle, and notifications for index changes, progress and notes.
+- **`@blacksite-agent/map-mcp`:** `createMapMcpServer` / `runMapMcpStdio` on the official MCP SDK
+  (1.32.2, low-level `Server`).
+  - Roots come from the host, then the client's `roots/list`, then the working directory.
+  - The engine opens lazily; a call during a cold index waits up to a bound, then answers
+    `not_indexed`.
+  - `map://overview` is served as a resource.
+- **`@blacksite-agent/map-cli`:** `blacksite-map` with `index`, `status`, `query <kind>`,
+  `export`, `serve --stdio` and `mcp`; `--json`; exit codes 0, 1 and 2.
+- **Docs:** `docs/map-sdk/protocol.md`, `export-format.md` with `map-graph-v1.schema.json`,
+  `languages.md`, and a README for each of the four packages.
+- **Scripts:** `scripts/map-cli-smoke.mjs` (16 end-to-end checks of the built CLI) and
+  `scripts/map-pack-check.mjs` (pack, install into a clean project, run the smoke test against the
+  installed copy).
+- **CI:** a "Map packages" step builds them and runs the smoke test on ubuntu.
+
+**Exit criteria:**
+
+- **`npx` from packed tarballs in a clean temporary directory: met on Windows.**
+  `map-pack-check.mjs` installs real copies (no links), `npx blacksite-map` works, the installed
+  CLI finds its own worker, and 16 of 16 checks pass. Linux runs the same smoke test in CI against
+  the built packages, though not from tarballs.
+- **JSON-RPC conformance: met.** `packages/map-node/test/stdio-server.spec.ts` covers framing,
+  split and coalesced messages, every error code, the lifecycle and the notifications.
+- **MCP verified with a real client: met with the official SDK client.** It ran in process
+  (`packages/map-mcp/test/mcp-server.spec.ts`) and over stdio against the built CLI and the
+  tarball-installed CLI.
+- **Not done: a live session in Claude Code and one more MCP client.** It needs someone to add the
+  server (`claude mcp add map -- node <repo>/packages/map-cli/dist/cli.js mcp`) and use it.
+
+**Gate:** 5,450 unit tests (1,677 suites), the repo golden, 86 browser tests, compile, lint
+(0 errors), build, `check:api`, the CLI smoke test, and `package:vsix`. The `.vsix` is unchanged at
+373 files and 18.29 MB, so the MCP SDK stays out of the extension.
+
+**Found along the way:**
+
+- A request sent right behind `initialize` used to be refused. It now waits for initialization.
+- `exportGraph` returns its document after a JSON round trip: the hierarchy carried `-0` and
+  `undefined` fields that a JSON reader never sees.
+- The smoke test's first version wrote its export into the workspace it was indexing. Test
+  output now goes outside the workspace.
+
+### Phase 4 record (2026-11-13)
+
+**What was built:**
+- **`createMapEngine(options)` in map-core.** It wires the indexer, the three snapshots, notes and
+  the query service the way the extension does, and adds `start()`, `ready()`, `rebuild()`,
+  `flush()` and `status()`.
+- **`openMapEngine(dirs, options)` in map-node.** Its Node ports:
+  - git-aware discovery, plus a zero-dependency walker for other roots;
+  - a recursive `fs.watch` watcher;
+  - the worker, which `defaultWorkerScript()` locates in the built package;
+  - caches and an atomic `notes.json` under `.blacksite-map/` (never indexed).
+- **`packages/map-node/examples/embed.mjs`** and **`scripts/map-engine-measure.mjs`**, both run
+  against the built packages.
+
+**Equivalence:** `tests/unit/map-engine-equivalence.spec.ts` indexes the polyglot fixture both
+ways, through the extension's wiring and through `openMapEngine`. The index (positions included),
+relationships, structure and hierarchy are identical, and so are the answers to impact, routes and
+find. It runs in the unit suite, so CI checks it on Linux too.
+
+**Exit measurements** (built packages, outside VS Code, Windows; the plan's targets in brackets):
+
+| Workspace | Cold | Warm | Edit → index (watcher) |
+| --- | --- | --- | --- |
+| 20k fixture, inline | 4,642 ms | 2,441 / 2,411 ms (Phase 1: 2,319 ms, so +4–5%) [within 10%] | — |
+| 20k fixture, worker | 4,881 ms | 2,717 ms | 2,124 ms [under 3 s] |
+| This repository, worker | 2,426 ms | 1,972 ms | — |
+| facebook/react, shallow (7,275 files; 6,966 indexed), worker | 3,070 ms | 1,238 ms | 2,049 ms |
+
+Edit-to-index includes the indexer's 2 s debounce. React's checkout needs `core.longpaths` on
+Windows, and the walker and reads handled its long paths. On Linux the engine runs in CI through
+the equivalence spec and `map-node`'s tests; I didn't measure it there by hand.
+
+### Phase 3 record (2026-11-13)
+
+| Commit | What changed |
+| --- | --- |
+| `0b72cd4` | The move into packages. 44 core modules go to `packages/map-core/src` and 6 Node modules to `packages/map-node/src`; the in-memory ports become `map-core/testing`. 31 specs move to `map-core/test` and 5 to `map-node/test`. Imports are rewritten to the public entries, with no stubs. Lint boundaries and a hygiene spec (no product name in package sources) are added. |
+| `17c72ba` | Neutral result wording (`QueryWording`, `unknownFileMessage`). The extension passes its exact old sentences, so agents see no change. Neutral aliases for the note types (`MapNote`, …). |
+| `f3ebb5b` | `tests/browser/map-core-browser.spec.ts`: the real engine indexes, lays out, queries and keeps notes in Chromium with no Node. The webview's graph types now extend map-core's. |
+| (this commit) | Apache-2.0 `LICENSE` and `NOTICE` per package, the repository license note, READMEs, and API reports (`packages/map-*/etc`, checked by `npm run check:api`). |
+
+**Exit criteria:**
+
+- Both packages build standalone (`npm run build:map`).
+- `check:api` passes, and so do the goldens, 389 spec files with 5,424 tests, the browser smoke
+  test, lint, `compile` and both builds.
+- Not done: an Extension Development Host session. That gap is carried over from Phase 2.
+
+**Notes:**
+
+- `map-node`'s build and API report resolve `map-core` through its built types. The `source`
+  condition is turned off in `map-node/tsconfig.build.json`, so `map-core` must build first;
+  `build:map` and `check:api` do that.
+- Two query result types were renamed to avoid a clash with the symbol layer's `SymbolRelation`:
+  `FileSymbolRelation` and `FileServiceRelation`.
 
 ### Phase 2 record (2026-11-13)
 

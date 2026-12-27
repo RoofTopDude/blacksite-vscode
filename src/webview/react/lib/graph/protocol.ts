@@ -1,40 +1,26 @@
 /* Message contract between GraphProvider (src/graph-provider.ts) and the Map
-   webview. Hand-mirrored per repo convention: the host types incoming messages
-   loosely and coerces; this union is the single source of truth for shapes.
-   Keep in sync with src/graph-provider.ts. */
+   webview. The host types incoming messages loosely and coerces; this union is
+   the single source of truth for message shapes. Keep in sync with
+   src/graph-provider.ts.
 
-export interface GraphNode {
-  id: string;
-  dir: string;
-  /** Codebase-territory key (a project/solution/workspace root, else a top path
-      segment). Present only when the host laid the map out as neighborhoods;
-      drives territory hulls/labels. Absent on a flat layout. */
-  neighborhood?: string;
-  /** Codebase this file belongs to — always set by the host (unlike
-      `neighborhood`, which only appears when the layout is territorial). */
-  codebase?: string;
-  lang: string;
-  sizeBytes: number;
-  inDegree: number;
-  outDegree: number;
-  x: number;
-  y: number;
-  z: number;
+   The graph's own shapes (nodes, edges, edge kinds) come from
+   @blacksite-agent/map-core, extended with what only the webview draws: ticket
+   nodes and edges, folded groups, and hidden-coupling flags. A type-only import,
+   so nothing from the package reaches the webview bundle. */
+
+import type { EdgeKind as MapEdgeKind, GraphEdge as MapGraphEdge, GraphNode as MapGraphNode, ProjectDeclaration } from "@blacksite-agent/map-core";
+
+export type { ProjectDeclaration };
+
+export interface GraphNode extends Omit<MapGraphNode, "kind"> {
   /** Set to "cluster" for a synthetic folder super-node (a collapsed cluster);
       absent/"file" for a real workspace file. Never sent by the host — derived
       in the webview by deriveDisplayGraph when a cluster is collapsed. */
   kind?: "file" | "cluster" | "service" | "ticket";
-  /** Number of files a collapsed cluster super-node stands in for. */
-  fileCount?: number;
   /** For a folded hierarchy group (kind "cluster"): its level and display
       name. Absent on the plain folder clusters the user collapses by hand. */
   groupLevel?: GroupLevel;
   groupLabel?: string;
-  /** Commits in the recent git window touching this file (git heat layer);
-      a collapsed cluster super-node carries the sum across its members. */
-  churn?: number;
-  /** Epoch seconds of the most recent commit; a super-node carries the max. */
-  lastCommitAt?: number;
   /** Work-lens metadata. Present only on synthetic ticket nodes. */
   ticketId?: string;
   ticketTitle?: string;
@@ -56,43 +42,12 @@ export type TicketStatus = "triage" | "backlog" | "in_progress" | "blocked" | "r
 export type TicketPriority = "urgent" | "high" | "normal" | "low";
 
 export type EdgeKind =
-  | "import" | "ai" | "user" | "api" | "event" | "data" | "config"
-  /* Symbol-layer edges (background LSP sweep): who calls whom, who references a
-     file's symbols, and type inheritance. Mirrors graph/graph-model.ts. */
-  | "call" | "reference" | "supertype"
+  | MapEdgeKind
   /** Work lens: territory, explicit blockers, and derived overlap. */
-  | "ticket_scope" | "ticket_blocked" | "ticket_overlap"
-  /** Manifest-declared dependency between two projects. */
-  | "project_ref"
-  /** Files (or groups) that keep changing in the same commits. Undirected. */
-  | "cochange";
+  | "ticket_scope" | "ticket_blocked" | "ticket_overlap";
 
-export interface GraphEdge {
-  id: string;
-  from: string;
-  to: string;
+export interface GraphEdge extends Omit<MapGraphEdge, "kind"> {
   kind: EdgeKind;
-  author?: "agent" | "user";
-  note?: string;
-  createdAt?: string;
-  sessionId?: string;
-  sourcePath?: string;
-  targetPath?: string;
-  /** Zero-based evidence locations, suitable for the VS Code open_file bridge. */
-  sourceLine?: number;
-  targetLine?: number;
-  serviceFrom?: string;
-  serviceTo?: string;
-  label?: string;
-  detail?: string;
-  confidence?: number;
-  evidence?: string[];
-  occurrenceCount?: number;
-  sourceOccurrenceCount?: number;
-  targetOccurrenceCount?: number;
-  ambiguityGroup?: string;
-  ambiguousCandidateCount?: number;
-  provenance?: "import" | "service" | "symbol" | "topology" | "history";
   /** Group-level edges: co-change no import, route, or declared reference
       explains ("hidden coupling"). */
   unexplained?: boolean;
@@ -443,6 +398,7 @@ export type GraphHostMessage =
   | { type: "search_results"; query: string; requestId: number; results: Array<{ id: string; dir: string; codebase?: string }> }
   | { type: "context_state"; requestId: number; runs: MapRunTouch[]; references: MapReferenceLink[]; changes?: MapChangeTouch[] }
   | { type: "annotations_changed"; annotations: GraphAnnotation[] }
+  | { type: "project_declarations"; declarations: ProjectDeclaration[] }
   /** Open-ticket weight per file id — priority-weighted, resolved on the host from each
       ticket's declared files and areas so the webview never has to expand an area itself. */
   | { type: "tickets_state"; weights: Record<string, number>; openCount: number; tickets?: MapTicket[] }
@@ -488,6 +444,8 @@ export type GraphWebviewMessage =
   | { type: "set_neighborhoods"; mode: "auto" | "on" | "off" }
   | { type: "open_file"; path: string; line?: number }
   | { type: "remove_annotation"; id: string }
+  | { type: "add_annotation"; from: string; note: string }
+  | { type: "set_project"; path: string; state: "project" | "not_project" | "detected" }
   | { type: "make_ticket_from_note"; id: string }
   | { type: "expand_symbols"; path: string }
   | { type: "collapse_symbols"; path: string }

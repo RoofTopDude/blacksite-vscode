@@ -3,6 +3,7 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_DISPLAY_OPTIONS,
   annotationEdges,
+  annotationsForGroup,
   annotationsForNode,
   applyMessage,
   baseName,
@@ -1177,5 +1178,20 @@ describe("depth display options", () => {
     expect(repaired.showGitHeat).toBe(true);
     expect(repaired.lens).toBe("services");
     expect(repaired.edgeMode).toBe("none");
+  });
+});
+
+describe("notes on folders", () => {
+  const on = (id: string, from: string): GraphAnnotation => ({ ...annotation(id, from, ""), to: undefined, scope: "node" });
+  const notes = [on("folder", "billing"), on("inner", "billing/src"), on("file", "billing/src/a.ts"), on("other", "billing-old")];
+
+  it("reach the files inside, and nothing that only shares a prefix", () => {
+    expect(annotationsForNode("billing/src/a.ts", notes).map((note) => note.id)).toEqual(["folder", "inner", "file"]);
+    expect(annotationsForNode("shop/a.ts", notes)).toEqual([]);
+  });
+
+  it("show on a folder selection from above it, on it and inside it", () => {
+    expect(annotationsForGroup("billing/src", new Set(), notes).map((note) => note.id)).toEqual(["folder", "inner", "file"]);
+    expect(annotationsForGroup(null, new Set(["billing/src/a.ts"]), notes).map((note) => note.id)).toEqual(["file"]);
   });
 });

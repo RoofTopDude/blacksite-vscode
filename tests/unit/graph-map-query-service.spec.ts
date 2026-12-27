@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { MapQueryService, formatWorkspaceOverview } from "../../src/graph/map-query-service.js";
+import { buildWorkspaceRoots, formatWorkspaceOverview, type GraphNode, type GraphSnapshot, type MapIndexReader, MapQueryService, type ServiceRelationshipReader } from "@blacksite-agent/map-core";
 import { GraphAgentGateway } from "../../src/graph-agent-gateway.js";
-import type { MapIndexReader, ServiceRelationshipReader } from "../../src/graph/index-reader.js";
 import type { GraphAnnotationStore } from "../../src/graph-annotation-store.js";
-import type { GraphNode, GraphSnapshot } from "../../src/graph/graph-model.js";
-import { buildWorkspaceRoots } from "../../src/graph/workspace-roots.js";
 
 /* The query service's own contract: failures carry a code and a neutral message; the extension's
    gateway turns codes back into the map_* tools' wording (covered by the Map goldens). */

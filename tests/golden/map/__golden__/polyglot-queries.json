@@ -7,7 +7,7 @@
       "coverage": {
         "indexedFiles": 29,
         "renderedFiles": 29,
-        "importEdges": 22,
+        "importEdges": 23,
         "serviceEdges": 9,
         "symbolEdges": 0,
         "truncated": false
@@ -182,28 +182,7 @@
             "kind": "package"
           }
         ],
-        "usedButUndeclared": [
-          {
-            "from": "poly",
-            "to": "@poly/web",
-            "imports": 2
-          },
-          {
-            "from": "poly",
-            "to": "orders",
-            "imports": 2
-          },
-          {
-            "from": "poly",
-            "to": "users",
-            "imports": 2
-          },
-          {
-            "from": "poly",
-            "to": "Billing",
-            "imports": 1
-          }
-        ]
+        "usedButUndeclared": []
       },
       "areas": [
         {
@@ -255,15 +234,9 @@
           "area": "apps/web"
         },
         {
-          "path": "docs/architecture.md",
-          "inbound": 1,
-          "outbound": 4,
-          "area": "docs"
-        },
-        {
           "path": "docker-compose.yml",
           "inbound": 0,
-          "outbound": 3,
+          "outbound": 4,
           "area": "apps/web"
         },
         {
@@ -307,6 +280,12 @@
           "inbound": 2,
           "outbound": 0,
           "area": "services/billing"
+        },
+        {
+          "path": "services/orders/src/orders/__init__.py",
+          "inbound": 0,
+          "outbound": 2,
+          "area": "services/orders"
         }
       ],
       "serviceFlows": [
@@ -689,15 +668,17 @@
           "codebase": "services/orders",
           "recentCommits": 5,
           "importCount": 1,
-          "importedByCount": 2,
+          "importedByCount": 1,
           "serviceRelationCount": 6,
           "symbolRelationCount": 0,
           "imports": [
             "services/orders/src/orders/models.py"
           ],
           "importedBy": [
-            "docs/architecture.md",
             "services/orders/src/orders/__init__.py"
+          ],
+          "linkedFromDocs": [
+            "docs/architecture.md"
           ],
           "serviceRelations": [
             {
@@ -859,7 +840,7 @@
         "symbol"
       ],
       "symbolLayer": "inactive",
-      "reachedCount": 6,
+      "reachedCount": 5,
       "truncated": false,
       "byDepth": [
         {
@@ -872,17 +853,13 @@
         },
         {
           "depth": 3,
-          "files": 2
+          "files": 1
         }
       ],
       "areas": [
         {
           "area": "apps/web",
           "files": 4
-        },
-        {
-          "area": "docs",
-          "files": 1
         },
         {
           "area": "packages/shared",
@@ -932,18 +909,6 @@
           ]
         },
         {
-          "path": "docs/architecture.md",
-          "depth": 3,
-          "relation": "dependent",
-          "seed": "packages/shared/src/format.ts",
-          "area": "docs",
-          "via": [
-            "docs/architecture.md -import-> apps/web/src/main.ts",
-            "apps/web/src/main.ts -import-> apps/web/src/api/client.ts",
-            "apps/web/src/api/client.ts -import-> packages/shared/src/format.ts"
-          ]
-        },
-        {
           "path": "apps/web/src/main.test.ts",
           "depth": 3,
           "relation": "dependent",
@@ -955,6 +920,9 @@
             "apps/web/src/api/client.ts -import-> packages/shared/src/format.ts"
           ]
         }
+      ],
+      "linkedDocs": [
+        "docs/architecture.md"
       ]
     },
     "impactOrders": {
@@ -970,16 +938,16 @@
         "history"
       ],
       "symbolLayer": "inactive",
-      "reachedCount": 12,
+      "reachedCount": 10,
       "truncated": false,
       "byDepth": [
         {
           "depth": 1,
-          "files": 5
+          "files": 4
         },
         {
           "depth": 2,
-          "files": 4
+          "files": 3
         },
         {
           "depth": 3,
@@ -1002,27 +970,9 @@
         {
           "area": "services/users",
           "files": 2
-        },
-        {
-          "area": ".",
-          "files": 1
-        },
-        {
-          "area": "docs",
-          "files": 1
         }
       ],
       "files": [
-        {
-          "path": "docs/architecture.md",
-          "depth": 1,
-          "relation": "dependent",
-          "seed": "services/orders/src/orders/app.py",
-          "area": "docs",
-          "via": [
-            "docs/architecture.md -import-> services/orders/src/orders/app.py"
-          ]
-        },
         {
           "path": "apps/web/src/api/client.ts",
           "depth": 1,
@@ -1086,17 +1036,6 @@
           ]
         },
         {
-          "path": "README.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "services/orders/src/orders/app.py",
-          "area": ".",
-          "via": [
-            "README.md -import-> docs/architecture.md",
-            "docs/architecture.md -import-> services/orders/src/orders/app.py"
-          ]
-        },
-        {
           "path": "services/users/internal/store/store.go",
           "depth": 2,
           "relation": "dependency",
@@ -1143,6 +1082,10 @@
             "apps/web/src/api/client.ts -api-> services/orders/src/orders/app.py"
           ]
         }
+      ],
+      "linkedDocs": [
+        "README.md",
+        "docs/architecture.md"
       ]
     },
     "impactOutside": {
@@ -1160,31 +1103,9 @@
       ],
       "maxHops": 5,
       "directedOnly": false,
-      "routeCount": 3,
+      "routeCount": 1,
       "searchTruncated": false,
       "routes": [
-        {
-          "hops": 2,
-          "path": [
-            "apps/web/src/main.ts",
-            "docs/architecture.md",
-            "services/users/main.go"
-          ],
-          "steps": [
-            {
-              "from": "docs/architecture.md",
-              "to": "apps/web/src/main.ts",
-              "kind": "import",
-              "layer": "import"
-            },
-            {
-              "from": "docs/architecture.md",
-              "to": "services/users/main.go",
-              "kind": "import",
-              "layer": "import"
-            }
-          ]
-        },
         {
           "hops": 3,
           "path": [
@@ -1193,18 +1114,21 @@
             "services/orders/src/orders/app.py",
             "services/users/main.go"
           ],
+          "relation": "from-depends-on-to",
           "steps": [
             {
               "from": "apps/web/src/main.ts",
               "to": "apps/web/src/api/client.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             },
             {
               "from": "apps/web/src/api/client.ts",
               "to": "services/orders/src/orders/app.py",
               "kind": "api",
               "layer": "service",
+              "direction": "forward",
               "label": "POST /api/orders"
             },
             {
@@ -1212,36 +1136,7 @@
               "to": "services/users/main.go",
               "kind": "api",
               "layer": "service",
-              "label": "GET /api/users/{id}"
-            }
-          ]
-        },
-        {
-          "hops": 3,
-          "path": [
-            "apps/web/src/main.ts",
-            "docs/architecture.md",
-            "services/orders/src/orders/app.py",
-            "services/users/main.go"
-          ],
-          "steps": [
-            {
-              "from": "docs/architecture.md",
-              "to": "apps/web/src/main.ts",
-              "kind": "import",
-              "layer": "import"
-            },
-            {
-              "from": "docs/architecture.md",
-              "to": "services/orders/src/orders/app.py",
-              "kind": "import",
-              "layer": "import"
-            },
-            {
-              "from": "services/orders/src/orders/app.py",
-              "to": "services/users/main.go",
-              "kind": "api",
-              "layer": "service",
+              "direction": "forward",
               "label": "GET /api/users/{id}"
             }
           ]
@@ -1269,18 +1164,21 @@
             "packages/shared/src/index.ts",
             "packages/shared/src/format.ts"
           ],
+          "relation": "from-depends-on-to",
           "steps": [
             {
               "from": "apps/web/src/main.ts",
               "to": "packages/shared/src/index.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             },
             {
               "from": "packages/shared/src/index.ts",
               "to": "packages/shared/src/format.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             }
           ]
         },
@@ -1291,18 +1189,21 @@
             "apps/web/src/api/client.ts",
             "packages/shared/src/format.ts"
           ],
+          "relation": "from-depends-on-to",
           "steps": [
             {
               "from": "apps/web/src/main.ts",
               "to": "apps/web/src/api/client.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             },
             {
               "from": "apps/web/src/api/client.ts",
               "to": "packages/shared/src/format.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             }
           ]
         },
@@ -1313,18 +1214,21 @@
             "apps/web/src/ui/render.ts",
             "packages/shared/src/format.ts"
           ],
+          "relation": "from-depends-on-to",
           "steps": [
             {
               "from": "apps/web/src/main.ts",
               "to": "apps/web/src/ui/render.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             },
             {
               "from": "apps/web/src/ui/render.ts",
               "to": "packages/shared/src/format.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             }
           ]
         }
@@ -1532,7 +1436,7 @@
         "note": "POST /api/orders is the only write path into orders."
       }
     ],
-    "workspaceOverview": "Index: 29 files, 22 import edges, 9 service edges, 0 symbol edges.\nCodebases:\n  - web (7 files in apps/web); depends on shared, billing, orders, users, unused\n  - orders (5 files in services/orders); depends on users\n  - billing (4 files in services/billing)\n  - shared (3 files in packages/shared)\n  - users (3 files in services/users); depends on orders\n  - workspace (2 files in .); depends on docs\n  - unused (2 files in packages/unused)\n  - docs (1 files in docs); depends on web, billing, orders, users\nProjects:\n  - poly [npm] at .\n  - @poly/web [npm] at apps/web\n  - @poly/shared [npm] at packages/shared\n  - @poly/unused [npm] at packages/unused\n  - Billing [dotnet] at services/billing\n  - orders [python] at services/orders\n  - users [go] at services/users\nProject links:\n  - apps/web -> packages/shared (package)\n  - apps/web -> packages/unused (package)\nImports no manifest declares:\n  - poly -> @poly/web (2 imports)\n  - poly -> orders (2 imports)\n  - poly -> users (2 imports)\n  - poly -> Billing (1 imports)\nDeclared dependencies with no imports:\n  - @poly/web -> @poly/unused (package)\nMajor areas:\n  - apps/web: 7 files\n  - services/orders: 5 files\n  - services/billing: 4 files\n  - packages/shared: 3 files\n  - services/users: 3 files\n  - .: 2 files\n  - packages/unused: 2 files\n  - docs: 1 files\nDependency hubs:\n  - apps/web/src/main.ts (2 in / 3 out)\n  - docs/architecture.md (1 in / 4 out)\n  - docker-compose.yml (0 in / 3 out)\n  - packages/shared/src/format.ts (3 in / 0 out)\n  - services/orders/src/orders/app.py (2 in / 1 out)\n  - apps/web/src/api/client.ts (1 in / 1 out)\n  - apps/web/src/ui/render.ts (1 in / 1 out)\n  - packages/shared/src/index.ts (1 in / 1 out)\nCross-service flows:\n  - services/orders -> services/users [config, 4 occurrence(s); USERS_URL]\n  - . -> services/users [config, 1 occurrence(s); USERS_URL]\n  - apps/web -> services/orders [api, 1 occurrence(s); POST /api/orders]\n  - apps/web -> services/billing [api, 1 occurrence(s); GET {id}]\n  - services/orders -> services/users [api, 1 occurrence(s); GET /api/users/{id}]\n  - services/users -> services/orders [api, 1 occurrence(s); GET /api/orders/<order_id>]\nRecent map knowledge:\n  - apps/web/src/main.ts: [gotcha] Startup order (revised) — Entry point. render() runs after createOrder resolves.\n  - apps/web/src/api/client.ts -> services/orders/src/orders/app.py: [architecture] POST /api/orders is the only write path into orders.",
+    "workspaceOverview": "Index: 29 files, 23 import edges, 9 service edges, 0 symbol edges.\nCodebases:\n  - web (7 files in apps/web); depends on shared, billing, orders, users, unused\n  - orders (5 files in services/orders); depends on users\n  - billing (4 files in services/billing)\n  - shared (3 files in packages/shared)\n  - users (3 files in services/users); depends on orders\n  - workspace (2 files in .); depends on docs\n  - unused (2 files in packages/unused)\n  - docs (1 files in docs); depends on web, billing, orders, users\n  - scripts (1 files in scripts)\n  - tools (1 files in tools)\nProjects:\n  - poly [npm] at .\n  - @poly/web [npm] at apps/web\n  - @poly/shared [npm] at packages/shared\n  - @poly/unused [npm] at packages/unused\n  - Billing [dotnet] at services/billing\n  - orders [python] at services/orders\n  - users [go] at services/users\nProject links:\n  - apps/web -> packages/shared (package)\n  - apps/web -> packages/unused (package)\nDeclared dependencies with no imports:\n  - @poly/web -> @poly/unused (package)\nMajor areas:\n  - apps/web: 7 files\n  - services/orders: 5 files\n  - services/billing: 4 files\n  - packages/shared: 3 files\n  - services/users: 3 files\n  - .: 2 files\n  - packages/unused: 2 files\n  - docs: 1 files\n  - (+2 more)\nDependency hubs:\n  - apps/web/src/main.ts (2 in / 3 out)\n  - docker-compose.yml (0 in / 4 out)\n  - packages/shared/src/format.ts (3 in / 0 out)\n  - services/orders/src/orders/app.py (2 in / 1 out)\n  - apps/web/src/api/client.ts (1 in / 1 out)\n  - apps/web/src/ui/render.ts (1 in / 1 out)\n  - packages/shared/src/index.ts (1 in / 1 out)\n  - services/billing/Controllers/InvoicesController.cs (1 in / 1 out)\nCross-service flows:\n  - services/orders -> services/users [config, 4 occurrence(s); USERS_URL]\n  - . -> services/users [config, 1 occurrence(s); USERS_URL]\n  - apps/web -> services/orders [api, 1 occurrence(s); POST /api/orders]\n  - apps/web -> services/billing [api, 1 occurrence(s); GET {id}]\n  - services/orders -> services/users [api, 1 occurrence(s); GET /api/users/{id}]\n  - services/users -> services/orders [api, 1 occurrence(s); GET /api/orders/<order_id>]\nRecent map knowledge:\n  - apps/web/src/main.ts: [gotcha] Startup order (revised) — Entry point. render() runs after createOrder resolves.\n  - apps/web/src/api/client.ts -> services/orders/src/orders/app.py: [architecture] POST /api/orders is the only write path into orders.",
     "localOverview": "  apps/web/src/api/client.ts [apps/web] · 1 dependents / 1 dependencies · 4 recent commits\n    depended on by: apps/web/src/main.ts\n    depends on: packages/shared/src/format.ts\n    note: [architecture] POST /api/orders is the only write path into orders.\n  apps/web/src/main.ts [apps/web] · 2 dependents / 3 dependencies · 1 recent commits\n    depended on by: apps/web/src/main.test.ts, docs/architecture.md\n    depends on: packages/shared/src/index.ts, apps/web/src/api/client.ts, apps/web/src/ui/render.ts\n    note: [gotcha] Startup order (revised) — Entry point. render() runs after createOrder resolves.\n  services/orders/src/orders/app.py [services/orders] · 2 dependents / 1 dependencies · 5 recent commits\n    depended on by: docs/architecture.md, services/orders/src/orders/__init__.py\n    depends on: services/orders/src/orders/models.py\n    note: [architecture] POST /api/orders is the only write path into orders.",
     "remove": {
       "ok": true,

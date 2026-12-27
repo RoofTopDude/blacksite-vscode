@@ -1,6 +1,5 @@
 import * as vscode from "vscode";
-import { langOf } from "./graph-model.js";
-import { fromNodeId, type WorkspaceRoot } from "./workspace-roots.js";
+import { fromNodeId, langOf, type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { documentSymbols, execProvider } from "../lsp-queries.js";
 
 export type LanguageSupportState = "available" | "limited" | "missing" | "unknown";

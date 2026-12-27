@@ -23,6 +23,7 @@ site/latest.json
 # sidebar's provider/model/Bedrock API into .vscode/settings.json on every switch, so that
 # file holds per-developer state too.
 .blacksite/
+.blacksite-map/
 .vscode/settings.json
 
 # Test/debug output

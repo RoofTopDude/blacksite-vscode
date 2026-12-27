@@ -1,0 +1,49 @@
+{
+  "name": "@blacksite-agent/map-core",
+  "version": "0.1.0",
+  "description": "The Codebase Map's runtime-neutral core: index a workspace into files, imports, services, history and structure, and answer questions about it.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./testing": {
+      "source": "./src/testing/index.ts",
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "api": "api-extractor run -c api-extractor.json && api-extractor run -c api-extractor.testing.json",
+    "check:api": "npm run build && npm run api",
+    "update:api": "npm run build && api-extractor run --local -c api-extractor.json && api-extractor run --local -c api-extractor.testing.json"
+  },
+  "dependencies": {
+    "d3-force": "^3.0.0",
+    "d3-hierarchy": "^3.1.2"
+  },
+  "devDependencies": {
+    "@microsoft/api-extractor": "^7.59.4",
+    "@types/d3-force": "^3.0.10",
+    "@types/d3-hierarchy": "^3.1.7"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/RoofTopDude/blacksite-vscode.git",
+    "directory": "packages/map-core"
+  }
+}

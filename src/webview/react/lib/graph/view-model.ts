@@ -3,7 +3,7 @@
    pixi renderer reads the produced state. No DOM, no bridge — vitest-safe. */
 
 import type {
-  GraphAnnotation,
+  GraphAnnotation, ProjectDeclaration,
   GraphConfig,
   GraphEdge,
   GraphHostMessage,
@@ -339,6 +339,8 @@ export interface GraphViewState {
   edges: GraphEdge[];
   relationshipEdges: GraphEdge[];
   annotations: GraphAnnotation[];
+  /** The user's own say on which folders are projects. */
+  projectDeclarations: ProjectDeclaration[];
   config: GraphConfig;
   indexing: boolean;
   truncated: boolean;
@@ -461,6 +463,7 @@ export function initialState(): GraphViewState {
     edges: [],
     relationshipEdges: [],
     annotations: [],
+    projectDeclarations: [],
     config: DEFAULT_CONFIG,
     indexing: false,
     truncated: false,
@@ -1507,6 +1510,8 @@ export function applyMessage(state: GraphViewState, msg: GraphHostMessage, now: 
       return { ...state, context: { requestId: msg.requestId, runs: msg.runs, references: msg.references, changes: msg.changes ?? [] } };
     case "annotations_changed":
       return { ...state, annotations: msg.annotations };
+    case "project_declarations":
+      return { ...state, projectDeclarations: msg.declarations };
     case "tickets_state":
       return withDisplayGraph({
         ...state,
@@ -2057,7 +2062,19 @@ export function neighborIds(nodeId: string, edges: readonly GraphEdge[], annotat
 
 /** Annotations touching a node (for the NodeCard). */
 export function annotationsForNode(nodeId: string, annotations: readonly GraphAnnotation[]): GraphAnnotation[] {
-  return annotations.filter((a) => a.from === nodeId || a.to === nodeId);
+  return annotations.filter((a) => noteReaches(a.from, nodeId) || (a.to !== undefined && noteReaches(a.to, nodeId)));
+}
+
+/** Whether a note on `end` (a file or a folder) speaks about `path`. */
+function noteReaches(end: string, path: string): boolean {
+  return end === path || path.startsWith(`${end}/`);
+}
+
+/** Notes for a folder selection: on the folder or a folder around it, on anything inside it, or on
+    one of the files it stands for. `folder` is null for a selection that is not one folder. */
+export function annotationsForGroup(folder: string | null, members: ReadonlySet<string>, annotations: readonly GraphAnnotation[]): GraphAnnotation[] {
+  return annotations.filter((note) => [note.from, note.to].some((end) => end !== undefined
+    && (members.has(end) || (folder !== null && (noteReaches(end, folder) || noteReaches(folder, end))))));
 }
 
 export interface EdgeLabel {

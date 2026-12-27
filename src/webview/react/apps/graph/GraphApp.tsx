@@ -147,7 +147,11 @@ export function GraphApp() {
     /* A corpus search pick waits for its scope's files to arrive. */
     if (!view.nodes.some((node) => node.id === pendingFocusPath) && view.detailGroups.length > 0 && view.indexedFileCount > view.nodes.length) return;
     actions.clearPendingFocus();
-    focusNode(pendingFocusPath);
+    /* A note can sit on a folder; show the group that stands for it. */
+    const folder = view.nodes.some((node) => node.id === pendingFocusPath)
+      ? undefined
+      : view.hierarchy?.groups.find((group) => group.key === pendingFocusPath);
+    focusNode(folder?.id ?? pendingFocusPath);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFocusPath, renderer, view.nodes]);
 

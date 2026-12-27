@@ -510,7 +510,24 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
       const hints = Array.isArray(result?.hints) ? result.hints : [];
       return { label: hints.length ? countLabel(hints.length, "hint") : "No hints", preview: hints.length ? joinParts([shortText(hints[0]?.label || "", 40), result?.truncated ? "truncated" : ""]) : (result?.notice || ""), state: "ok", ...none };
     }
+    case "map_project_set": {
+      const count = Array.isArray(result?.declarations) ? result.declarations.length : 0;
+      return result?.ok === false
+        ? { label: "Not changed", preview: readStr(result?.error) || "", state: "fail", ...none }
+        : { label: "Project set", preview: count ? countLabel(count, "choice") + " recorded" : "", state: "ok", ...none };
+    }
     case "map_overview": {
+      if (result?.ok !== false && typeof result?.root === "string") {
+        return {
+          label: `${readStr(result.name)} · ${(readNum(result.files) ?? 0).toLocaleString()} files`,
+          preview: joinParts([
+            Array.isArray(result.dependsOn) && result.dependsOn.length ? `depends on ${result.dependsOn.length}` : "",
+            Array.isArray(result.usedBy) && result.usedBy.length ? `used by ${result.usedBy.length}` : "",
+          ]),
+          state: "ok",
+          ...none,
+        };
+      }
       const coverage = result?.coverage || {};
       const indexedFiles = readNum(coverage?.indexedFiles) ?? 0;
       const projectCount = Array.isArray(result?.projects) ? result.projects.length : 0;
@@ -767,7 +784,10 @@ export function toolInputPreview(toolName: string, input: any): string {
       return shortPath(data.path, 56);
     case "code_inlay_hints":
       return joinParts([shortPath(data.path, 48), data.range ? `lines ${data.range.startLine}-${data.range.endLine}` : ""]);
+    case "map_project_set":
+      return joinParts([shortPath(data.path, 40), readStr(data.state).replace("_", " ")]);
     case "map_overview":
+      if (readStr(data.project)) return shortText(data.project, 48);
       return data.limit != null ? `top ${readNum(data.limit) ?? data.limit} per section` : "workspace architecture";
     case "map_relationships":
       return Array.isArray(data.paths) ? countLabel(data.paths.length, "file") : shortPath(data.path, 48);
@@ -927,7 +947,8 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "code_format": return { verb: "Formatting", target: base(data.path) };
     case "code_inlay_hints": return { verb: "Inspecting", target: base(data.path) };
     case "code_diagnostics": return { verb: "Checking", target: data.path ? base(data.path) : "workspace" };
-    case "map_overview": return { verb: "Mapping", target: "workspace architecture" };
+    case "map_overview": return { verb: "Mapping", target: readStr(data.project) ? shortText(data.project, 40) : "workspace architecture" };
+    case "map_project_set": return { verb: "Marking", target: base(data.path) };
     case "map_relationships": return { verb: "Checking connections of", target: files() };
     case "map_impact": return { verb: "Tracing the impact of", target: files() };
     case "map_path": return { verb: "Tracing", target: [base(data.from), base(data.to)].filter(Boolean).join(" → ") };

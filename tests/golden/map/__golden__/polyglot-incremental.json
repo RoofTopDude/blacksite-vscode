@@ -88,7 +88,7 @@
       "corpus": 29,
       "indexed": 29,
       "rendered": 29,
-      "importEdges": 23,
+      "importEdges": 24,
       "serviceEdges": 9,
       "cochangeEdges": 3
     },
@@ -98,8 +98,8 @@
       "renderedTruncated": false,
       "indexedFileCount": 29,
       "renderedNodeCount": 29,
-      "indexedImportEdgeCount": 23,
-      "renderedImportEdgeCount": 23,
+      "indexedImportEdgeCount": 24,
+      "renderedImportEdgeCount": 24,
       "hiddenByPolicyCount": 1,
       "gitignoreApplied": true
     },
@@ -247,8 +247,8 @@
         "yml",
         332,
         0,
-        3,
-        0.8076497722987207,
+        4,
+        0.9135077414483381,
         1,
         1767225600
       ],
@@ -350,9 +350,9 @@
         "services/billing",
         "csproj",
         132,
+        1,
         0,
-        0,
-        0.15,
+        0.47882488614936036,
         1,
         1767225600
       ],
@@ -516,148 +516,148 @@
     "positions": [
       [
         "README.md",
-        21,
-        -218
+        13,
+        -221
       ],
       [
         "apps/web/package.json",
-        -188,
-        22
+        -201,
+        18
       ],
       [
         "apps/web/src/api/client.ts",
-        -87,
-        26
+        -96,
+        27
       ],
       [
         "apps/web/src/main.test.ts",
-        -154,
-        -23
+        -166,
+        -25
       ],
       [
         "apps/web/src/main.ts",
-        -168,
-        69
+        -184,
+        65
       ],
       [
         "apps/web/src/ui/button.ts",
-        -106,
-        -11
+        -119,
+        -14
       ],
       [
         "apps/web/src/ui/render.ts",
-        -114,
-        -2
+        -127,
+        -3
       ],
       [
         "apps/web/tsconfig.json",
-        -120,
-        68
+        -135,
+        66
       ],
       [
         "docker-compose.yml",
-        34,
-        -170
+        26,
+        -173
       ],
       [
         "docs/architecture.md",
-        -194,
-        254
+        -203,
+        256
       ],
       [
         "package.json",
-        -14,
-        -191
+        -23,
+        -194
       ],
       [
         "packages/shared/package.json",
-        129,
-        48
+        120,
+        47
       ],
       [
         "packages/shared/src/format.ts",
-        178,
-        30
+        169,
+        26
       ],
       [
         "packages/shared/src/index.ts",
-        108,
+        98,
         2
       ],
       [
         "packages/unused/package.json",
-        17,
-        275
+        8,
+        274
       ],
       [
         "scripts/orphan.ts",
-        -337,
-        151
+        -348,
+        157
       ],
       [
         "services/billing/Billing.csproj",
-        240,
-        -202
+        231,
+        262
       ],
       [
         "services/billing/Controllers/InvoicesController.cs",
-        267,
-        -243
+        261,
+        222
       ],
       [
         "services/billing/Models/Invoice.cs",
-        266,
-        -161
+        260,
+        306
       ],
       [
         "services/billing/Program.cs",
-        314,
-        -216
+        305,
+        245
       ],
       [
         "services/orders/.env",
-        -290,
-        -221
-      ],
-      [
-        "services/orders/pyproject.toml",
-        -210,
+        -298,
         -229
       ],
       [
+        "services/orders/pyproject.toml",
+        -217,
+        -236
+      ],
+      [
         "services/orders/src/orders/__init__.py",
-        -214,
-        -285
+        -222,
+        -294
       ],
       [
         "services/orders/src/orders/app.py",
-        -249,
-        -208
+        -256,
+        -218
       ],
       [
         "services/orders/src/orders/models.py",
-        -291,
-        -278
+        -298,
+        -287
       ],
       [
         "services/users/go.mod",
-        284,
-        272
+        278,
+        -189
       ],
       [
         "services/users/internal/store/store.go",
-        275,
-        219
+        265,
+        -243
       ],
       [
         "services/users/main.go",
-        231,
-        278
+        229,
+        -180
       ],
       [
         "tools/version.ts",
-        -363,
-        -37
+        -377,
+        -49
       ]
     ],
     "rendered": {
@@ -702,6 +702,7 @@
         "apps/web/src/ui/button.ts -> apps/web/src/ui/render.ts",
         "apps/web/src/ui/render.ts -> packages/shared/src/format.ts",
         "docker-compose.yml -> apps/web/package.json",
+        "docker-compose.yml -> services/billing/Billing.csproj",
         "docker-compose.yml -> services/orders/pyproject.toml",
         "docker-compose.yml -> services/users/go.mod",
         "docs/architecture.md -> apps/web/src/main.ts",
@@ -728,6 +729,7 @@
       "apps/web/src/ui/button.ts -> apps/web/src/ui/render.ts",
       "apps/web/src/ui/render.ts -> packages/shared/src/format.ts",
       "docker-compose.yml -> apps/web/package.json",
+      "docker-compose.yml -> services/billing/Billing.csproj",
       "docker-compose.yml -> services/orders/pyproject.toml",
       "docker-compose.yml -> services/users/go.mod",
       "docs/architecture.md -> apps/web/src/main.ts",
@@ -1074,9 +1076,9 @@
           ],
           "churn": 10,
           "lastCommitAt": 1768089600,
-          "x": -113.01,
-          "y": -2.53,
-          "radius": 222.76,
+          "x": -125.25,
+          "y": -4.95,
+          "radius": 226.4,
           "projectKind": "npm"
         },
         {
@@ -1099,9 +1101,9 @@
           ],
           "churn": 9,
           "lastCommitAt": 1768003200,
-          "x": -250.79,
-          "y": -244.15,
-          "radius": 54.6,
+          "x": -258.09,
+          "y": -252.84,
+          "radius": 55.11,
           "projectKind": "python"
         },
         {
@@ -1124,9 +1126,9 @@
           ],
           "churn": 7,
           "lastCommitAt": 1767484800,
-          "x": 271.8,
-          "y": -205.46,
-          "radius": 44.81,
+          "x": 264.35,
+          "y": 258.97,
+          "radius": 47.29,
           "projectKind": "dotnet"
         },
         {
@@ -1149,9 +1151,9 @@
           ],
           "churn": 6,
           "lastCommitAt": 1768089600,
-          "x": 138.31,
-          "y": 26.87,
-          "radius": 40.22,
+          "x": 129.02,
+          "y": 24.6,
+          "radius": 40.42,
           "projectKind": "npm"
         },
         {
@@ -1174,9 +1176,9 @@
           ],
           "churn": 7,
           "lastCommitAt": 1768003200,
-          "x": 263.28,
-          "y": 256.31,
-          "radius": 39.19,
+          "x": 257.38,
+          "y": -203.76,
+          "radius": 39.68,
           "projectKind": "go"
         },
         {
@@ -1199,9 +1201,9 @@
           ],
           "churn": 2,
           "lastCommitAt": 1767225600,
-          "x": 3.42,
-          "y": -204.65,
-          "radius": 22.38,
+          "x": -4.92,
+          "y": -207.25,
+          "radius": 22.59,
           "projectKind": "npm"
         },
         {
@@ -1220,8 +1222,8 @@
           ],
           "churn": 1,
           "lastCommitAt": 1767225600,
-          "x": -194.24,
-          "y": 253.93,
+          "x": -202.52,
+          "y": 256.2,
           "radius": 0
         },
         {
@@ -1240,8 +1242,8 @@
           ],
           "churn": 1,
           "lastCommitAt": 1767225600,
-          "x": 17.23,
-          "y": 274.78,
+          "x": 8.26,
+          "y": 274.03,
           "radius": 0,
           "projectKind": "npm"
         },
@@ -1261,8 +1263,8 @@
           ],
           "churn": 1,
           "lastCommitAt": 1767225600,
-          "x": -336.85,
-          "y": 150.77,
+          "x": -348.07,
+          "y": 157.25,
           "radius": 0
         },
         {
@@ -1281,8 +1283,8 @@
           ],
           "churn": 4,
           "lastCommitAt": 1767484800,
-          "x": -363.41,
-          "y": -37.28,
+          "x": -376.97,
+          "y": -48.9,
           "radius": 0
         },
         {
@@ -1301,8 +1303,8 @@
           ],
           "churn": 1,
           "lastCommitAt": 1767225600,
-          "x": 33.9,
-          "y": -169.97,
+          "x": 26.02,
+          "y": -173.4,
           "radius": 0,
           "projectKind": "npm"
         },
@@ -1326,9 +1328,9 @@
           ],
           "churn": 9,
           "lastCommitAt": 1768089600,
-          "x": -134,
-          "y": 21.39,
-          "radius": 59.11
+          "x": -146.86,
+          "y": 19.11,
+          "radius": 58.7
         },
         {
           "id": "▤services/orders",
@@ -1350,9 +1352,9 @@
           ],
           "churn": 9,
           "lastCommitAt": 1768003200,
-          "x": -250.79,
-          "y": -244.15,
-          "radius": 54.6
+          "x": -258.09,
+          "y": -252.84,
+          "radius": 55.11
         },
         {
           "id": "▤services/billing",
@@ -1374,9 +1376,9 @@
           ],
           "churn": 7,
           "lastCommitAt": 1767484800,
-          "x": 271.8,
-          "y": -205.46,
-          "radius": 44.81
+          "x": 264.35,
+          "y": 258.97,
+          "radius": 47.29
         },
         {
           "id": "▤.",
@@ -1402,9 +1404,9 @@
           ],
           "churn": 3,
           "lastCommitAt": 1767225600,
-          "x": 13.58,
-          "y": -193.09,
-          "radius": 30.78
+          "x": 5.39,
+          "y": -195.97,
+          "radius": 30.57
         },
         {
           "id": "▤packages/shared",
@@ -1426,9 +1428,9 @@
           ],
           "churn": 6,
           "lastCommitAt": 1768089600,
-          "x": 138.31,
-          "y": 26.87,
-          "radius": 40.22
+          "x": 129.02,
+          "y": 24.6,
+          "radius": 40.42
         },
         {
           "id": "▤services/users",
@@ -1450,9 +1452,9 @@
           ],
           "churn": 7,
           "lastCommitAt": 1768003200,
-          "x": 263.28,
-          "y": 256.31,
-          "radius": 39.19
+          "x": 257.38,
+          "y": -203.76,
+          "radius": 39.68
         },
         {
           "id": "▤docs",
@@ -1470,8 +1472,8 @@
           ],
           "churn": 1,
           "lastCommitAt": 1767225600,
-          "x": -194.24,
-          "y": 253.93,
+          "x": -202.52,
+          "y": 256.2,
           "radius": 0
         },
         {
@@ -1490,8 +1492,8 @@
           ],
           "churn": 1,
           "lastCommitAt": 1767225600,
-          "x": 17.23,
-          "y": 274.78,
+          "x": 8.26,
+          "y": 274.03,
           "radius": 0
         },
         {
@@ -1510,8 +1512,8 @@
           ],
           "churn": 1,
           "lastCommitAt": 1767225600,
-          "x": -336.85,
-          "y": 150.77,
+          "x": -348.07,
+          "y": 157.25,
           "radius": 0
         },
         {
@@ -1530,8 +1532,8 @@
           ],
           "churn": 4,
           "lastCommitAt": 1767484800,
-          "x": -363.41,
-          "y": -37.28,
+          "x": -376.97,
+          "y": -48.9,
           "radius": 0
         }
       ],
@@ -1625,6 +1627,14 @@
           "level": "codebase",
           "from": "◈.",
           "to": "◈docs",
+          "kind": "import",
+          "count": 1
+        },
+        {
+          "id": "grp:import:◈apps/web->◈services/billing",
+          "level": "codebase",
+          "from": "◈apps/web",
+          "to": "◈services/billing",
           "kind": "import",
           "count": 1
         },
@@ -1799,6 +1809,14 @@
           "count": 1
         },
         {
+          "id": "grp:sys:import:◈apps/web->◈services/billing",
+          "level": "systems",
+          "from": "◈apps/web",
+          "to": "◈services/billing",
+          "kind": "import",
+          "count": 1
+        },
+        {
           "id": "grp:sys:import:◈apps/web->◈services/orders",
           "level": "systems",
           "from": "◈apps/web",
@@ -1889,38 +1907,6 @@
         }
       ],
       "usedUndeclared": [
-        {
-          "fromProject": ".",
-          "toProject": "apps/web",
-          "fromName": "poly",
-          "toName": "@poly/web",
-          "kind": "import",
-          "imports": 2
-        },
-        {
-          "fromProject": ".",
-          "toProject": "services/orders",
-          "fromName": "poly",
-          "toName": "orders",
-          "kind": "import",
-          "imports": 2
-        },
-        {
-          "fromProject": ".",
-          "toProject": "services/users",
-          "fromName": "poly",
-          "toName": "users",
-          "kind": "import",
-          "imports": 2
-        },
-        {
-          "fromProject": ".",
-          "toProject": "services/billing",
-          "fromName": "poly",
-          "toName": "Billing",
-          "kind": "import",
-          "imports": 1
-        },
         {
           "fromProject": ".",
           "toProject": "packages/shared",

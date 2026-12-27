@@ -10,10 +10,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildPipeline, touch } from "./map-harness.js";
-import { langOf, type GraphEdge } from "../../../src/graph/graph-model.js";
-import { resolveTargetsFromFacts } from "../../../src/graph/scan-pipeline.js";
-import type { FileFacts } from "../../../src/graph/file-facts.js";
-import type { ResolveContext } from "../../../src/graph/resolve-imports.js";
+import { type FileFacts, type GraphEdge, langOf, type ResolveContext, resolveTargetsFromFacts } from "@blacksite-agent/map-core";
 
 const [mode, ...rest] = process.argv.slice(2);
 const editFlag = rest.indexOf("--edit");

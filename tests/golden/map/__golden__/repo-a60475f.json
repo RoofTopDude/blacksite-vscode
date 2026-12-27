@@ -1,10 +1,10 @@
 {
   "index": {
     "counts": {
-      "corpus": 1237,
-      "indexed": 1237,
-      "rendered": 1237,
-      "importEdges": 3441,
+      "corpus": 1240,
+      "indexed": 1240,
+      "rendered": 1240,
+      "importEdges": 3433,
       "serviceEdges": 0,
       "cochangeEdges": 319
     },
@@ -12,38 +12,38 @@
       "truncated": false,
       "indexedTruncated": false,
       "renderedTruncated": false,
-      "indexedFileCount": 1237,
-      "renderedNodeCount": 1237,
-      "indexedImportEdgeCount": 3441,
-      "renderedImportEdgeCount": 3441,
+      "indexedFileCount": 1240,
+      "renderedNodeCount": 1240,
+      "indexedImportEdgeCount": 3433,
+      "renderedImportEdgeCount": 3433,
       "hiddenByPolicyCount": 4,
       "gitignoreApplied": true
     },
     "corpus": {
-      "count": 1237,
-      "digest": "d00d8eaff0d6b89f"
+      "count": 1240,
+      "digest": "cc472d33851aa37d"
     },
     "nodes": {
-      "count": 1237,
-      "digest": "7d41bb80ddaa4990"
+      "count": 1240,
+      "digest": "d107c1aa3cbf78c0"
     },
     "positions": {
-      "count": 1237,
-      "digest": "ea613dae9973a938"
+      "count": 1240,
+      "digest": "98186f9cd07f2e41"
     },
     "rendered": {
       "nodes": {
-        "count": 1237,
-        "digest": "d00d8eaff0d6b89f"
+        "count": 1240,
+        "digest": "cc472d33851aa37d"
       },
       "edges": {
-        "count": 3441,
-        "digest": "fd99e73d3c835d67"
+        "count": 3433,
+        "digest": "cb7a5f5c516478c7"
       }
     },
     "importEdges": {
-      "count": 3441,
-      "digest": "fd99e73d3c835d67"
+      "count": 3433,
+      "digest": "cb7a5f5c516478c7"
     },
     "serviceEdges": {
       "count": 0,
@@ -65,10 +65,10 @@
       "digest": "a81b88b0bfd78701"
     },
     "structure": {
-      "digest": "ee51682e4366a411"
+      "digest": "c88d64dcb7d790be"
     },
     "hierarchy": {
-      "digest": "067a67d75d282a94"
+      "digest": "ef15b3923cf89dcb"
     }
   },
   "queries": {
@@ -77,9 +77,9 @@
       "indexedAt": "<time>",
       "indexing": false,
       "coverage": {
-        "indexedFiles": 1237,
-        "renderedFiles": 1237,
-        "importEdges": 3441,
+        "indexedFiles": 1240,
+        "renderedFiles": 1240,
+        "importEdges": 3433,
         "serviceEdges": 0,
         "symbolEdges": 0,
         "truncated": false
@@ -162,7 +162,7 @@
         {
           "name": "src",
           "root": "src",
-          "files": 524,
+          "files": 527,
           "dependsOn": [
             "llm",
             "local-runtime",
@@ -284,6 +284,74 @@
             "docs",
             "scripts"
           ]
+        },
+        {
+          "name": "skills",
+          "root": "skills",
+          "files": 10,
+          "dependsOn": [
+            "llm"
+          ]
+        },
+        {
+          "name": "file-content",
+          "root": "packages/file-content",
+          "files": 8,
+          "kind": "npm"
+        },
+        {
+          "name": "fixture",
+          "root": "tests/integration/lsp/fixture",
+          "files": 5,
+          "kind": "npm"
+        },
+        {
+          "name": "workspace",
+          "root": ".",
+          "files": 4,
+          "kind": "npm",
+          "dependsOn": [
+            "unit"
+          ],
+          "hiddenCouplingWith": [
+            "src",
+            "llm"
+          ]
+        },
+        {
+          "name": "browser-bridge-protocol",
+          "root": "packages/browser-bridge-protocol",
+          "files": 4,
+          "kind": "npm",
+          "dependsOn": [
+            "file-content",
+            "local-runtime"
+          ],
+          "hiddenCouplingWith": [
+            "llm-cli"
+          ]
+        },
+        {
+          "name": "eval",
+          "root": "tests/integration/eval",
+          "files": 2,
+          "dependsOn": [
+            "scripts"
+          ]
+        },
+        {
+          "name": "lsp",
+          "root": "tests/integration/lsp",
+          "files": 2
+        },
+        {
+          "name": "security",
+          "root": "security",
+          "files": 1,
+          "dependsOn": [
+            "llm",
+            "scripts"
+          ]
         }
       ],
       "dependencyFindings": {
@@ -292,26 +360,16 @@
           {
             "from": "blacksite-vscode",
             "to": "@blacksite/local-runtime",
-            "imports": 57
+            "imports": 53
           },
           {
             "from": "blacksite-vscode",
             "to": "@blacksite/file-content",
-            "imports": 9
+            "imports": 8
           },
           {
             "from": "blacksite-vscode",
             "to": "@blacksite/browser-bridge-protocol",
-            "imports": 2
-          },
-          {
-            "from": "@blacksite-agent/llm",
-            "to": "@blacksite-agent/llm-cli",
-            "imports": 1
-          },
-          {
-            "from": "@blacksite-agent/llm",
-            "to": "blacksite-vscode",
             "imports": 1
           },
           {
@@ -324,7 +382,7 @@
       "areas": [
         {
           "area": "src",
-          "files": 524
+          "files": 527
         },
         {
           "area": "tests/unit",
@@ -419,15 +477,15 @@
           "area": "src"
         },
         {
-          "path": "docs/orchestration-p0-implementation-plan.md",
-          "inbound": 2,
-          "outbound": 43,
-          "area": "docs"
+          "path": "packages/local-runtime/src/index.ts",
+          "inbound": 28,
+          "outbound": 16,
+          "area": "packages/local-runtime"
         }
       ],
       "serviceFlows": [],
       "structure": {
-        "orphanCount": 521,
+        "orphanCount": 524,
         "orphans": [
           "packages/llm/CHANGELOG.md",
           "packages/llm/api-extractor.json",
@@ -455,15 +513,18 @@
         ],
         "bridgeEdgeCount": 1
       },
-      "recentNotes": []
+      "recentNotes": [],
+      "omitted": {
+        "areas": 8
+      }
     },
     "findGraph": {
       "ok": true,
       "sortBy": "dependents",
       "matched": 49,
       "returned": 15,
-      "renderedNodeCount": 1237,
-      "indexedFileCount": 1237,
+      "renderedNodeCount": 1240,
+      "indexedFileCount": 1240,
       "files": [
         {
           "path": "src/graph/graph-model.ts",
@@ -637,10 +698,10 @@
     "findChurn": {
       "ok": true,
       "sortBy": "churn",
-      "matched": 1237,
+      "matched": 1240,
       "returned": 10,
-      "renderedNodeCount": 1237,
-      "indexedFileCount": 1237,
+      "renderedNodeCount": 1240,
+      "indexedFileCount": 1240,
       "files": [
         {
           "path": "package.json",
@@ -753,7 +814,7 @@
           "lastCommitAt": 1791263395
         }
       ],
-      "more": 1227,
+      "more": 1230,
       "hint": "Raise `limit` or narrow the filter to see the rest."
     },
     "relationships": {
@@ -767,7 +828,7 @@
           "codebase": "src",
           "recentCommits": 28,
           "importCount": 18,
-          "importedByCount": 15,
+          "importedByCount": 11,
           "serviceRelationCount": 0,
           "symbolRelationCount": 0,
           "imports": [
@@ -791,10 +852,6 @@
             "src/graph/cochange.ts"
           ],
           "importedBy": [
-            "docs/codebase-map.md",
-            "docs/map-depth-implementation-plan.md",
-            "docs/map-scale-implementation-plan.md",
-            "docs/responsiveness-and-file-size-review.md",
             "src/extension.ts",
             "src/graph-agent-gateway.ts",
             "src/graph-provider.ts",
@@ -806,6 +863,12 @@
             "tests/unit/graph-indexer-capacity.spec.ts",
             "tests/unit/relationship-snapshot.spec.ts",
             "tests/unit/structural-snapshot.spec.ts"
+          ],
+          "linkedFromDocs": [
+            "docs/codebase-map.md",
+            "docs/map-depth-implementation-plan.md",
+            "docs/map-scale-implementation-plan.md",
+            "docs/responsiveness-and-file-size-review.md"
           ],
           "serviceRelations": [],
           "symbolRelations": [],
@@ -862,7 +925,7 @@
           "codebase": "src",
           "recentCommits": 13,
           "importCount": 10,
-          "importedByCount": 6,
+          "importedByCount": 2,
           "serviceRelationCount": 0,
           "symbolRelationCount": 0,
           "imports": [
@@ -878,12 +941,14 @@
             "src/graph/map-queries.ts"
           ],
           "importedBy": [
+            "src/extension.ts",
+            "tests/unit/graph-agent-gateway.spec.ts"
+          ],
+          "linkedFromDocs": [
             "ARCHITECTURE.md",
             "docs/map-scale-implementation-plan.md",
             "docs/orchestration-p0-implementation-plan.md",
-            "docs/responsiveness-and-file-size-review.md",
-            "src/extension.ts",
-            "tests/unit/graph-agent-gateway.spec.ts"
+            "docs/responsiveness-and-file-size-review.md"
           ],
           "serviceRelations": [],
           "symbolRelations": [],
@@ -948,16 +1013,16 @@
         "symbol"
       ],
       "symbolLayer": "inactive",
-      "reachedCount": 85,
+      "reachedCount": 74,
       "truncated": false,
       "byDepth": [
         {
           "depth": 1,
-          "files": 49
+          "files": 47
         },
         {
           "depth": 2,
-          "files": 36
+          "files": 27
         }
       ],
       "areas": [
@@ -968,27 +1033,9 @@
         {
           "area": "tests/unit",
           "files": 30
-        },
-        {
-          "area": "docs",
-          "files": 9
-        },
-        {
-          "area": "packages/llm",
-          "files": 2
         }
       ],
       "files": [
-        {
-          "path": "docs/codebase-map.md",
-          "depth": 1,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/codebase-map.md -import-> src/graph/graph-model.ts"
-          ]
-        },
         {
           "path": "src/graph/graph-indexer.ts",
           "depth": 1,
@@ -1007,16 +1054,6 @@
           "area": "src",
           "via": [
             "src/graph-provider.ts -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "docs/map-depth-implementation-plan.md",
-          "depth": 1,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/map-depth-implementation-plan.md -import-> src/graph/graph-model.ts"
           ]
         },
         {
@@ -1481,61 +1518,6 @@
           ]
         },
         {
-          "path": "docs/orchestration-p0-implementation-plan.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/orchestration-p0-implementation-plan.md -import-> docs/codebase-map.md",
-            "docs/codebase-map.md -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "docs/responsiveness-and-file-size-review.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/responsiveness-and-file-size-review.md -import-> src/graph-agent-gateway.ts",
-            "src/graph-agent-gateway.ts -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "docs/map-scale-implementation-plan.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/map-scale-implementation-plan.md -import-> docs/codebase-map.md",
-            "docs/codebase-map.md -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "docs/tickets-implementation-plan.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/tickets-implementation-plan.md -import-> docs/codebase-map.md",
-            "docs/codebase-map.md -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "ARCHITECTURE.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "packages/llm",
-          "via": [
-            "ARCHITECTURE.md -import-> src/graph-agent-gateway.ts",
-            "src/graph-agent-gateway.ts -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
           "path": "src/lsp-service.ts",
           "depth": 2,
           "relation": "dependent",
@@ -1543,50 +1525,6 @@
           "area": "src",
           "via": [
             "src/lsp-service.ts -import-> src/graph/language-support.ts",
-            "src/graph/language-support.ts -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "docs/lsp-reliability-implementation-plan.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/lsp-reliability-implementation-plan.md -import-> src/graph-provider.ts",
-            "src/graph-provider.ts -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "CHANGELOG.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "packages/llm",
-          "via": [
-            "CHANGELOG.md -import-> src/graph/connectivity-stats.ts",
-            "src/graph/connectivity-stats.ts -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "docs/ticket-entity-design.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/ticket-entity-design.md -import-> src/graph/map-queries.ts",
-            "src/graph/map-queries.ts -import-> src/graph/graph-model.ts"
-          ]
-        },
-        {
-          "path": "docs/lsp-code-intelligence.md",
-          "depth": 2,
-          "relation": "dependent",
-          "seed": "src/graph/graph-model.ts",
-          "area": "docs",
-          "via": [
-            "docs/lsp-code-intelligence.md -import-> src/graph/language-support.ts",
             "src/graph/language-support.ts -import-> src/graph/graph-model.ts"
           ]
         },
@@ -1865,6 +1803,19 @@
             "src/graph/tsconfig-paths.ts -import-> src/graph/graph-model.ts"
           ]
         }
+      ],
+      "linkedDocs": [
+        "ARCHITECTURE.md",
+        "CHANGELOG.md",
+        "docs/codebase-map.md",
+        "docs/lsp-code-intelligence.md",
+        "docs/lsp-reliability-implementation-plan.md",
+        "docs/map-depth-implementation-plan.md",
+        "docs/map-scale-implementation-plan.md",
+        "docs/orchestration-p0-implementation-plan.md",
+        "docs/responsiveness-and-file-size-review.md",
+        "docs/ticket-entity-design.md",
+        "docs/tickets-implementation-plan.md"
       ]
     },
     "impactHistory": {
@@ -1970,7 +1921,7 @@
       ],
       "maxHops": 5,
       "directedOnly": false,
-      "routeCount": 2,
+      "routeCount": 1,
       "searchTruncated": true,
       "routes": [
         {
@@ -1981,59 +1932,34 @@
             "src/graph/layout.ts",
             "src/graph/directory-pack.ts"
           ],
+          "relation": "from-depends-on-to",
           "steps": [
             {
               "from": "src/extension.ts",
               "to": "src/graph/graph-indexer.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             },
             {
               "from": "src/graph/graph-indexer.ts",
               "to": "src/graph/layout.ts",
               "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             },
             {
               "from": "src/graph/layout.ts",
               "to": "src/graph/directory-pack.ts",
               "kind": "import",
-              "layer": "import"
-            }
-          ]
-        },
-        {
-          "hops": 3,
-          "path": [
-            "src/extension.ts",
-            "docs/responsiveness-and-file-size-review.md",
-            "src/graph/layout.ts",
-            "src/graph/directory-pack.ts"
-          ],
-          "steps": [
-            {
-              "from": "docs/responsiveness-and-file-size-review.md",
-              "to": "src/extension.ts",
-              "kind": "import",
-              "layer": "import"
-            },
-            {
-              "from": "docs/responsiveness-and-file-size-review.md",
-              "to": "src/graph/layout.ts",
-              "kind": "import",
-              "layer": "import"
-            },
-            {
-              "from": "src/graph/layout.ts",
-              "to": "src/graph/directory-pack.ts",
-              "kind": "import",
-              "layer": "import"
+              "layer": "import",
+              "direction": "forward"
             }
           ]
         }
       ]
     }
   },
-  "workspaceOverview": "Index: 1237 files, 3441 import edges, 0 service edges, 0 symbol edges.\nCodebases:\n  - src (524 files in src); depends on llm, local-runtime, file-content, browser-bridge-protocol, llm-cli\n  - unit (381 files in tests/unit); depends on src, llm, local-runtime, file-content, llm-cli\n  - eval (102 files in tests/eval); depends on src, docs, unit, llm, scripts\n  - llm (97 files in packages/llm); depends on src, docs, unit, local-runtime, file-content, browser-bridge-protocol\n  - docs (32 files in docs); depends on src, unit, llm, eval, browser-bridge-protocol, workspace\n  - local-runtime (20 files in packages/local-runtime)\n  - scripts (12 files in scripts); depends on src\n  - browser (12 files in tests/browser); depends on src, llm, llm-cli\nProjects:\n  - blacksite-vscode [npm] at .\n  - @blacksite/browser-bridge-protocol [npm] at packages/browser-bridge-protocol\n  - @blacksite/file-content [npm] at packages/file-content\n  - @blacksite-agent/llm [npm] at packages/llm\n  - @blacksite-agent/llm-cli [npm] at packages/llm-cli\n  - @blacksite/local-runtime [npm] at packages/local-runtime\n  - blacksite-lsp-integration-fixture [npm] at tests/integration/lsp/fixture\nProject links:\n  - . -> packages/llm (package)\n  - packages/llm-cli -> packages/llm (package)\nImports no manifest declares:\n  - blacksite-vscode -> @blacksite/local-runtime (57 imports)\n  - blacksite-vscode -> @blacksite/file-content (9 imports)\n  - blacksite-vscode -> @blacksite/browser-bridge-protocol (2 imports)\n  - @blacksite-agent/llm -> @blacksite-agent/llm-cli (1 imports)\n  - @blacksite-agent/llm -> blacksite-vscode (1 imports)\n  - @blacksite-agent/llm-cli -> blacksite-vscode (1 imports)\nMajor areas:\n  - src: 524 files\n  - tests/unit: 381 files\n  - tests/eval: 102 files\n  - packages/llm: 97 files\n  - docs: 32 files\n  - packages/local-runtime: 20 files\n  - scripts: 12 files\n  - tests/browser: 12 files\nDependency hubs:\n  - packages/llm/src/index.ts (115 in / 34 out)\n  - src/agent-session.ts (88 in / 55 out)\n  - src/chat-provider.ts (19 in / 106 out)\n  - src/extension.ts (5 in / 83 out)\n  - src/ticket-store.ts (57 in / 2 out)\n  - src/webview/react/lib/utils.ts (59 in / 0 out)\n  - src/graph/graph-model.ts (49 in / 0 out)\n  - src/planning-store.ts (44 in / 4 out)",
+  "workspaceOverview": "Index: 1240 files, 3433 import edges, 0 service edges, 0 symbol edges.\nCodebases:\n  - src (527 files in src); depends on llm, local-runtime, file-content, browser-bridge-protocol, llm-cli\n  - unit (381 files in tests/unit); depends on src, llm, local-runtime, file-content, llm-cli\n  - eval (102 files in tests/eval); depends on src, docs, unit, llm, scripts\n  - llm (97 files in packages/llm); depends on src, docs, unit, local-runtime, file-content, browser-bridge-protocol\n  - docs (32 files in docs); depends on src, unit, llm, eval, browser-bridge-protocol, workspace\n  - local-runtime (20 files in packages/local-runtime)\n  - scripts (12 files in scripts); depends on src\n  - browser (12 files in tests/browser); depends on src, llm, llm-cli\n  - llm-cli (11 files in packages/llm-cli); depends on llm\n  - site (10 files in site)\n  - skills (10 files in skills); depends on llm\n  - file-content (8 files in packages/file-content)\n  - fixture (5 files in tests/integration/lsp/fixture)\n  - workspace (4 files in .); depends on unit\n  - browser-bridge-protocol (4 files in packages/browser-bridge-protocol); depends on file-content, local-runtime\n  - eval (2 files in tests/integration/eval); depends on scripts\n  - lsp (2 files in tests/integration/lsp)\n  - security (1 files in security); depends on llm, scripts\nProjects:\n  - blacksite-vscode [npm] at .\n  - @blacksite/browser-bridge-protocol [npm] at packages/browser-bridge-protocol\n  - @blacksite/file-content [npm] at packages/file-content\n  - @blacksite-agent/llm [npm] at packages/llm\n  - @blacksite-agent/llm-cli [npm] at packages/llm-cli\n  - @blacksite/local-runtime [npm] at packages/local-runtime\n  - blacksite-lsp-integration-fixture [npm] at tests/integration/lsp/fixture\nProject links:\n  - . -> packages/llm (package)\n  - packages/llm-cli -> packages/llm (package)\nImports no manifest declares:\n  - blacksite-vscode -> @blacksite/local-runtime (53 imports)\n  - blacksite-vscode -> @blacksite/file-content (8 imports)\n  - blacksite-vscode -> @blacksite/browser-bridge-protocol (1 imports)\n  - @blacksite-agent/llm-cli -> blacksite-vscode (1 imports)\nMajor areas:\n  - src: 527 files\n  - tests/unit: 381 files\n  - tests/eval: 102 files\n  - packages/llm: 97 files\n  - docs: 32 files\n  - packages/local-runtime: 20 files\n  - scripts: 12 files\n  - tests/browser: 12 files\n  - (+10 more)\nDependency hubs:\n  - packages/llm/src/index.ts (115 in / 34 out)\n  - src/agent-session.ts (88 in / 55 out)\n  - src/chat-provider.ts (19 in / 106 out)\n  - src/extension.ts (5 in / 83 out)\n  - src/ticket-store.ts (57 in / 2 out)\n  - src/webview/react/lib/utils.ts (59 in / 0 out)\n  - src/graph/graph-model.ts (49 in / 0 out)\n  - src/planning-store.ts (44 in / 4 out)",
   "localOverview": "  src/graph/graph-indexer.ts [src] · 15 dependents / 18 dependencies · 28 recent commits\n    depended on by: docs/codebase-map.md, docs/map-depth-implementation-plan.md, docs/map-scale-implementation-plan.md, docs/responsiveness-and-file-size-review.md, src/extension.ts (+10 more)\n    depends on: src/shared/durable-file.ts, src/graph/graph-model.ts, src/graph/resolve-imports.ts, src/graph/layout.ts, src/graph/git-log.ts (+13 more)\n  src/webview/react/lib/graph/view-model.ts [src] · 26 dependents / 9 dependencies · 38 recent commits\n    depended on by: docs/codebase-map.md, docs/map-depth-implementation-plan.md, docs/map-scale-implementation-plan.md, docs/tickets-implementation-plan.md, src/webview/react/apps/graph/GraphApp.tsx (+21 more)\n    depends on: src/webview/react/lib/graph/protocol.ts, src/webview/react/lib/graph/scope.ts, src/webview/react/lib/graph/depth.ts, src/webview/react/lib/graph/traces.ts, src/webview/react/lib/graph/edges.ts (+4 more)"
 }

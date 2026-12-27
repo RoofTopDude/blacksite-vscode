@@ -11,7 +11,8 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { renderWebviewHtml } from "./webview-html.js";
 import type { GraphAnnotationStore } from "./graph-annotation-store.js";
-import { fromNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
+import { revealIfFolder } from "./shared/reveal-folder.js";
+import { fromNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 
 const MAX_HISTORY_COMMITS = 40;
 const GIT_TIMEOUT_MS = 8000;
@@ -144,6 +145,7 @@ export class NotesTimelineProvider implements vscode.Disposable {
         const rel = String(msg.path ?? "");
         const absolute = rel ? fromNodeId(this._roots(), rel) : null;
         if (!absolute) return;
+        if (await revealIfFolder(absolute)) break;
         try {
           const doc = await vscode.workspace.openTextDocument(absolute);
           const line = Number(msg.line);

@@ -4,7 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import { PlanningProvider } from "../../src/planning-provider.js";
 import { PlanningStore } from "../../src/planning-store.js";
-import { buildWorkspaceRoots } from "../../src/graph/workspace-roots.js";
+import { buildWorkspaceRoots } from "@blacksite-agent/map-core";
 
 /* A phase's `files` are documented — and prompted for — as Codebase Map node
    ids. The Map folder-qualifies those as soon as a second workspace folder is

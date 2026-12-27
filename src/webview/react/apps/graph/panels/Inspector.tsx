@@ -20,6 +20,7 @@ import { actions } from "../store";
 import { FILE_ROLE_COLORS, FILE_ROLE_LABELS, fileRole } from "@/lib/graph/file-role";
 import { RELATIONSHIP_EDGE_COLORS, TICKET_STATUS_COLORS, cssColor, folderColor } from "@/lib/graph/colors";
 import {
+  annotationsForGroup,
   annotationsForNode,
   baseName,
   groupIndexFor,
@@ -85,6 +86,35 @@ function useMemberIds(view: GraphViewState, node: GraphNode): Set<string> {
     }
     return out;
   }, [view.hierarchy, view.nodes, node]);
+}
+
+/** The one folder a group or folded folder stands for, or null for the loose top-level files. */
+function folderOf(node: GraphNode, group: MapGroup | undefined): string | null {
+  const folder = group ? group.key : node.dir;
+  return folder && folder !== "." ? folder : null;
+}
+
+/** Whether this folder is a project, and the means to say otherwise. */
+function ProjectControls({ folder, view }: { folder: string; view: GraphViewState }) {
+  const declared = view.projectDeclarations.find((entry) => entry.path === folder);
+  const detected = view.hierarchy?.groups.some((group) => group.key === folder && (group.level === "project" || Boolean(group.projectKind))) === true;
+  const isProject = declared ? declared.isProject : detected;
+  return (
+    <div className="map-inspector-actions">
+      <MapButton
+        size="xs"
+        onClick={() => actions.setProject(folder, isProject ? "not_project" : "project")}
+        title={isProject ? "Stop treating this folder as a project" : "Treat this folder as a project of its own"}
+      >
+        {isProject ? "Not a project" : "Mark as project"}
+      </MapButton>
+      {declared && (
+        <MapButton size="xs" variant="ghost" onClick={() => actions.setProject(folder, "detected")} title="Forget your choice and go by the folder's manifests">
+          Use detected
+        </MapButton>
+      )}
+    </div>
+  );
 }
 
 /** Body for a folded codebase / project / root group. */
@@ -298,9 +328,17 @@ function ActivityTab({ view, members }: { view: GraphViewState; members: Readonl
 function NotesTab({ view, node, members }: { view: GraphViewState; node: GraphNode; members: ReadonlySet<string> }) {
   const group = groupIndexFor(view.hierarchy).byId.get(node.id);
   const notes: GraphAnnotation[] = group || isClusterNode(node)
-    ? view.annotations.filter((note) => members.has(note.from) || (note.to !== undefined && members.has(note.to)))
+    ? annotationsForGroup(folderOf(node, group), members, view.annotations)
     : annotationsForNode(node.id, view.annotations);
   const prefix = group ? group.key : isClusterNode(node) ? node.dir : node.id;
+  /* Where a new note goes: the folder or the file. The loose top-level files are not a folder. */
+  const target = group || isClusterNode(node) ? folderOf(node, group) : node.id;
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = (): void => {
+    if (!target || !draft?.trim()) return;
+    actions.addAnnotation(target, draft.trim());
+    setDraft(null);
+  };
   return (
     <div className="map-inspector-content">
       {notes.length === 0 && <div className="map-hint">No map notes here yet.</div>}
@@ -309,7 +347,7 @@ function NotesTab({ view, node, members }: { view: GraphViewState; node: GraphNo
           {notes.slice(0, 20).map((note) => (
             <div key={note.id} className="map-inspector-item">
               <div className="flex items-center justify-between gap-2 text-2xs text-[color:var(--map-text-3)]">
-                <span className="truncate font-mono">{baseName(note.from)}{note.to ? ` → ${baseName(note.to)}` : ""}</span>
+                <span className="truncate font-mono" title={note.to ? `${note.from} → ${note.to}` : note.from}>{baseName(note.from)}{note.to ? ` → ${baseName(note.to)}` : ""}</span>
                 {note.category && <span>{note.category}</span>}
               </div>
               {note.title && <div className="text-xs font-semibold text-[color:var(--map-text)]">{note.title}</div>}
@@ -318,10 +356,36 @@ function NotesTab({ view, node, members }: { view: GraphViewState; node: GraphNo
           ))}
         </div>
       )}
+      {draft !== null && (
+        <textarea
+          className="map-note-input"
+          autoFocus
+          rows={3}
+          maxLength={1000}
+          value={draft}
+          aria-label={`Note on ${target}`}
+          placeholder={group || isClusterNode(node) ? "A note for everything in this folder" : "A note on this file"}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") { event.stopPropagation(); setDraft(null); }
+            if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) save();
+          }}
+        />
+      )}
       <div className="map-inspector-actions">
-        <MapButton size="xs" onClick={() => actions.openNotesTimeline(prefix && prefix !== "." ? { prefix, label: group?.label ?? baseName(prefix) } : undefined)}>
-          Open in timeline
-        </MapButton>
+        {draft === null ? (
+          <>
+            {target && <MapButton size="xs" variant="primary" onClick={() => setDraft("")}>Add note</MapButton>}
+            <MapButton size="xs" onClick={() => actions.openNotesTimeline(prefix && prefix !== "." ? { prefix, label: group?.label ?? baseName(prefix) } : undefined)}>
+              Open in timeline
+            </MapButton>
+          </>
+        ) : (
+          <>
+            <MapButton size="xs" variant="primary" disabled={!draft.trim()} onClick={save} title="Ctrl+Enter">Save</MapButton>
+            <MapButton size="xs" variant="ghost" onClick={() => setDraft(null)}>Cancel</MapButton>
+          </>
+        )}
       </div>
     </div>
   );
@@ -412,9 +476,11 @@ export function Inspector({ view, node, onFocus }: { view: GraphViewState; node:
           ? <ClusterCard node={node} />
           : <NodeCard node={node} onFocus={onFocus} />;
 
+  const folder = isClusterNode(node) && tabbed ? folderOf(node, group) : null;
+
   const noteCount = useMemo(
     () => (group || isClusterNode(node)
-      ? view.annotations.filter((note) => members.has(note.from) || (note.to !== undefined && members.has(note.to))).length
+      ? annotationsForGroup(folderOf(node, group), members, view.annotations).length
       : annotationsForNode(node.id, view.annotations).length),
     [group, node, view.annotations, members],
   );
@@ -464,10 +530,11 @@ export function Inspector({ view, node, onFocus }: { view: GraphViewState; node:
         </div>
       )}
       {active === "overview" && overview}
+      {active === "overview" && folder && <div className="map-inspector-content"><ProjectControls folder={folder} view={view} /></div>}
       {active === "relations" && <RelationsTab view={view} node={node} members={members} />}
       {active === "work" && <WorkTab view={view} node={node} members={members} />}
       {active === "activity" && <ActivityTab view={view} members={members} />}
-      {active === "notes" && <NotesTab view={view} node={node} members={members} />}
+      {active === "notes" && <NotesTab key={node.id} view={view} node={node} members={members} />}
       {active === "references" && <ReferencesTab view={view} />}
     </div>
   );

@@ -497,6 +497,12 @@ export const actions = {
   removeAnnotation(id: string): void {
     send({ type: "remove_annotation", id });
   },
+  addAnnotation(from: string, note: string): void {
+    send({ type: "add_annotation", from, note });
+  },
+  setProject(path: string, state: "project" | "not_project" | "detected"): void {
+    send({ type: "set_project", path, state });
+  },
   makeTicketFromNote(id: string): void {
     send({ type: "make_ticket_from_note", id });
   },

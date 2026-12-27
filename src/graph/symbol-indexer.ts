@@ -9,11 +9,8 @@
 
 import * as fs from "fs";
 import * as vscode from "vscode";
-import { importEdgeId, langOf, type EdgeKind, type GraphEdge } from "./graph-model.js";
-import { SymbolPass, type AbortLike } from "./symbol-pass.js";
-import { relationsForKind } from "./symbol-relations.js";
+import { type AbortLike, type EdgeKind, fromNodeId, type GraphEdge, importEdgeId, langOf, relationsForKind, SymbolPass, toNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { documentSymbols, flattenDocumentSymbols, outgoingCalls, references, supertypes } from "../lsp-queries.js";
-import { fromNodeId, toNodeId, type WorkspaceRoot } from "./workspace-roots.js";
 
 /** Wall-clock budget spent indexing per idle slice, and the gap between slices —
     small enough to stay off the main thread's back on a busy machine. */

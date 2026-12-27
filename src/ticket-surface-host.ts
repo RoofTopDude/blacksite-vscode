@@ -12,7 +12,7 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { createTerritoryResolver, type Ticket, type TicketStore } from "./ticket-store.js";
 import { suggest, type SuggestField } from "./ticket-suggest.js";
-import { fromNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
+import { fromNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 
 export interface TicketSurfaceDeps {
   store: TicketStore;

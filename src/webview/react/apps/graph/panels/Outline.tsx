@@ -228,6 +228,19 @@ export function OutlineRail({ view, onFocusNode, defaultOpen }: {
               </ul>
             </details>
           )}
+          {view.projectDeclarations.length > 0 && (
+            <details className="map-outline-findings map-outline-choices">
+              <summary title="Folders you marked, over what their manifests say">Your project choices · {view.projectDeclarations.length}</summary>
+              <ul>
+                {view.projectDeclarations.map((entry) => (
+                  <li key={entry.path} title={entry.path}>
+                    <strong>{entry.name ?? entry.path}</strong> · {entry.isProject ? "project" : "not a project"}{" "}
+                    <button type="button" className="map-text-link" onClick={() => actions.setProject(entry.path, "detected")}>Undo</button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {hubs.length > 0 && (
             <div className="map-outline-hubs">
               <div className="map-section-title" title="The most-connected files currently drawn">Hubs in view</div>

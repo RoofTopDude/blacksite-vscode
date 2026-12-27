@@ -28,6 +28,20 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 - The full-size view has the same controls as the card: comment on a moment, move the camera, use
   the sliders. What you set in one shows in the other.
 
+### Codebase Map
+
+- **Fewer invented links.** Routes, calls, events and imports that only appear in comments, strings
+  or recorded test output no longer become relationships. Documentation that mentions a file is no
+  longer counted as a project depending on another. The map rebuilds its caches once after updating.
+- **Databases.** SQL files are indexed, and code that uses the same database is linked.
+- **Many projects.** Mark a folder as a project, or say that one is not, from the Map's inspector or
+  by asking the agent. Your choices are kept in your home folder, not in the repository.
+- **One project at a time.** The agent can ask for a single project: what it depends on, what depends
+  on it, its most depended-on files and its notes.
+- **Notes on folders.** A note on a folder applies to every file in it. You can now add notes from the
+  Map's inspector.
+- The Map's engine is available as open-source packages, with an MCP server and a `blacksite-map` CLI.
+
 ## 2.2.0
 
 Stable release. You can now let the agent work without asking for permission, for as long as you

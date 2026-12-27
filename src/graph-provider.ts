@@ -6,21 +6,16 @@ import { bindWorkspaceUi } from "./workspace-ui-host.js";
 
 import * as vscode from "vscode";
 import { renderWebviewHtml } from "./webview-html.js";
-import type { GraphIndexer } from "./graph/graph-indexer.js";
-import type { GraphEdge, GraphNode, GraphSnapshot } from "./graph/graph-model.js";
-import type { HierarchySnapshot } from "./graph/hierarchy-snapshot.js";
+import { buildBasenameIndex, fromNodeId, type GraphEdge, type ProjectBook, type GraphIndexer, type GraphNode, type GraphSnapshot, type HierarchySnapshot, type RelationshipSnapshot, type StructuralSnapshot, toNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { runsTouching, type RunFootprintIndex } from "./graph/run-footprints.js";
 import type { ChangeLog } from "./graph/change-log.js";
 import { routeProvidersFromEdges, type ReferenceLinkIndex } from "./graph/reference-links.js";
-import { buildBasenameIndex } from "./graph/resolve-imports.js";
 import { activityIntent, activityToTraces, type TraceKind } from "./graph/trace-extract.js";
 import { LiveActivityTracker } from "./graph/live-activity.js";
-import { fromNodeId, toNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
 import type { AgentActivityBus, ToolActivity } from "./agent-activity-bus.js";
 import type { GraphAnnotationStore } from "./graph-annotation-store.js";
+import { revealIfFolder } from "./shared/reveal-folder.js";
 import { readGraphConfig } from "./graph/vscode-config.js";
-import type { RelationshipSnapshot } from "./graph/relationship-snapshot.js";
-import type { StructuralSnapshot } from "./graph/structural-snapshot.js";
 import { inspectLanguageSupport, type LanguageSupportStatus } from "./graph/language-support.js";
 import {
   documentSymbols,
@@ -118,6 +113,8 @@ export interface GraphProviderExtras {
   referenceLinks?: ReferenceLinkIndex;
   /** Which chat requests changed which files, recorded by the harness after each turn. */
   changeLog?: ChangeLog;
+  /** What the user says is or is not a project. */
+  projects?: ProjectBook;
 }
 
 export interface RunPlaybackProvider {
@@ -251,6 +248,11 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
     if (this._annotations) {
       this._subscriptions.push(this._annotations.onDidChange((document) => {
         this._post({ type: "annotations_changed", annotations: document.annotations });
+      }));
+    }
+    if (this._extras.projects) {
+      this._subscriptions.push(this._extras.projects.onDidChange((declarations) => {
+        this._post({ type: "project_declarations", declarations: [...declarations] });
       }));
     }
   }
@@ -804,6 +806,27 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
         if (id) this._annotations?.remove(id);
         break;
       }
+      case "add_annotation": {
+        const from = String(msg.from ?? "");
+        const note = String(msg.note ?? "");
+        try {
+          this._annotations?.add({ from, note, kind: "user", author: "user" });
+        } catch (error) {
+          void vscode.window.showWarningMessage(`Blacksite: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        break;
+      }
+      case "set_project": {
+        const path = String(msg.path ?? "");
+        const state = String(msg.state ?? "");
+        try {
+          if (state === "detected") this._extras.projects?.reset(path);
+          else if (state === "project" || state === "not_project") this._extras.projects?.set(path, { isProject: state === "project" });
+        } catch (error) {
+          void vscode.window.showWarningMessage(`Blacksite: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        break;
+      }
       case "make_ticket_from_note": {
         const id = String(msg.id ?? "").trim();
         const note = this._annotations?.read().annotations.find((entry) => entry.id === id);
@@ -854,6 +877,7 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
         const rel = String(msg.path ?? "");
         const absolute = rel ? fromNodeId(this._roots(), rel) : null;
         if (!absolute) return;
+        if (await revealIfFolder(absolute)) break;
         try {
           const doc = await vscode.workspace.openTextDocument(absolute);
           const line = Number(msg.line);
@@ -1154,6 +1178,7 @@ export class GraphProvider implements vscode.WebviewViewProvider, vscode.Disposa
       bridgeEdgeIds: structural.bridgeEdgeIds,
     });
     this._lastPostedSeq = snapshot?.seq ?? null;
+    if (this._extras.projects) this._post({ type: "project_declarations", declarations: this._extras.projects.list() });
     this._postHierarchy();
     this._postLiveActivity();
     this.notifyTicketsChanged();

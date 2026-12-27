@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { GraphAgentGateway } from "../../src/graph-agent-gateway.js";
-import { buildWorkspaceRoots } from "../../src/graph/workspace-roots.js";
+import { buildWorkspaceRoots, type GraphEdge, type GraphNode, type GraphSnapshot, type MapIndexReader, type ServiceRelationshipReader, type StructuralSnapshot } from "@blacksite-agent/map-core";
 import type { GraphAnnotationStore, GraphAnnotation } from "../../src/graph-annotation-store.js";
-import type { MapIndexReader, ServiceRelationshipReader } from "../../src/graph/index-reader.js";
-import type { StructuralSnapshot } from "../../src/graph/structural-snapshot.js";
-import type { GraphEdge, GraphNode, GraphSnapshot } from "../../src/graph/graph-model.js";
 
 const roots = buildWorkspaceRoots([{ name: "ws", path: "/repo" }]);
 
@@ -57,10 +54,11 @@ const symbolEdge: GraphEdge = {
 
 function makeGateway(
   symbolEdges: GraphEdge[] = [],
-  options: { snapshot?: GraphSnapshot; structure?: StructuralSnapshot } = {},
+  options: { snapshot?: GraphSnapshot; structure?: StructuralSnapshot; serviceEdges?: GraphEdge[] } = {},
 ): GraphAgentGateway {
   dispatched = [];
   const snapshot = options.snapshot ?? baseSnapshot;
+  const serviceEdges = options.serviceEdges ?? [serviceEdge];
   const indexer = {
     snapshot: () => snapshot,
     isIndexing: () => false,
@@ -80,9 +78,9 @@ function makeGateway(
     }),
   } as unknown as MapIndexReader;
   const relationships = {
-    get: () => ({ edges: [serviceEdge], truncated: false }),
-    full: () => [serviceEdge],
-    fullAsync: async () => [serviceEdge],
+    get: () => ({ edges: serviceEdges, truncated: false }),
+    full: () => serviceEdges,
+    fullAsync: async () => serviceEdges,
   } as unknown as ServiceRelationshipReader;
   const annotations = {
     list: () => [note],
@@ -90,6 +88,15 @@ function makeGateway(
   } as unknown as GraphAnnotationStore;
   return new GraphAgentGateway(annotations, indexer, relationships, () => roots, () => symbolEdges, options.structure ?? null);
 }
+
+describe("GraphAgentGateway.dispatch — projects", () => {
+  it("answers an overview of one project, and says when projects cannot be changed", async () => {
+    const gateway = makeGateway();
+    expect(await gateway.dispatch("overview", { project: "lib" }, { sessionId: "s" })).toMatchObject({ ok: true, name: "lib", root: "packages/lib" });
+    expect(await gateway.dispatch("overview", { project: "nope" }, { sessionId: "s" })).toMatchObject({ ok: false, error: expect.stringContaining("lib") });
+    expect(await gateway.dispatch("project_set", { path: "src", state: "project" }, { sessionId: "s" })).toMatchObject({ ok: false });
+  });
+});
 
 describe("GraphAgentGateway.dispatch — relationships", () => {
   it("returns imports, service relations, and notes for a file", async () => {
@@ -133,6 +140,20 @@ describe("GraphAgentGateway.dispatch — relationships", () => {
     const file = (result.files as Record<string, unknown>[])[0]!;
     expect(file.importedBy).toEqual(["src/a.ts"]);
     expect((file.serviceRelations as Record<string, unknown>[])[0]).toMatchObject({ direction: "inbound", peerFile: "src/a.ts" });
+  });
+
+  it("reads an event's publisher as depended on, not as depending on its subscriber", async () => {
+    /* `outbound` means "this file depends on the peer". The edge runs publisher -> subscriber,
+       so the publisher's side is inbound and the subscriber's side is outbound. */
+    const event: GraphEdge = {
+      id: "rel:e", from: "svc:a", to: "svc:b", kind: "event", label: "order.created",
+      serviceFrom: "svc:a", serviceTo: "svc:b", sourcePath: "src/a.ts", targetPath: "src/b.ts",
+    };
+    const gateway = makeGateway([], { serviceEdges: [event] });
+    const publisher = ((await gateway.dispatch("relationships", { path: "src/a.ts" }, { sessionId: "s" })).files as Record<string, unknown>[])[0]!;
+    expect((publisher.serviceRelations as Record<string, unknown>[])[0]).toMatchObject({ kind: "event", direction: "inbound", peerFile: "src/b.ts" });
+    const subscriber = ((await gateway.dispatch("relationships", { path: "src/b.ts" }, { sessionId: "s" })).files as Record<string, unknown>[])[0]!;
+    expect((subscriber.serviceRelations as Record<string, unknown>[])[0]).toMatchObject({ kind: "event", direction: "outbound", peerFile: "src/a.ts" });
   });
 
   it("accepts an absolute path and flags files that aren't on the map", async () => {
@@ -205,6 +226,14 @@ describe("GraphAgentGateway.dispatch — workspace overview", () => {
   it("omits the structural section entirely when the snapshot isn't wired", async () => {
     const result = await makeGateway().dispatch("overview", {}, { sessionId: "s" });
     expect(result).not.toHaveProperty("structure");
+  });
+
+  it("says how many rows a capped section left out", async () => {
+    const result = await makeGateway().dispatch("overview", { limit: 1 }, { sessionId: "s" });
+    expect(result.projects).toHaveLength(1);
+    expect(result.omitted).toMatchObject({ projects: 1 });
+    const full = await makeGateway().dispatch("overview", { limit: 5 }, { sessionId: "s" });
+    expect(full).not.toHaveProperty("omitted");
   });
 });
 
@@ -289,6 +318,18 @@ describe("GraphAgentGateway.dispatch — routes", () => {
     expect(String(result.hint)).toContain("maxHops");
   });
 
+  it("says which way each hop and the whole route run", async () => {
+    const forward = await deep().dispatch("routes", { from: "src/a.ts", to: "src/c.ts" }, { sessionId: "s" });
+    const forwardRoute = (forward.routes as Record<string, unknown>[])[0]!;
+    expect(forwardRoute.relation).toBe("from-depends-on-to");
+    expect((forwardRoute.steps as Record<string, unknown>[]).map((step) => step.direction)).toEqual(["forward", "forward"]);
+    const backward = await deep().dispatch("routes", { from: "src/c.ts", to: "src/a.ts" }, { sessionId: "s" });
+    const backwardRoute = (backward.routes as Record<string, unknown>[])[0]!;
+    expect(backwardRoute.relation).toBe("to-depends-on-from");
+    /* The hop is still drawn as the map draws it: the importer first. */
+    expect((backwardRoute.steps as Record<string, unknown>[])[0]).toMatchObject({ from: "src/b.ts", to: "src/c.ts", direction: "backward" });
+  });
+
   it("follows arrows strictly under directedOnly", async () => {
     const undirected = await deep().dispatch("routes", { from: "src/c.ts", to: "src/a.ts" }, { sessionId: "s" });
     expect(undirected.routeCount).toBe(1);
@@ -300,6 +341,36 @@ describe("GraphAgentGateway.dispatch — routes", () => {
   it("requires both endpoints and rejects a self-query", async () => {
     expect((await deep().dispatch("routes", { from: "src/a.ts" }, { sessionId: "s" })).ok).toBe(false);
     expect((await deep().dispatch("routes", { from: "src/a.ts", to: "src/a.ts" }, { sessionId: "s" })).ok).toBe(false);
+  });
+});
+
+describe("GraphAgentGateway.dispatch — docs and shared neighbours", () => {
+  /* web and admin both import shared/types.ts and depend on nothing else; a guide links to it. */
+  const sharedSnapshot: GraphSnapshot = {
+    nodes: [node("web/app.ts"), node("admin/app.ts"), { ...node("shared/types.ts"), inDegree: 3 }, node("docs/guide.md")],
+    edges: [importEdge("web/app.ts", "shared/types.ts"), importEdge("admin/app.ts", "shared/types.ts"), importEdge("docs/guide.md", "shared/types.ts")],
+    indexedAt: "2026-07-05T00:00:00.000Z",
+    truncated: false,
+  };
+  const shared = () => makeGateway([], { snapshot: sharedSnapshot, serviceEdges: [] });
+
+  it("marks a route through a library both sides import as a shared neighbour, not a dependency", async () => {
+    const result = await shared().dispatch("routes", { from: "web/app.ts", to: "admin/app.ts" }, { sessionId: "s" });
+    const route = (result.routes as Record<string, unknown>[])[0]!;
+    expect(route.path).toEqual(["web/app.ts", "shared/types.ts", "admin/app.ts"]);
+    expect(route.relation).toBe("shared-neighbor");
+    expect((route.steps as Record<string, unknown>[]).map((step) => step.direction)).toEqual(["forward", "backward"]);
+  });
+
+  it("reports docs that link to a file apart from its importers", async () => {
+    const impact = await shared().dispatch("impact", { path: "shared/types.ts" }, { sessionId: "s" });
+    expect((impact.files as Record<string, unknown>[]).map((file) => file.path).sort()).toEqual(["admin/app.ts", "web/app.ts"]);
+    expect(impact.reachedCount).toBe(2);
+    expect(impact.linkedDocs).toEqual(["docs/guide.md"]);
+    const relationships = await shared().dispatch("relationships", { path: "shared/types.ts" }, { sessionId: "s" });
+    const file = (relationships.files as Record<string, unknown>[])[0]!;
+    expect((file.importedBy as string[]).sort()).toEqual(["admin/app.ts", "web/app.ts"]);
+    expect(file.linkedFromDocs).toEqual(["docs/guide.md"]);
   });
 });
 

@@ -6,7 +6,7 @@ import { PlanningStore, normalizePlanStatus, type PlanningDocument } from "./pla
 import { Library } from "./library/library.js";
 import { libraryPageItem, libraryResourceRoots, showLibraryItem } from "./library/library-page.js";
 import type { LibraryPageItem } from "./shared/library-item.js";
-import { fromNodeId, type WorkspaceRoot } from "./graph/workspace-roots.js";
+import { fromNodeId, type WorkspaceRoot } from "@blacksite-agent/map-core";
 import { renderWebviewHtml } from "./webview-html.js";
 
 export class PlanningProvider implements vscode.WebviewViewProvider, vscode.Disposable {

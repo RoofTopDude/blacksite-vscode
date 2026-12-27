@@ -35,8 +35,8 @@ import { PlanningProvider } from "./planning-provider.js";
 import { LibraryProvider } from "./library/library-provider.js";
 import { createDataWorkbench, DataProvider } from "./data-provider.js";
 import { ExtensionUpdater } from "./update-service.js";
-import { GraphIndexer } from "./graph/graph-indexer.js";
-import { nodeIndexerPorts } from "./graph/node-ports.js";
+import { buildWorkspaceRoots, GraphIndexer, ProjectBook, HierarchySnapshot, RelationshipSnapshot, resolveToNodeId, StructuralSnapshot, toNodeId } from "@blacksite-agent/map-core";
+import { defaultDeclarationsFile, fileProjectDeclarationStorage, nodeIndexerPorts } from "@blacksite-agent/map-node";
 import { BLACKSITE_STATE_DIR } from "./graph/vscode-config.js";
 import { onDidChangeWorkspaceRoots, vscodeFileEnumerator, vscodeFileWatcher } from "./graph/vscode-ports.js";
 import { GraphProvider, readGraphConfig } from "./graph-provider.js";
@@ -71,13 +71,9 @@ import { AttentionCenter, type NotificationLevel } from "./chat/attention.js";
 import { AttentionSurfaces } from "./attention-surfaces.js";
 import { configuredHooks } from "./hook-settings.js";
 import { GraphAgentGateway } from "./graph-agent-gateway.js";
-import { RelationshipSnapshot } from "./graph/relationship-snapshot.js";
-import { StructuralSnapshot } from "./graph/structural-snapshot.js";
 import { SymbolIndexer } from "./graph/symbol-indexer.js";
-import { HierarchySnapshot } from "./graph/hierarchy-snapshot.js";
 import { RunFootprintIndex } from "./graph/run-footprints.js";
 import { ReferenceLinkIndex } from "./graph/reference-links.js";
-import { buildWorkspaceRoots, resolveToNodeId, toNodeId } from "./graph/workspace-roots.js";
 import { ChangeLog } from "./graph/change-log.js";
 import { configuredWorkspaceRoot, resolvePrimaryWorkspaceRoot } from "./workspace-paths.js";
 import { RunStore } from "./runs/run-store.js";
@@ -204,7 +200,14 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   /* Heavy map passes (reads, extraction, resolution, relationships, layout) run
      in out/graph-worker.js so a rebuild over a dense workspace never competes
      with chat and the agent on this thread. */
-  const graphIndexer = new GraphIndexer(getGraphRoots, () => readGraphConfig(), {
+  /* What the user says is or is not a project. Kept in their own home, shared with the
+     blacksite-map CLI and MCP server, never in the repositories. */
+  const graphProjects: ProjectBook = new ProjectBook({
+    roots: getGraphRoots,
+    storage: fileProjectDeclarationStorage(getGraphRoots, defaultDeclarationsFile),
+    files: () => graphIndexer.indexedFiles(),
+  });
+  const graphIndexer: GraphIndexer = new GraphIndexer(getGraphRoots, () => readGraphConfig(), {
     ...nodeIndexerPorts({
       roots: getGraphRoots,
       cacheDirName: BLACKSITE_STATE_DIR,
@@ -213,7 +216,9 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     enumerate: vscodeFileEnumerator,
     watcher: vscodeFileWatcher,
     onDidChangeRoots: onDidChangeWorkspaceRoots,
+    declarations: () => graphProjects.list(),
   });
+  context.subscriptions.push(graphProjects, graphProjects.onDidChange(() => void graphIndexer.rebuild()));
   /* Validate note endpoints against the full *indexed* set, not just the
      rendered stars — on a large workspace a real .cs file can be indexed but
      beyond the render cap, and a relationship note on it must still persist. */
@@ -248,7 +253,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   );
   /* Gateway lets agent-session dispatch every graph.* op to one object: notes go
      to the durable store, map_overview/map_relationships to the live index + snapshot. */
-  const graphGateway = new GraphAgentGateway(graphAnnotations, graphIndexer, relationshipSnapshot, getGraphRoots, () => symbolIndexer.edges(), structuralSnapshot, hierarchySnapshot);
+  const graphGateway = new GraphAgentGateway(graphAnnotations, graphIndexer, relationshipSnapshot, getGraphRoots, () => symbolIndexer.edges(), structuralSnapshot, hierarchySnapshot, { book: graphProjects, settled: () => graphIndexer.whenIdle() });
   const ticketSweep = new TicketSweepRunner(getGraphRoots, () => graphIndexer.indexedFiles(), () => tickets.read().tickets);
   tickets.setSweepProvider(ticketSweep);
   context.subscriptions.push(activityBus, graphAnnotations, symbolIndexer);
@@ -427,6 +432,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
         : {}),
       referenceLinks: new ReferenceLinkIndex(reference),
       changeLog,
+      projects: graphProjects,
     },
   );
   const runProvider = runStore && sequences

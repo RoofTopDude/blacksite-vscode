@@ -13,11 +13,15 @@ export default defineConfig({
       "@blacksite-agent/llm/node": fileURLToPath(new URL("./packages/llm/src/node/index.ts", import.meta.url)),
       "@blacksite-agent/llm/testing": fileURLToPath(new URL("./packages/llm/src/testing/index.ts", import.meta.url)),
       "@blacksite-agent/llm": fileURLToPath(new URL("./packages/llm/src/index.ts", import.meta.url)),
+      "@blacksite-agent/map-core/testing": fileURLToPath(new URL("./packages/map-core/src/testing/index.ts", import.meta.url)),
+      "@blacksite-agent/map-core": fileURLToPath(new URL("./packages/map-core/src/index.ts", import.meta.url)),
+      "@blacksite-agent/map-node": fileURLToPath(new URL("./packages/map-node/src/index.ts", import.meta.url)),
+      "@blacksite-agent/map-mcp": fileURLToPath(new URL("./packages/map-mcp/src/index.ts", import.meta.url)),
     },
   },
   test: {
     environment: "node",
-    include: ["tests/unit/**/*.spec.ts", "packages/llm/test/**/*.spec.ts", "packages/llm-cli/test/**/*.spec.ts"],
+    include: ["tests/unit/**/*.spec.ts", "packages/llm/test/**/*.spec.ts", "packages/llm-cli/test/**/*.spec.ts", "packages/map-core/test/**/*.spec.ts", "packages/map-node/test/**/*.spec.ts", "packages/map-mcp/test/**/*.spec.ts", "packages/map-cli/test/**/*.spec.ts"],
     restoreMocks: true,
     clearMocks: true,
     coverage: {

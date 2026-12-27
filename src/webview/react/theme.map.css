@@ -385,6 +385,7 @@
 .map-outline-findings summary { color: #fcd9a6; font-weight: 600; cursor: pointer; }
 .map-outline-findings ul { margin: 4px 0 0; padding-left: 14px; }
 .map-outline-findings strong { color: var(--map-text); font-weight: 600; }
+.map-outline-choices summary { color: var(--map-text-2); }
 .map-outline-hubs { display: flex; flex-direction: column; gap: 1px; margin: 10px 6px 0; }
 .map-outline-hubs .map-section-title { margin-bottom: 3px; }
 .map-outline-hub { display: flex; align-items: center; gap: 7px; border-radius: 4px; padding: 3px 4px; color: var(--map-text-2); font-size: var(--text-xs); text-align: left; }
@@ -509,6 +510,8 @@
 .map-inspector-content > .map-section + .map-section { border-top: 1px solid var(--map-line); padding-top: 10px; }
 .map-stat-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .map-inspector-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.map-root .map-note-input { width: 100%; resize: vertical; border: 1px solid var(--map-line); border-radius: 6px; background: rgba(0, 0, 0, 0.3); color: var(--map-text); font-size: var(--text-xs); line-height: 1.45; padding: 6px 8px; }
+.map-root .map-note-input:focus { border-color: color-mix(in srgb, var(--primary) 55%, transparent); outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
 .map-inspector-row {
   display: flex;
   width: 100%;
