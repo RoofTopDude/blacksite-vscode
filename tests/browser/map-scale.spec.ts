@@ -64,8 +64,8 @@ describe("Codebase Map at scale", () => {
   });
   afterAll(async () => { await browser?.close(); await new Promise<void>((resolve) => server?.close(() => resolve())); });
 
-  async function open(width = 1280): Promise<{ page: Page; errors: string[] }> {
-    const page = await browser.newPage({ viewport: { width, height: 820 } });
+  async function open(still = false): Promise<{ page: Page; errors: string[] }> {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: still ? "reduce" : "no-preference" });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(() => {
@@ -121,7 +121,9 @@ describe("Codebase Map at scale", () => {
   });
 
   it("opens a group's inspector with tabs", async () => {
-    const { page, errors } = await open();
+    /* Without the twinkle, which never stops: close up, drawing it without a graphics card left so
+       little time for anything else that a tab could not be pressed. */
+    const { page, errors } = await open(true);
     await page.evaluate(() => window.postMessage({ type: "focus_node", path: "api/src/h1.ts" }, "*"));
     await page.locator("[data-map-region='inspector']").waitFor({ timeout: 20_000 });
     await page.getByRole("tab", { name: "Relations" }).click();
