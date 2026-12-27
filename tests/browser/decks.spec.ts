@@ -52,6 +52,16 @@ describe("a presentation", () => {
     expect(seen.findings).toBeUndefined();
   }, 60_000);
 
+  /* Where text goes is worked out before any font is known, so a wide one takes more lines than planned. */
+  it("keeps a title clear of the words under it in a font much wider than usual", async () => {
+    const words = "\n\nWhat we learned in twelve weeks, and what we ask of you now";
+    const seen = await look(`---\ntitle: Wide\nfont: Verdana\n---\n\n# Moving search off the monolith${words}\n\n---\n\n<!-- layout: section -->\n# Moving every search query off the old monolith now and for good${words}`);
+    save("deck-wide", seen.dataUrl);
+    expect(seen.error).toBeUndefined();
+    expect(seen.slides?.map(({ layout }) => layout)).toEqual(["title", "section"]);
+    expect(seen.findings).toBeUndefined();
+  }, 60_000);
+
   it("becomes a PowerPoint file made of PowerPoint's own things", async () => {
     const said: string[] = [];
     const made = await writePptx(runner, await sample(), at("review.pptx"), { workspaceRoot: workspace, onProgress: (line) => said.push(line) });
@@ -62,6 +72,8 @@ describe("a presentation", () => {
     const slide = await read("ppt/slides/slide3.xml");
     expect(slide).toContain('<p:ph');
     expect(slide).toContain("took out repeated work in week 4");
+    // The title stands on its last line there too, for a computer that lacks the font.
+    expect(/type="title"[\s\S]*?<a:bodyPr[^>]*anchor="(\w+)"/.exec(await read("ppt/slides/slide1.xml"))?.[1]).toBe("b");
     expect(await read("ppt/slides/slide6.xml")).toContain("<a:tbl>");
     expect(await read("ppt/notesSlides/notesSlide1.xml")).toContain("Two asks at the end");
     const chart = await read(Object.keys(zip.files).find((name) => /charts\/chart\d+\.xml$/.test(name))!);
@@ -76,7 +88,8 @@ describe("a presentation", () => {
     await writeHtml(runner, loaded, at("review.html"), { workspaceRoot: workspace });
     for (const name of ["review.pdf", "review.html"]) keepFile(name);
     expect(fs.readFileSync(at("review.pdf"), "latin1").match(/\/Type\s*\/Page\b/g)).toHaveLength(10);
-    expect(await kindOf(fs.readFileSync(at("review.html"), "utf8").match(/data:video\/mp4;base64,([^"]+)/)![1]!)).toMatchObject({ video: "avc", audio: "aac" });
+    // Chromium has no AAC encoder of its own: it uses the one in Windows or macOS, and Linux has none.
+    expect(await kindOf(fs.readFileSync(at("review.html"), "utf8").match(/data:video\/mp4;base64,([^"]+)/)![1]!)).toMatchObject({ video: "avc", audio: process.platform === "linux" ? "opus" : "aac" });
   }, 60_000);
 
   /* VS Code plays H.264 in .mp4 and hears only sound that is not compressed. Chrome, where these tests

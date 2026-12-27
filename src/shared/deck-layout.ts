@@ -291,6 +291,10 @@ export function layoutOf(slide: Slide, index: number, deck: Pick<Deck, "slides">
   return "split";
 }
 
+/** A title with words under it stands on its last line. How many lines it takes is an estimate, and in a
+ *  wider font one more has to go up, where there is room, and not over the words. */
+const RISES = { bold: true, valign: "bottom" } as const;
+
 function placeOpening(slide: Slide, deck: Deck): PlacedSlide {
   const blocks = slide.columns.flatMap((column) => column.blocks);
   const picture = blocks.find(isDrawn);
@@ -307,7 +311,7 @@ function placeOpening(slide: Slide, deck: Deck): PlacedSlide {
     places: [
       ...(picture ? [{ kind: "visual" as const, box: { x: 640, y: 0, w: 640, h: SLIDE_HEIGHT }, block: picture, cover: true }] : []),
       ...(deck.logo ? [{ kind: "logo" as const, box: { x: MARGIN, y: TOP + 8, w: 240, h: 44 } }] : []),
-      text("title", { x: MARGIN, y: top, w, h: tall + 6 }, size, words(slide.title!), { bold: true, leading: 1.12 }),
+      text("title", { x: MARGIN, y: top, w, h: tall }, size, words(slide.title!), { ...RISES, leading: 1.12 }),
       ...(under.length ? [text("body", { x: MARGIN, y: top + tall + 24, w, h: lead }, small, under, { tone: "secondary", leading: 1.4 })] : []),
       ...(deck.author ? [text("footer", { x: MARGIN, y: 636, w, h: 28 }, 18, line(deck.author), { tone: "muted" })] : []),
     ],
@@ -323,7 +327,7 @@ function placeSection(slide: Slide): PlacedSlide {
   return {
     layout: "section", onAccent: true,
     places: [
-      text("title", { x: MARGIN, y: top, w: 1_000, h: tall + 6 }, size, words(slide.title!), { bold: true, leading: 1.14, tone: "onAccent" }),
+      text("title", { x: MARGIN, y: top, w: 1_000, h: tall }, size, words(slide.title!), { ...RISES, leading: 1.14, tone: "onAccent" }),
       ...(under.length ? [text("body", { x: MARGIN, y: top + tall + 22, w: 900, h: lead }, 24, under, { tone: "onAccentSoft", leading: 1.4 })] : []),
     ],
   };
@@ -361,7 +365,7 @@ function placeFull(slide: Slide, picture: DrawnVisual): PlacedSlide {
     places: [
       { kind: "visual", box: { x: 0, y: 0, w: SLIDE_WIDTH, h: SLIDE_HEIGHT }, block: picture, cover: picture.kind === "image" || picture.kind === "video" },
       ...(all ? [{ kind: "shape" as const, fill: "shade" as const, box: { x: 0, y: Math.round(top - 90), w: SLIDE_WIDTH, h: Math.round(SLIDE_HEIGHT - top + 90) } }] : []),
-      ...(slide.title ? [text("title", { x: MARGIN, y: top, w: 1_040, h: tall + 6 }, size, words(slide.title), { bold: true, leading: 1.15, tone: "onPicture" })] : []),
+      ...(slide.title ? [text("title", { x: MARGIN, y: top, w: 1_040, h: tall }, size, words(slide.title), { ...RISES, leading: 1.15, tone: "onPicture" })] : []),
       ...(under.length ? [text("body", { x: MARGIN, y: top + tall + 8, w: 940, h: lead }, 22, under, { tone: "onPicture", leading: 1.4 })] : []),
     ],
   };

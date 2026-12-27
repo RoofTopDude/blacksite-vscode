@@ -215,7 +215,7 @@ export async function writePptx(runner: BrowserRunner, loaded: LoadedDeck, file:
   const masterFor = (slide: LoadedSlide): string => {
     const title = titleOf(slide);
     const surface = surfaceOf(slide);
-    const key = JSON.stringify([surface, title && [title.box, title.size, title.tone]]);
+    const key = JSON.stringify([surface, title && [title.box, title.size, title.tone, title.valign]]);
     let name = masters.get(key);
     if (!name) {
       const kind = { title: "Title", section: "Section", statement: "Statement", full: "Picture" }[slide.placed.layout as "title"] ?? (title ? "Content" : "Blank");
@@ -224,7 +224,7 @@ export async function writePptx(runner: BrowserRunner, loaded: LoadedDeck, file:
       masters.set(key, name);
       pptx.defineSlideMaster({
         title: name, background: { color: hex(surface) },
-        ...(title ? { objects: [{ placeholder: { options: { name: "title", type: "title", ...at(title.box), margin: 0, align: title.align, valign: "top", fontFace: fonts.heading, fontSize: points(title.size), bold: true, color: hex(toneColour(slide.theme, title.tone)), lineSpacing: points(title.size * title.leading) } as PptxGenJS.PlaceholderProps, text: "Title" } }] } : {}),
+        ...(title ? { objects: [{ placeholder: { options: { name: "title", type: "title", ...at(title.box), margin: 0, align: title.align, valign: title.valign, fontFace: fonts.heading, fontSize: points(title.size), bold: true, color: hex(toneColour(slide.theme, title.tone)), lineSpacing: points(title.size * title.leading) } as PptxGenJS.PlaceholderProps, text: "Title" } }] } : {}),
       });
     }
     return name;

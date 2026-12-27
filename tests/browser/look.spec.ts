@@ -82,18 +82,24 @@ describe("a scene drawn with film", () => {
   });
 
   it("shows parts of the picture large", async () => {
-    const drawn = await render(play(), { moments: ["1"], close: [{ x: 0.2, y: 0.3, width: 0.25 }, { x: 0.95, y: 0.95, width: 0.3, at: "2" }] });
+    const drawn = await render(play(), { moments: ["1"], close: [{ x: 0.2, y: 0.3, width: 0.5 }, { x: 0.95, y: 0.95, width: 0.6, at: "2" }] });
     if (keep) fs.writeFileSync(path.join(keep, "look-close.jpg"), Buffer.from(drawn.dataUrl!.split(",")[1]!, "base64"));
     expect(drawn.moments).toMatchObject([
-      { time: 1, part: "20% across, 30% down, 25% wide" },
+      { time: 1, part: "20% across, 30% down, 50% wide" },
       // Asked for past the edge, and moved back inside it.
-      { time: 2, part: "70% across, 70% down, 30% wide" },
+      { time: 2, part: "40% across, 40% down, 60% wide" },
     ]);
-  });
+    // Drawn large and in many samples, which takes a machine without a graphics card a long time. A test
+    // that gives up leaves the drawing running, and then the ones after it are late as well.
+  }, 180_000);
 });
 
 describe("what a scene says about itself", () => {
-  const findings = async (body: string): Promise<string> => (await render(`${HEAD}${body}\nstage({ duration: 1, ...film({ scene, camera }) });`)).findings?.join("\n") ?? "";
+  const findings = async (body: string): Promise<string> => {
+    const drawn = await render(`${HEAD}${body}\nstage({ duration: 1, ...film({ scene, camera }) });`);
+    expect(drawn.error).toBeUndefined();
+    return drawn.findings?.join("\n") ?? "";
+  };
   const FLOOR = `put(new THREE.BoxGeometry(12, 0.2, 12), plain("#888"), [0, -0.1, 0], "floor");`;
 
   it("names a part that touches nothing, and not one that stands on something", async () => {
