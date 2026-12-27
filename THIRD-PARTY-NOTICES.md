@@ -1,6 +1,6 @@
 # Third-party notices
 
-Blacksite saves presentations and videos with these open-source packages. Their code is unmodified,
+Blacksite saves presentations and videos, and reads pictures, with these open-source packages. Their code is unmodified,
 bundled into the extension's scripts, and runs on your computer.
 
 ## Mediabunny 1.66.8
@@ -218,3 +218,9 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
 """
 ```
+
+## @jsquash/webp 1.5.0 and @jsquash/avif 2.1.1
+
+Read WebP and AVIF pictures. Built from Squoosh. Copyright 2020 Google Inc.
+
+Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0

@@ -37,8 +37,8 @@ describe("parseGitLog", () => {
 });
 
 describe("normalizeAbsPath", () => {
-  it("converts backslashes to forward slashes (and lowercases on win32)", () => {
-    const expected = process.platform === "win32" ? "c:/a/b.ts" : "C:/A/b.ts";
+  it("converts backslashes to forward slashes (and ignores case where the file system does)", () => {
+    const expected = process.platform === "win32" || process.platform === "darwin" ? "c:/a/b.ts" : "C:/A/b.ts";
     expect(normalizeAbsPath("C:\\A\\b.ts")).toBe(expected);
   });
 });
