@@ -3,7 +3,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import { createModelClient, type ModelTransport, type ProviderName } from "@blacksite-agent/llm";
-import { ChatGptService, CodexAppServer, createChatGptTransport, resolveBedrockCredentialsFromEnvironment } from "@blacksite-agent/llm/node";
+import { ChatGptService, CodexAppServer, createChatGptTransport, locateCodex, resolveBedrockCredentialsFromEnvironment } from "@blacksite-agent/llm/node";
 
 export const PROVIDERS = ["anthropic", "openai", "openrouter", "gemini", "bedrock", "bedrock-mantle", "chatgpt"] as const;
 export type CliProvider = (typeof PROVIDERS)[number];
@@ -78,7 +78,7 @@ export async function openTransport(flags: TransportFlags): Promise<CliTransport
     case "chatgpt": {
       // The Codex CLI's own home by default, so an existing `codex login` is reused.
       const home = flags.codexHome ?? process.env["CODEX_HOME"] ?? path.join(os.homedir(), ".codex");
-      const service = new ChatGptService(new CodexAppServer(flags.codexPath ?? "codex", home), home, () => {}, async () => false);
+      const service = new ChatGptService(new CodexAppServer(() => locateCodex({ configured: flags.codexPath }), home), home, () => {}, async () => false);
       try {
         await service.requireAccount();
       } catch (error) {

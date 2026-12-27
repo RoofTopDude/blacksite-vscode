@@ -40,6 +40,13 @@ describe("describeRunProblem", () => {
   });
 
   it.each([
+    ["Codex was not found on this computer. Install the Codex CLI.", "Codex is not installed"],
+    ["Codex could not start (/opt/homebrew/bin/codex): env: node: No such file or directory", "Codex could not start"],
+  ])("sends a ChatGPT plan without a working Codex to its setup: %s", (message, title) => {
+    expect(describeRunProblem(message, { provider: "openai", model: "gpt-x", subscription: true })).toMatchObject({ kind: "credentials", title, actions: ["set_up"] });
+  });
+
+  it.each([
     ["Antigravity CLI is not installed. Install it from Settings > Model to use Gemini with a Google account.", "credentials", "Antigravity CLI is not installed", "set_up"],
     ["Antigravity is not signed in to a Google account. Sign in from Settings > Model.", "credentials", "Sign in to Google", "sign_in"],
     ["Antigravity could not switch to the model gemini-x: Unknown model", "model", "Antigravity doesn't offer gemini-x to this account", "model"],

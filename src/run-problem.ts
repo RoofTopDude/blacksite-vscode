@@ -77,6 +77,10 @@ export function describeRunProblem(message: string, context: RunProblemContext =
   if (/^Antigravity CLI is not installed/.test(message)) {
     return problem("credentials", "Antigravity CLI is not installed", "Gemini with a Google account runs through Google's Antigravity CLI. Install it from Settings, or switch Gemini to an API key.", ["set_up"]);
   }
+  if (/^Codex was not found on this computer/.test(message)) {
+    return problem("credentials", "Codex is not installed", "ChatGPT plans run through OpenAI's Codex. Install the Codex CLI or the Codex VS Code extension, or give its location in the setting blacksite.chatgpt.codexPath.", ["set_up"]);
+  }
+  if (/^Codex could not start/.test(message)) return problem("credentials", "Codex could not start", message, ["set_up"]);
   if (/^Antigravity could not switch to the model/.test(message)) {
     return problem("model", `Antigravity doesn't offer ${model} to this account`, "Choose one of the models your Google account has.", ["model"]);
   }

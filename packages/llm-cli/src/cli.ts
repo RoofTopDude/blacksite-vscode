@@ -177,11 +177,11 @@ async function models(values: ReturnType<typeof parse>["values"]): Promise<void>
     if (!result.ok) console.log(DIM(`(Bedrock listing failed: ${result.error}; showing the built-in list)`));
     list = result.ok ? bedrockModelsToModelInfo(result.data.models) : getFallbackModels("bedrock");
   } else if (provider === "chatgpt") {
-    const { ChatGptService, CodexAppServer } = await import("@blacksite-agent/llm/node");
+    const { ChatGptService, CodexAppServer, locateCodex } = await import("@blacksite-agent/llm/node");
     const os = await import("node:os");
     const path = await import("node:path");
     const home = values["codex-home"] ?? process.env["CODEX_HOME"] ?? path.join(os.homedir(), ".codex");
-    const service = new ChatGptService(new CodexAppServer(values["codex-path"] ?? "codex", home), home, () => {}, async () => false);
+    const service = new ChatGptService(new CodexAppServer(() => locateCodex({ configured: values["codex-path"] }), home), home, () => {}, async () => false);
     try { list = await service.models(); } finally { service.dispose(); }
   } else {
     const key = process.env[KEY_VARIABLES[provider]!];

@@ -52,8 +52,14 @@ export class ChatGptService {
 export type ChatGptVerbosity = "default" | "low" | "medium" | "high";
 
 // @public
+export const CODEX_NOT_FOUND = "Codex was not found on this computer";
+
+// @public
+export const CODEX_NOT_STARTED = "Codex could not start";
+
+// @public
 export class CodexAppServer {
-    constructor(executable: string, home: string);
+    constructor(codex: string | (() => Promise<CodexLaunch | undefined>), home: string);
     // (undocumented)
     dispose(): void;
     // (undocumented)
@@ -68,6 +74,35 @@ export class CodexAppServer {
 
 // @public (undocumented)
 export function codexContextWindow(model: string, extended: boolean): number;
+
+// @public
+export interface CodexLaunch {
+    executable: string;
+    path?: string;
+}
+
+// @public (undocumented)
+export interface CodexLocateOptions {
+    configured?: string;
+    preferred?: readonly string[];
+}
+
+// @public
+export interface CodexLocateSystem {
+    // (undocumented)
+    arch: string;
+    // (undocumented)
+    env: Readonly<Record<string, string | undefined>>;
+    // (undocumented)
+    home: string;
+    // (undocumented)
+    isExecutable(file: string): boolean;
+    platform: string;
+    // (undocumented)
+    realPath(file: string): string;
+    resolveModule(from: string, request: string): string | undefined;
+    shellPath(): Promise<string | undefined>;
+}
 
 // @public (undocumented)
 export interface CodexMessage {
@@ -94,6 +129,9 @@ export function createChatGptTransport(service: ChatGptService, options?: Subscr
 
 // @public (undocumented)
 export const DEFAULT_CHATGPT_OPTIONS: ChatGptOptions;
+
+// @public
+export function locateCodex(options?: CodexLocateOptions, system?: CodexLocateSystem): Promise<CodexLaunch | undefined>;
 
 // @public
 export type ReasoningSummaryMode = "auto" | "concise" | "detailed" | "none";
