@@ -17,15 +17,14 @@ import { createRequire } from "node:module";
 type WasmModule = object;
 const wasm = (globalThis as unknown as { WebAssembly: { compile(bytes: Uint8Array): Promise<WasmModule> } }).WebAssembly;
 
-type WebpDecodeModule = {
-  init(module: WasmModule): Promise<void>;
-  default(buffer: ArrayBuffer): Promise<{ width: number; height: number; data: Uint8ClampedArray }>;
-};
+export type ImageDecoder = (buffer: ArrayBuffer) => Promise<{ width: number; height: number; data: Uint8ClampedArray }>;
+/** A @jsquash decoder: its glue code, given the compiled WASM. */
+export type WasmImageCodec = { init(module: WasmModule): Promise<void>; default: ImageDecoder };
 
 const nodeRequire: NodeJS.Require =
   typeof require === "function" ? require : createRequire(path.join(process.cwd(), "index.js"));
 
-let decoder: Promise<WebpDecodeModule["default"] | null> | undefined;
+let decoder: Promise<ImageDecoder | null> | undefined;
 
 /** RIFF....WEBP — the only container libwebp decodes. */
 export function isWebp(bytes: Uint8Array): boolean {
@@ -34,22 +33,22 @@ export function isWebp(bytes: Uint8Array): boolean {
     && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
 }
 
-function wasmPath(): string | undefined {
+function wasmPath(packageName: string, file: string): string | undefined {
   // Bundled extension: staged next to out/extension.js by esbuild.mjs.
-  const bundled = typeof __dirname === "string" ? path.join(__dirname, "webp_dec.wasm") : "";
+  const bundled = typeof __dirname === "string" ? path.join(__dirname, file) : "";
   if (bundled && fs.existsSync(bundled)) return bundled;
   // Unit tests and unbundled development runs resolve the package directly.
   try {
-    const packageDir = path.dirname(nodeRequire.resolve("@jsquash/webp/package.json"));
-    const candidate = path.join(packageDir, "codec", "dec", "webp_dec.wasm");
+    const packageDir = path.dirname(nodeRequire.resolve(`${packageName}/package.json`));
+    const candidate = path.join(packageDir, "codec", "dec", file);
     return fs.existsSync(candidate) ? candidate : undefined;
   } catch {
     return undefined;
   }
 }
 
-async function loadDecoder(): Promise<WebpDecodeModule["default"] | null> {
-  const binary = wasmPath();
+export async function loadWasmDecoder(packageName: string, file: string, load: () => Promise<WasmImageCodec>): Promise<ImageDecoder | null> {
+  const binary = wasmPath(packageName, file);
   if (!binary) return null;
   // The emscripten glue returns its pixels as an ImageData, which the extension host (plain Node)
   // does not define. Only the three fields below are ever read back.
@@ -59,7 +58,7 @@ async function loadDecoder(): Promise<WebpDecodeModule["default"] | null> {
       constructor(readonly data: Uint8ClampedArray, readonly width: number, readonly height: number) {}
     };
   }
-  const mod = await import("@jsquash/webp/decode.js") as unknown as WebpDecodeModule;
+  const mod = await load();
   await mod.init(await wasm.compile(await fs.promises.readFile(binary)));
   return mod.default;
 }
@@ -71,7 +70,7 @@ export async function decodeWebpImage(
 ): Promise<{ width: number; height: number; data: Uint8ClampedArray } | null> {
   if (!isWebp(bytes)) return null;
   try {
-    decoder ??= loadDecoder().catch(() => null);
+    decoder ??= loadWasmDecoder("@jsquash/webp", "webp_dec.wasm", () => import("@jsquash/webp/decode.js") as unknown as Promise<WasmImageCodec>).catch(() => null);
     const decode = await decoder;
     if (!decode) return null;
     const view = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;

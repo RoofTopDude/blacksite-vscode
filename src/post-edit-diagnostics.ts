@@ -358,7 +358,7 @@ export function isStaleDiagnosticUri(uri: vscode.Uri, roots: readonly string[]):
 /** A file path in one comparable form: resolved separators, and case-folded where the file system is. */
 function pathKey(value: string): string {
   const resolved = path.resolve(value);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  return process.platform === "win32" || process.platform === "darwin" ? resolved.toLowerCase() : resolved;
 }
 
 /** Workspace-relative paths VS Code holds diagnostics for that no longer exist on disk. */

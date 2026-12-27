@@ -17,6 +17,7 @@ import type { ToolchainInventoryCache } from "./inventory.js";
 import { buildInstallPlan, type InstallPlan } from "./plan.js";
 import { scanProjectNeeds, type ProjectNeeds } from "./project-needs.js";
 import type { Platform } from "./recipes.js";
+import { refreshPath } from "./refresh-path.js";
 import type { ProjectSetupState, SetupRunStep } from "./setup-types.js";
 
 export interface SetupControllerOptions {
@@ -74,7 +75,8 @@ export class ToolchainSetupController implements vscode.Disposable {
       const folders = (vscode.workspace.workspaceFolders ?? []).filter((folder) => folder.uri.scheme === "file").map((folder) => folder.uri.fsPath);
       const [{ projects, truncated }, inventory] = await Promise.all([
         Promise.resolve().then(() => scanProjectNeeds(folders)),
-        this._opts.inventory.refresh(),
+        // Something installed since VS Code started is on the PATH of a new terminal, not on this one.
+        refreshPath().then(() => this._opts.inventory.refresh()),
       ]);
       this._projects = projects;
       const installedExtensions = new Set(vscode.extensions.all.map((extension) => extension.id.toLowerCase()));

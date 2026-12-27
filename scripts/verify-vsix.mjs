@@ -69,6 +69,7 @@ const required = [
   "extension/node_modules/react-dom/cjs/react-dom-client.development.js",
   "extension/node_modules/scheduler/cjs/scheduler.development.js",
   "extension/out/webp_dec.wasm",
+  "extension/out/avif_dec.wasm",
   "extension/readme.md",
   "extension/changelog.md",
 ];

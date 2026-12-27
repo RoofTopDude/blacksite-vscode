@@ -1009,7 +1009,7 @@ export const REFERENCE_TOOLS: ToolDefinition[] = [
   tool(
     "reference_zoom_image",
     "reference.zoom_image",
-    "Crop a region out of an attached high-resolution image and upscale it for closer inspection. Coordinates are in the original image's pixel space, with (0,0) at the top-left. All coordinates are optional: call with only `name` to inspect the whole image first, then refine a region. On macOS, HEIC/HEIF/TIFF/AVIF attachments are converted through the system image service when needed.",
+    "Crop a region out of an attached high-resolution image and upscale it for closer inspection. Coordinates are in the original image's pixel space, with (0,0) at the top-left. All coordinates are optional: call with only `name` to inspect the whole image first, then refine a region.",
     {
       name: str("The attachment's file name, exactly as returned by reference_list."),
       x: num("Left edge of the crop region, in source-image pixels."),
@@ -1922,7 +1922,7 @@ export const BROWSER_TOOLS: ToolDefinition[] = [
           deltaY: num("For scroll: vertical wheel delta in pixels"),
           x: num("For hover: viewport x, when hovering a coordinate instead of a selector"),
           y: num("For hover: viewport y, when hovering a coordinate instead of a selector"),
-          key: str("For key: a single key to press, e.g. 'Enter', 'ArrowLeft', 'Control+S'"),
+          key: str("For key: a single key to press, e.g. 'Enter', 'ArrowLeft'. For a shortcut use 'ControlOrMeta+S', which is Cmd on a Mac and Ctrl elsewhere"),
           keys: arr(str("A key to press"), "For key: several keys pressed in order (max 32)"),
           holdMs: num("For key: hold each key down this long instead of tapping it (max 5000). This is how a movement input like 'W for 400ms' is expressed."),
           perspectives: arr(

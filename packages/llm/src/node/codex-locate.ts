@@ -31,7 +31,7 @@ export interface CodexLocateSystem {
   realPath(file: string): string;
   /** `createRequire(from).resolve(request)`, or undefined when it does not resolve. */
   resolveModule(from: string, request: string): string | undefined;
-  /** The PATH the user's terminal has, or undefined when the shell does not say. */
+  /** The PATH a new terminal has, or undefined when it cannot be told. */
   shellPath(): Promise<string | undefined>;
 }
 
@@ -47,17 +47,33 @@ export function markedPath(output: string): string | undefined {
   return end < 0 ? undefined : output.slice(start + PATH_MARK.length, end) || undefined;
 }
 
-function readShellPath(): Promise<string | undefined> {
+/** Both halves of the PATH a new Windows terminal starts with, as UTF-8 whatever the code page. */
+const WINDOWS_PATH_SCRIPT = `[Console]::OutputEncoding = [Text.Encoding]::UTF8; '${PATH_MARK}' + (('Machine','User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) }) -join ';') + '${PATH_MARK}'`;
+
+/**
+ * The PATH a terminal opened now would have, which is not always this process's: an editor reads it
+ * once, when it starts, so a program installed since is missing from it. Undefined when it cannot
+ * be told.
+ */
+export function readTerminalPath(): Promise<string | undefined> {
+  if (process.platform === "win32") {
+    const powershell = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    return markedOutput(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_PATH_SCRIPT]);
+  }
   let shell = process.env["SHELL"];
   if (!shell) try { shell = os.userInfo().shell ?? undefined; } catch { /* no account entry */ }
   if (!shell || !KNOWN_SHELLS.has(path.basename(shell))) return Promise.resolve(undefined);
-  const program = shell;
+  return markedOutput(shell, ["-ilc", `printf '${PATH_MARK}%s${PATH_MARK}' "$PATH"`]);
+}
+
+function markedOutput(program: string, args: string[]): Promise<string | undefined> {
+  const group = process.platform !== "win32";
   return new Promise((resolve) => {
     const env = { ...process.env };
     delete env["ELECTRON_RUN_AS_NODE"];
     // Its own process group: an interactive shell must not take over a terminal the editor was
     // started from, and whatever its startup files launch is stopped with it.
-    const child = spawn(program, ["-ilc", `printf '${PATH_MARK}%s${PATH_MARK}' "$PATH"`], { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const child = spawn(program, args, { env, detached: group, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
     let output = "";
     let done = false;
     const finish = (): void => {
@@ -65,7 +81,8 @@ function readShellPath(): Promise<string | undefined> {
       done = true;
       clearTimeout(timer);
       child.stdout.destroy();
-      if (child.pid) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
+      if (!group) child.kill();
+      else if (child.pid) try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
       resolve(markedPath(output));
     };
     const timer = setTimeout(finish, SHELL_TIMEOUT_MS);
@@ -86,13 +103,24 @@ export function thisSystem(): CodexLocateSystem {
     },
     realPath: (file) => { try { return realpathSync(file); } catch { return file; } },
     resolveModule: (from, request) => { try { return createRequire(from).resolve(request); } catch { return undefined; } },
-    shellPath: readShellPath,
+    shellPath: readTerminalPath,
   };
 }
 
-/** Where Codex's own installers, Homebrew, npm and Bun put it, then the copy in the desktop app. */
-function usualPlaces({ platform, home }: CodexLocateSystem): string[] {
-  if (platform === "win32") return [];
+/** Where Codex's own installers, Homebrew or winget, npm and Bun put it, then on a Mac the copy in the
+ *  desktop app. */
+function usualPlaces({ platform, home, env }: CodexLocateSystem): string[] {
+  if (platform === "win32") {
+    const under = path.win32.join;
+    const local = env["LOCALAPPDATA"] || under(home, "AppData", "Local");
+    return [
+      under(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe"),
+      under(home, ".codex", "packages", "standalone", "current", "bin", "codex.exe"),
+      under(local, "Microsoft", "WinGet", "Links", "codex.exe"),
+      under(env["APPDATA"] || under(home, "AppData", "Roaming"), "npm", "node_modules", "@openai", "codex", "bin", "codex.js"),
+      under(home, ".bun", "bin", "codex.exe"),
+    ];
+  }
   const at = path.posix.join;
   const places = [
     at(home, ".local/bin/codex"),
@@ -142,8 +170,8 @@ function withoutNode(file: string, system: CodexLocateSystem): string {
 
 /**
  * The Codex to run, or undefined when there is none. An editor reads the user's PATH once, when it
- * starts, and sometimes fails to. So the usual places are tried as well, and then the user's shell
- * is asked, which also finds Codex under a Node version manager.
+ * starts, and sometimes fails to. So the usual places are tried as well, and then the PATH a new
+ * terminal would have, which also finds Codex under a Node version manager.
  */
 export async function locateCodex(options: CodexLocateOptions = {}, system: CodexLocateSystem = thisSystem()): Promise<CodexLaunch | undefined> {
   const configured = options.configured?.trim();
@@ -154,7 +182,6 @@ export async function locateCodex(options: CodexLocateOptions = {}, system: Code
   const found = [...options.preferred ?? [], ...onPath(system.env["PATH"] ?? system.env["Path"], system), ...usualPlaces(system)]
     .find((file) => system.isExecutable(file));
   if (found) return { executable: withoutNode(found, system) };
-  if (system.platform === "win32") return undefined;
   const shellPath = await system.shellPath();
   const fromShell = onPath(shellPath, system).find((file) => system.isExecutable(file));
   return fromShell ? { executable: withoutNode(fromShell, system), path: shellPath } : undefined;

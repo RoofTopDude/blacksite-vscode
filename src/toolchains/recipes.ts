@@ -170,7 +170,7 @@ export function systemInstall(toolchain: Toolchain, version: string, env: Recipe
     }
     case "Node": {
       const nodeMajor = major(line);
-      if (env.platform === "win32") return winget("OpenJS.NodeJS.LTS", "machine", "Install the current Node.js LTS", "C:\\Program Files\\nodejs", "");
+      if (env.platform === "win32") return winget(`OpenJS.NodeJS.${nodeMajor}`, "machine", `Install Node.js ${nodeMajor}`, "C:\\Program Files\\nodejs", "");
       if (env.platform === "darwin") {
         const step = brew(["install", `node@${nodeMajor}`], `Install Node.js ${nodeMajor} with Homebrew`, "Homebrew");
         step.commands.push({ kind: "run", argv: ["brew", "link", "--overwrite", "--force", `node@${nodeMajor}`] });
@@ -191,7 +191,7 @@ export function systemInstall(toolchain: Toolchain, version: string, env: Recipe
     case ".NET": {
       const dotnetMajor = major(line);
       if (env.platform === "win32") return winget(`Microsoft.DotNet.SDK.${dotnetMajor}`, "machine", `Install the .NET ${dotnetMajor} SDK`, "C:\\Program Files\\dotnet", "");
-      if (env.platform === "darwin") return brew(["install", "--cask", "dotnet-sdk"], "Install the latest .NET SDK with Homebrew", "/usr/local/share/dotnet", "sudo");
+      if (env.platform === "darwin") return brew(["install", "--cask", `dotnet-sdk@${dotnetMajor}`], `Install the .NET ${dotnetMajor} SDK with Homebrew`, "/usr/local/share/dotnet", "sudo");
       return pkg([`dotnet-sdk-${dotnetMajor}.0`], [`dotnet-sdk-${dotnetMajor}.0`], `Install the .NET ${dotnetMajor} SDK from your distribution`);
     }
     case "Rust":

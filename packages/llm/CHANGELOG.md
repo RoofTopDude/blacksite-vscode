@@ -20,7 +20,8 @@
   `sampling.topP`. A model that refuses several parts of a request loses each in turn, not only one.
 - Bedrock API keys: `BedrockCredentials.apiKey`, and `AWS_BEARER_TOKEN_BEDROCK` in the environment.
 - Fixed: `AWS_REGION` was ignored unless the access keys came from the environment too.
-- `locateCodex` finds the Codex CLI off the PATH on macOS and Linux, and `CodexAppServer` takes it (or any
+- `readTerminalPath` gives the PATH a terminal opened now would have.
+- `locateCodex` finds the Codex CLI off the PATH on macOS, Linux and Windows, and `CodexAppServer` takes it (or any
   function) in place of a path. A Codex that exits while starting says why.
 - `/testing`: Gemini SSE fixture builders.
 

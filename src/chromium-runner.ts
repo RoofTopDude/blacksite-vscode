@@ -92,6 +92,10 @@ export function isBrowserRuntimeAvailable(): boolean {
 
 // ── System Chrome detection ────────────────────────────────────────────────────
 
+/** A plain browser name, without "Headless". It names the system the browser runs on, because a page
+ *  reads it to choose between Cmd and Ctrl, and the browser itself follows the real system. */
+const USER_AGENT = `Mozilla/5.0 (${process.platform === "darwin" ? "Macintosh; Intel Mac OS X 10_15_7" : "Windows NT 10.0; Win64; x64"}) AppleWebKit/537.36`;
+
 /**
  * Where a Chromium-family browser is installed, most likely first. playwright-core ships no
  * browser of its own, so this list *is* browser support. It used to cover only the machine-wide
@@ -631,7 +635,7 @@ export class ChromiumRunner implements BrowserRunner {
         try {
           context = await browser.newContext({
             viewport: { width: 1280, height: 800 },
-            userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+            userAgent: USER_AGENT,
             acceptDownloads: false,
           serviceWorkers: "block",
           });
@@ -665,7 +669,7 @@ export class ChromiumRunner implements BrowserRunner {
         throwIfBrowserCancelled(signal);
         context = await browser.newContext({
           viewport: { width: 1280, height: 800 },
-          userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          userAgent: USER_AGENT,
           acceptDownloads: false,
       serviceWorkers: "block",
         });
@@ -1078,7 +1082,7 @@ export class ChromiumRunner implements BrowserRunner {
     try {
       recordingContext = await browser.newContext({
         viewport: { width, height },
-        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        userAgent: USER_AGENT,
         acceptDownloads: false,
         serviceWorkers: "block",
         storageState,
@@ -1163,7 +1167,7 @@ export class ChromiumRunner implements BrowserRunner {
 
     const nextContext = await browser.newContext({
       viewport: { width: 1280, height: 800 },
-      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      userAgent: USER_AGENT,
       acceptDownloads: false,
             serviceWorkers: "block",
       storageState,

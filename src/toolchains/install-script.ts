@@ -56,6 +56,9 @@ function previewLines(steps: readonly InstallStep[]): string[] {
   return lines;
 }
 
+/** Steps that install programs, as opposed to work inside a project. */
+const addsToPath = (step: InstallStep): boolean => step.phase === "prerequisite" || step.phase === "system";
+
 /** A command as the preview shows it. */
 export function describeCommand(command: ScriptCommand): string {
   switch (command.kind) {
@@ -125,6 +128,13 @@ function powershellScript(steps: readonly InstallStep[], options: ScriptOptions)
     "  $payload = @{ declined = $declined; finished = $true; steps = @($results) }",
     "  ConvertTo-Json -InputObject $payload -Depth 4 | Set-Content -LiteralPath $resultPath -Encoding UTF8",
     "}",
+    // A step may use what an earlier one installed, and an installer changes only the PATH of
+    // terminals opened after it.
+    "function Update-Path {",
+    "  $known = $env:Path -split ';'",
+    "  $added = 'Machine', 'User' | ForEach-Object { [Environment]::GetEnvironmentVariable('Path', $_) -split ';' } | Where-Object { $_ -and $known -notcontains $_ }",
+    "  if ($added) { $env:Path = (@($added) + $known) -join ';' }",
+    "}",
     "Write-Host ''",
     "Write-Host '==================== Blacksite: toolchain setup ====================' -ForegroundColor Cyan",
     ...preview.map((line) => `Write-Host ${ps(line)}`),
@@ -157,6 +167,7 @@ function powershellScript(steps: readonly InstallStep[], options: ScriptOptions)
       "    Write-Host \"  failed: $($_.Exception.Message)\" -ForegroundColor Red",
       "  }",
       `  $results += @{ id = ${ps(step.id)}; exitCode = $code }`,
+      ...(addsToPath(step) ? ["  Update-Path"] : []),
       ...(step.critical ? ["  if ($code -ne 0) { $stopped = $true; Write-Host '  This step is needed by the ones after it, so the setup stops here.' -ForegroundColor Red }"] : []),
       "}",
     );
@@ -219,6 +230,14 @@ function posixScript(steps: readonly InstallStep[], options: ScriptOptions): str
     `cache_dir=${sh(options.cacheDir)}`,
     "mkdir -p \"$cache_dir\"",
     "sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\" | cut -d' ' -f1; else shasum -a 256 \"$1\" | cut -d' ' -f1; fi; }",
+    // A step may use what an earlier one installed (Homebrew, uv, cargo), and an installer changes
+    // only the PATH of terminals opened after it.
+    "update_path() {",
+    "  for dir in /opt/homebrew/bin /usr/local/bin /home/linuxbrew/.linuxbrew/bin \"$HOME/.local/bin\" \"$HOME/.cargo/bin\"; do",
+    "    case \":$PATH:\" in *\":$dir:\"*) ;; *) [ -d \"$dir\" ] && PATH=\"$dir:$PATH\" ;; esac",
+    "  done",
+    "  export PATH; hash -r",
+    "}",
     "results=''",
     "add_result() { results=\"$results${results:+,}{\\\"id\\\":\\\"$1\\\",\\\"exitCode\\\":$2}\"; }",
     "write_result() { printf '{\"declined\":%s,\"finished\":true,\"steps\":[%s]}\\n' \"$1\" \"$results\" > \"$result_path\"; }",
@@ -252,6 +271,7 @@ function posixScript(steps: readonly InstallStep[], options: ScriptOptions): str
       `    add_result ${sh(step.id)} 1`,
       ...(step.critical ? ["    stopped=1; printf '\\033[31m  This step is needed by the ones after it, so the setup stops here.\\033[0m\\n'"] : []),
       "  fi",
+      ...(addsToPath(step) ? ["  update_path"] : []),
       "fi",
     );
   });

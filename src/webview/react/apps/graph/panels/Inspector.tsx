@@ -30,6 +30,7 @@ import {
 } from "@/lib/graph/view-model";
 import { groupChain, isHierarchyGroupId } from "@/lib/graph/scope";
 import type { GraphAnnotation, GraphEdge, GraphNode, MapGroup, MapGroupEdge } from "@/lib/graph/protocol";
+import { shortcutLabel } from "@/lib/shortcut";
 import { X } from "lucide-react";
 import { ClusterCard, NodeCard, ServiceCard, TicketCard, fileArchitectureRole } from "./cards";
 import { commitAge } from "./shared";
@@ -382,7 +383,7 @@ function NotesTab({ view, node, members }: { view: GraphViewState; node: GraphNo
           </>
         ) : (
           <>
-            <MapButton size="xs" variant="primary" disabled={!draft.trim()} onClick={save} title="Ctrl+Enter">Save</MapButton>
+            <MapButton size="xs" variant="primary" disabled={!draft.trim()} onClick={save} title={shortcutLabel("Mod+Enter")}>Save</MapButton>
             <MapButton size="xs" variant="ghost" onClick={() => setDraft(null)}>Cancel</MapButton>
           </>
         )}

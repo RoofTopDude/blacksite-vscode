@@ -386,7 +386,7 @@ to lose another. So the agent keeps a diagram you will revise, or one past about
   version is kept next to the file as `<name>.mmd.bak`.
 - **The viewer follows the file.** A diagram opened from a saved file redraws as soon as the file
   changes, keeping the zoom and position you chose. If you have unsaved edits in the source panel they
-  are kept, and **Revert** loads the new version. **Save** (or `Ctrl+S`) writes your edits back.
+  are kept, and **Revert** loads the new version. **Save** (or `Ctrl+S` / `Cmd+S`) writes your edits back.
 
 For a flat flowchart with many cross-links, the agent can switch on Mermaid's ELK layout, which
 routes edges in layers instead of curves. It does not use it for flowcharts built from subgraphs,

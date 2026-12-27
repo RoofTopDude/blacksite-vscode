@@ -92,11 +92,11 @@ Blacksite loads the models available through Codex for your account. Select one 
 send a message as usual; Blacksite still runs its tools through its existing approval checks.
 
 Install a current Codex CLI or the Codex VS Code extension first. Blacksite looks
-for the extension's copy, then the CLI on the PATH. On a Mac or Linux it goes on to the places
-Codex's installer, Homebrew, npm and Bun use, the ChatGPT desktop app on a Mac, and the PATH your
-shell sets up, which covers Node version managers. If you install Codex while VS Code is open, press
-**Refresh usage**; there is no need to restart. If it is still not found, run `which codex` in a
-terminal and put the answer in `blacksite.chatgpt.codexPath`.
+for the extension's copy, then the CLI on the PATH, then the places Codex's installer, Homebrew,
+winget, npm and Bun use, the ChatGPT desktop app on a Mac, and the PATH a new terminal has, which
+covers Node version managers. If you install Codex while VS Code is open, press **Refresh usage**;
+there is no need to restart. If it is still not found, run `which codex` (`where.exe codex` on
+Windows) in a terminal and put the answer in `blacksite.chatgpt.codexPath`.
 For a remote VS Code workspace, Codex must be available on the extension host; browser
 sign-in also requires access to that host's local callback port.
 

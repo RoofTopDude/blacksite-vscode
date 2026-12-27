@@ -287,7 +287,7 @@ export async function copyDirtyFiles(copyPath: string, git: GitRun): Promise<num
 export async function removeRunCopy(root: string, copyPath: string, git: GitRun, force: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
   const copies = await listRunCopies(root, git);
   const target = path.resolve(copyPath);
-  const sameFolder = (a: string, b: string): boolean => process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  const sameFolder = (a: string, b: string): boolean => process.platform === "win32" || process.platform === "darwin" ? a.toLowerCase() === b.toLowerCase() : a === b;
   if (!copies.some((copy) => sameFolder(copy.path, target))) return { ok: false, error: "That folder is not an isolated run copy of this repository." };
   const removed = await git([...GIT_CONFIG, "worktree", "remove", ...(force ? ["--force"] : []), target], { cwd: root, timeoutMs: CHECKOUT_MS });
   if (removed.code !== 0) return { ok: false, error: firstLine(removed.stderr) || "git could not remove the copy." };

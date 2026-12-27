@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { onMessage, post, readUiState, writeUiState } from "@/lib/bridge";
 import { renderMermaid, type DiagramTheme } from "@/lib/mermaid";
+import { shortcutLabel } from "@/lib/shortcut";
 import { cn } from "@/lib/utils";
 import { describeMermaid, diagramDisplayTitle, diagramFileStem } from "../../../../shared/mermaid-source";
 import {
@@ -299,7 +300,7 @@ const SourcePanel = memo(function SourcePanel({ value, edited, error, width, onC
 
 const SHORTCUTS: Array<[string, string]> = [
   ["Scroll", "Zoom around the pointer"],
-  ["Pinch · Ctrl+Scroll", "Zoom (trackpad)"],
+  [`Pinch · ${shortcutLabel("Mod+Scroll")}`, "Zoom (trackpad)"],
   ["Two-finger scroll", "Pan (trackpad)"],
   ["Drag", "Pan"],
   ["Double-click", "Zoom in · Shift to zoom out"],
@@ -672,7 +673,7 @@ export function DiagramApp() {
           {state.file ? (
             <ToolButton
               label={edited ? `Save your changes to ${state.file.name}` : `${state.file.name} is up to date`}
-              shortcut="Ctrl+S"
+              shortcut={shortcutLabel("Mod+S")}
               disabled={!edited}
               onClick={saveToFile}
             >

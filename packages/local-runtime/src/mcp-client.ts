@@ -21,6 +21,7 @@
  * matters. */
 
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
+import { killProcessTree, OWN_PROCESS_GROUP } from "./kill-tree.js";
 import type { McpServer } from "./types.js";
 import { planSpawn } from "./security.js";
 import {
@@ -434,6 +435,7 @@ class StdioConnection implements McpConnection {
 
     const child = spawn(plan.command, plan.args, {
       stdio: ["pipe", "pipe", "pipe"],
+      ...OWN_PROCESS_GROUP,
       shell: plan.shell,
       cwd: this._server.cwd,
       // Inherit the ambient environment so servers find node/python and the user's PATH,
@@ -495,18 +497,10 @@ class StdioConnection implements McpConnection {
     this._child = undefined;
     if (!child) return;
     try { child.stdin.end(); } catch { /* already gone */ }
-    // On Windows a shim-launched server (npx, uvx, …) runs under cmd.exe (see planSpawn), and
-    // killing only that wrapper orphans the real server whenever it does not exit on stdin EOF
-    // — one more stray process per idle close or settings change. Close the whole tree, as the
-    // shell runner does.
-    if (process.platform === "win32" && child.pid) {
-      try {
-        const killer = spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true, stdio: "ignore" });
-        killer.on("error", () => { try { child.kill(); } catch { /* already gone */ } });
-        return;
-      } catch { /* fall back to killing the direct child */ }
-    }
-    try { child.kill(); } catch { /* already gone */ }
+    // A server started through npx, uvx or a shim runs behind a wrapper, and killing only that
+    // orphans the real server whenever it does not exit on stdin EOF — one more stray process per
+    // idle close or settings change. Close the whole tree, as the shell runner does.
+    killProcessTree(child, process.platform === "win32");
   }
 
   private async _request(method: string, params: unknown, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {

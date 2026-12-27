@@ -27,6 +27,14 @@ describe("finding Codex", () => {
     expect(system.shellPath).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "C:\\Users\\a\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe", "C:\\Users\\a\\AppData\\Local\\Microsoft\\WinGet\\Links\\codex.exe",
+    "C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex\\bin\\codex.js", "D:\\tools\\codex.exe",
+  ])("finds %s on Windows when it was installed after the editor started", async (file) => {
+    const system = mac([], { platform: "win32", home: "C:\\Users\\a", env: { Path: "C:\\Windows" }, isExecutable: (at) => at === file, shellPath: () => Promise.resolve("C:\\Windows;D:\\tools") });
+    expect((await locateCodex({}, system))?.executable).toBe(file);
+  });
+
   it("prefers the extension's copy, then the PATH, then the usual places", async () => {
     const files = ["/ext/codex", "/custom/codex", "/opt/homebrew/bin/codex"];
     const env = { PATH: "/usr/bin:relative:/custom" };
@@ -70,9 +78,7 @@ describe("finding Codex", () => {
     const windows = (files: string[]) => mac(files, { platform: "win32", arch: "x64", env: { Path: "D:\\bin;C:\\npm" } });
     expect(await locateCodex({}, windows([launcher, "D:/bin/codex.exe"]))).toEqual({ executable: launcher.replaceAll("/", "\\") });
     expect(await locateCodex({}, windows(["D:/bin/codex.exe"]))).toEqual({ executable: "D:\\bin\\codex.exe" });
-    const none = windows([]);
-    expect(await locateCodex({}, none)).toBeUndefined();
-    expect(none.shellPath).not.toHaveBeenCalled();
+    expect(await locateCodex({}, windows([]))).toBeUndefined();
   });
 
   it("reads the PATH from among what the shell's startup files print", () => {

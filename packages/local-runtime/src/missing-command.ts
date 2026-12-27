@@ -71,7 +71,7 @@ const PYTHON_TOOLCHAIN: ToolSpec = {
   summary: "Python interpreter and its bundled package installer (python, pip)",
   docsUrl: "https://www.python.org/downloads/",
   provides: ["python", "python3", "py", "pip", "pip3"],
-  win32: [{ manager: "winget", command: "winget install Python.Python.3.12" }],
+  win32: [{ manager: "winget", command: "winget install Python.Python.3.14" }],
   darwin: [{ manager: "brew", command: "brew install python" }],
   linux: [
     { manager: "apt", command: "sudo apt-get install -y python3 python3-pip" },
@@ -142,7 +142,8 @@ const TOOLS: Record<string, ToolSpec> = {
     docsUrl: "https://rustup.rs",
     provides: ["cargo", "rustc", "rustup"],
     win32: [{ manager: "winget", command: "winget install Rustlang.Rustup" }],
-    darwin: [{ manager: "brew", command: "brew install rustup-init" }],
+    // Homebrew's rustup keeps cargo off the PATH, so the official installer is used, as on Linux.
+    darwin: [{ manager: "script", command: "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" }],
     linux: [{ manager: "script", command: "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" }],
   },
   go: {
@@ -156,7 +157,7 @@ const TOOLS: Record<string, ToolSpec> = {
     summary: "Docker container runtime",
     docsUrl: "https://docs.docker.com/get-docker/",
     win32: [{ manager: "winget", command: "winget install Docker.DockerDesktop" }],
-    darwin: [{ manager: "brew", command: "brew install --cask docker" }],
+    darwin: [{ manager: "brew", command: "brew install --cask docker-desktop" }],
     linux: [{ manager: "script", command: "curl -fsSL https://get.docker.com | sh" }],
   },
   gh: {
@@ -176,22 +177,23 @@ const TOOLS: Record<string, ToolSpec> = {
   make: {
     summary: "GNU Make build tool",
     docsUrl: "https://www.gnu.org/software/make/",
-    win32: [{ manager: "winget", command: "winget install GnuWin32.Make" }],
-    darwin: [{ manager: "brew", command: "brew install make" }],
+    win32: [{ manager: "winget", command: "winget install ezwinports.make" }],
+    // Homebrew installs GNU Make as `gmake`; Apple's tools are what provide `make`.
+    darwin: [{ manager: "xcode-select", command: "xcode-select --install" }],
     linux: [{ manager: "apt", command: "sudo apt-get install -y build-essential" }],
   },
   java: {
     summary: "Java Development Kit",
     docsUrl: "https://adoptium.net/temurin/releases/",
     win32: [{ manager: "winget", command: "winget install EclipseAdoptium.Temurin.21.JDK" }],
-    darwin: [{ manager: "brew", command: "brew install --cask temurin" }],
+    darwin: [{ manager: "brew", command: "brew install --cask temurin@21" }],
     linux: [{ manager: "apt", command: "sudo apt-get install -y default-jdk" }],
   },
   dotnet: {
     summary: ".NET SDK",
     docsUrl: "https://dotnet.microsoft.com/download",
-    win32: [{ manager: "winget", command: "winget install Microsoft.DotNet.SDK.8" }],
-    darwin: [{ manager: "brew", command: "brew install --cask dotnet-sdk" }],
+    win32: [{ manager: "winget", command: "winget install Microsoft.DotNet.SDK.10" }],
+    darwin: [{ manager: "brew", command: "brew install --cask dotnet-sdk@10" }],
     linux: [{ manager: "apt", command: "sudo apt-get install -y dotnet-sdk-8.0" }],
   },
 };

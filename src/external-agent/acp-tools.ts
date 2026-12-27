@@ -63,7 +63,7 @@ export function changedFiles(call: AcpToolCall, workspaceRoot: string): string[]
   const files = new Map<string, string>();
   for (const target of filePaths(call)) {
     const file = absolutePath(target, workspaceRoot);
-    const key = process.platform === "win32" ? file.toLowerCase() : file;
+    const key = process.platform === "win32" || process.platform === "darwin" ? file.toLowerCase() : file;
     if (!files.has(key)) files.set(key, file);
   }
   return [...files.values()];

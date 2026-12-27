@@ -13,14 +13,15 @@
    - the image is too large, in bytes (a ~5 MB base64 ceiling) or in pixels (8000 px on a side,
      which a full-page screenshot passes easily).
 
-  Decoding is portable on purpose: Jimp for the common formats, WASM libwebp and libheif for WebP
-  and HEIC/HEIF, and macOS ImageIO only as a last resort. Before this, WebP and AVIF decoded on
+  Decoding is portable on purpose: Jimp for the common formats, WASM libwebp, libavif and libheif for
+  WebP, AVIF and HEIC/HEIF, and macOS ImageIO only as a last resort. Before this, WebP and AVIF decoded on
   macOS (through `sips`) and failed on Windows, so the same attachment worked for one user and not
   another.
 */
 import { transcodeImageWithMacSips } from "./macos-image.js";
 import { decodeHeicImage } from "./heic-image.js";
 import { decodeWebpImage } from "./webp-image.js";
+import { decodeAvifImage } from "./avif-image.js";
 
 /** What Anthropic, OpenAI, Bedrock and OpenRouter vision inputs all accept. */
 export const VISION_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -104,7 +105,7 @@ export function probeImageDimensions(bytes: Buffer): { width: number; height: nu
 
 type JimpImage = Awaited<ReturnType<(typeof import("jimp"))["Jimp"]["read"]>>;
 
-/** Decode through Jimp first, then WASM libwebp and libheif (both portable), then macOS ImageIO
+/** Decode through Jimp first, then WASM libwebp, libavif and libheif, then macOS ImageIO
  *  for whatever all of those decline. `sourcePath` is only needed for that last step. */
 export async function decodeImage(bytes: Buffer, sourcePath?: string): Promise<JimpImage> {
   const declared = probeImageDimensions(bytes);
@@ -117,6 +118,8 @@ export async function decodeImage(bytes: Buffer, sourcePath?: string): Promise<J
   } catch (decodeError) {
     const webp = await decodeWebpImage(bytes);
     if (webp) return Jimp.fromBitmap(webp) as JimpImage;
+    const avif = await decodeAvifImage(bytes);
+    if (avif) return Jimp.fromBitmap(avif) as JimpImage;
     const heic = await decodeHeicImage(bytes);
     if (heic) return Jimp.fromBitmap(heic) as JimpImage;
     const converted = sourcePath ? await transcodeImageWithMacSips(sourcePath) : null;

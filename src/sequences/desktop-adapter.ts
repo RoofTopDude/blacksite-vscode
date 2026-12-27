@@ -36,6 +36,16 @@ export interface DesktopCaptureAdapter {
   capture(request: DesktopCaptureRequest, signal?: AbortSignal): Promise<DesktopCaptureResult>;
 }
 
+/** What one operating system has to provide: a list of its windows, and a picture of one of them. */
+export interface DesktopCaptureBackend {
+  listWindows(signal?: AbortSignal): Promise<DesktopWindowCandidate[]>;
+  /** Writes a PNG of the one window that belongs to `target`, and throws when there is none or several. */
+  captureWindow(target: DesktopTargetIdentity, output: string, signal?: AbortSignal): Promise<void>;
+}
+
+/** macOS shows windows only to apps the user allows. The message says how to allow this one. */
+export class DesktopPermissionError extends Error {}
+
 /** Reserved interface only. No implementation is shipped in this increment. */
 export interface FutureDesktopInputAdapter {
   readonly supported: false;

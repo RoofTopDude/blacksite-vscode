@@ -3,7 +3,31 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 2.4.0
+
+Stable release. New: presentations, clips from longer videos, Google Gemini, scenes that look filmed,
+and a more accurate Codebase Map. Blacksite also now does the same things on a Mac as on Windows.
+
+### Mac and Windows
+
+- **Approve a window for capture on a Mac.** **Approve External Application for Read-Only Capture** was
+  for Windows only. macOS asks you to allow screen recording for VS Code the first time.
+- **The same command now works on Windows.** Its list of windows was always empty.
+- **Stopping a command on a Mac stops everything it started.** A dev server started through npm or a
+  shell script could keep running, and hold its port, after you stopped it. The same goes for MCP servers.
+- **AVIF pictures can be attached on Windows**, not only on a Mac.
+- **Shortcuts are shown for the keyboard you have**: ⌘ on a Mac, Ctrl on Windows. Some hints showed the
+  other one. The agent's browser presses the right one too.
+- **Project setup:**
+  - Programs you just installed are found without restarting VS Code. On Windows they were reported as
+    still missing.
+  - A step can use what the step before it installed, such as Homebrew on a new Mac or uv on Windows.
+  - Node.js on Windows and .NET on a Mac are installed in the version your projects ask for, not the newest.
+  - Visual Studio's C++ compiler and pyenv for Windows are recognised. On a Mac without Apple's command
+    line tools, looking for Python no longer opens Apple's install dialog.
+  - The suggested commands for installing Rust, Make and Docker are ones that work today.
+- **Codex installed while VS Code is open is found on Windows** without a restart, as on a Mac.
+- File patterns ignore upper and lower case on a Mac, as they do on Windows.
 
 ### Added
 
@@ -117,7 +141,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
   on it, its most depended-on files and its notes.
 - **Notes on folders.** A note on a folder applies to every file in it. You can now add notes from the
   Map's inspector.
-- The Map's engine is available as open-source packages, with an MCP server and a `blacksite-map` CLI.
+- The Map's engine is open source (Apache-2.0), in this repository's `packages` folder, with an MCP
+  server and a `blacksite-map` CLI.
 
 ## 2.2.1
 

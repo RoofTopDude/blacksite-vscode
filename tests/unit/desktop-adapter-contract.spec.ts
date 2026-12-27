@@ -1,7 +1,7 @@
 /**
  * The desktop adapter contract.
  *
- * Capture (Windows, via WindowsDesktopCaptureService — see windows-desktop-capture.spec.ts) is a
+ * Capture (Windows and macOS, via DesktopCaptureService — see windows-desktop-capture.spec.ts) is a
  * real, wired implementation. Input automation (FutureDesktopInputAdapter) is not: it's a reserved
  * interface only. The value shipped here is the *authorization* decision, which is the part that
  * must not be improvised later alongside a native input dependency. These tests pin the two rules

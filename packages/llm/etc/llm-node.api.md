@@ -134,6 +134,9 @@ export const DEFAULT_CHATGPT_OPTIONS: ChatGptOptions;
 export function locateCodex(options?: CodexLocateOptions, system?: CodexLocateSystem): Promise<CodexLaunch | undefined>;
 
 // @public
+export function readTerminalPath(): Promise<string | undefined>;
+
+// @public
 export type ReasoningSummaryMode = "auto" | "concise" | "detailed" | "none";
 
 // Warning: (ae-forgotten-export) The symbol "BedrockCredentials" needs to be exported by the entry point index.d.ts

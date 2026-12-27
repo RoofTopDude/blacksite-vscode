@@ -1,3 +1,4 @@
+import { spawnSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -259,6 +260,18 @@ describe("recipes refuse anything that could escape the script", () => {
   });
 });
 
+describe("a system install", () => {
+  const packages = (toolchain: "Node" | ".NET", version: string) => (["win32", "darwin"] as const).map((platform) => {
+    const command = systemInstall(toolchain, version, { platform, managers: ["winget", "brew"] })!.commands[0]!;
+    return command.kind === "run" ? command.argv.find((arg) => /^(OpenJS|Microsoft|node@|dotnet-sdk)/.test(arg)) : undefined;
+  });
+
+  it("gets the version the projects ask for on both systems, not whatever is newest", () => {
+    expect(packages("Node", "22")).toEqual(["OpenJS.NodeJS.22", "node@22"]);
+    expect(packages(".NET", "8")).toEqual(["Microsoft.DotNet.SDK.8", "dotnet-sdk@8"]);
+  });
+});
+
 describe("the setup script", () => {
   const steps: InstallStep[] = [
     { id: "s1", phase: "system", title: "Install Go", target: "Homebrew", commands: [{ kind: "run", argv: ["brew", "install", "go"] }], elevation: "none", undo: "brew uninstall go", critical: true },
@@ -284,6 +297,25 @@ describe("the setup script", () => {
     expect(buildInstallScript(steps, { platform: "win32", resultPath: "C:/r.json", cacheDir: "C:/c" })).toContain(`'${venv.replace(/'/g, "''")}'`);
     expect(buildInstallScript(steps, { platform: "linux", resultPath: "/r.json", cacheDir: "/c" })).toContain(`'${venv.replace(/'/g, "'\\''")}'`);
   });
+
+  it("lets a step use what an earlier one installed", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blacksite-script-"));
+    try {
+      const platform = process.platform === "win32" ? "win32" : "linux";
+      // cargo's folder is on the PATH of a new terminal, not of the one that ran the installer.
+      const made: InstallStep = { ...steps[0]!, id: "made", commands: [{ kind: "shell", script: platform === "win32" ? "Write-Host made" : 'mkdir -p "$HOME/.cargo/bin" && printf \'#!/bin/sh\\nexit 0\\n\' > "$HOME/.cargo/bin/bs-new-tool" && chmod +x "$HOME/.cargo/bin/bs-new-tool"' }] };
+      const uses: InstallStep = { ...steps[0]!, id: "uses", commands: [{ kind: "run", argv: platform === "win32" ? ["where.exe", "cmd.exe"] : ["bs-new-tool"] }] };
+      const resultPath = path.join(dir, "result.json");
+      const script = path.join(dir, platform === "win32" ? "setup.ps1" : "setup.sh");
+      fs.writeFileSync(script, buildInstallScript([made, uses], { platform, resultPath, cacheDir: path.join(dir, "cache") }));
+      // The prompt cannot be answered without a terminal on Windows, so there it starts past it.
+      if (platform === "win32") fs.writeFileSync(script, fs.readFileSync(script, "utf8").replace(/\$answer = Read-Host[^\r\n]*/, "$answer = 'Y'").replace(/Read-Host 'Press Enter to close' \| Out-Null/g, ""));
+      const ran = platform === "win32"
+        ? spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { encoding: "utf8" })
+        : spawnSync("/bin/bash", [script], { encoding: "utf8", input: "Y\n\n", env: { PATH: "/usr/bin:/bin", HOME: dir } });
+      expect(parseInstallResult(fs.readFileSync(resultPath, "utf8"))?.steps, ran.stdout + ran.stderr).toMatchObject([{ id: "made", exitCode: 0 }, { id: "uses", exitCode: 0 }]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }, 30_000);
 
   it("reads the result file, including PowerShell's byte-order mark", () => {
     expect(parseInstallResult('\uFEFF{"declined":false,"finished":true,"steps":[{"id":"s1","exitCode":0}]}')).toEqual({ declined: false, finished: true, steps: [{ id: "s1", exitCode: 0 }] });

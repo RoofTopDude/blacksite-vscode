@@ -1,4 +1,5 @@
 import { spawn } from "child_process";
+import { killProcessTree, OWN_PROCESS_GROUP } from "./kill-tree.js";
 import { buildSanitizedProcessEnv } from "./process-env.js";
 import type { SpawnPlan } from "./security.js";
 
@@ -71,7 +72,7 @@ export function runShellCommand(
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(plan.command, plan.args, {
-        cwd, env, shell: plan.shell, windowsHide: true,
+        cwd, env, shell: plan.shell, windowsHide: true, ...OWN_PROCESS_GROUP,
         // Stdin explicitly closed: nothing ever supplies input, and leaving it open as an
         // unclosed pipe risks a command that waits on stdin EOF hanging until the timeout.
         stdio: ["ignore", "pipe", "pipe"],
@@ -83,33 +84,14 @@ export function runShellCommand(
       return;
     }
 
-    const killChild = (force: boolean) => {
-      // On Windows every command is routed through cmd.exe (see planSpawn). Killing only
-      // that wrapper leaves the real command running and the stdio pipes open, so the tool
-      // promise does not settle until the orphan exits naturally. taskkill /T closes the
-      // complete wrapper tree and makes cancellation/timeout prompt and deterministic.
-      if (process.platform === "win32" && child.pid) {
-        try {
-          const killer = spawn(
-            "taskkill",
-            ["/pid", String(child.pid), "/t", ...(force ? ["/f"] : [])],
-            { windowsHide: true, stdio: "ignore" },
-          );
-          killer.on("error", () => {
-            try { child.kill(force ? "SIGKILL" : undefined); } catch { /* best effort */ }
-          });
-          return;
-        } catch { /* fall through to ChildProcess.kill */ }
-      }
-      try { child.kill(force ? "SIGKILL" : undefined); } catch { /* best effort */ }
-    };
     const terminate = () => {
-      killChild(process.platform === "win32");
+      // Windows has no polite signal that reaches a console tree, so it is forced at once.
+      killProcessTree(child, process.platform === "win32");
       // Escalate to SIGKILL if the process ignores the polite signal, mirroring
       // ProcessManager.kill's escalation for long-running background processes.
       killTimer = setTimeout(() => {
         if (settled) return;
-        killChild(true);
+        killProcessTree(child, true);
       }, 1500);
     };
 

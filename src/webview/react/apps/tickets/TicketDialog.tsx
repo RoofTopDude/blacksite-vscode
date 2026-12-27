@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { post } from "@/lib/bridge";
+import { shortcutLabel } from "@/lib/shortcut";
 import { useDraft } from "@/lib/use-draft";
 import {
   TicketForm, draftToPayload, emptyDraft, draftFromTicket, type TicketDraft,
@@ -104,7 +105,7 @@ export function TicketDialog({ mode, ticket, plans, defaults, compact, draftKey,
         <footer className="ticket-modal-foot">
           <span className="ticket-modal-hint">
             {canCommit
-              ? <><kbd>⌘</kbd><kbd>↵</kbd> to {mode === "edit" ? "save" : "file"}</>
+              ? <><kbd>{shortcutLabel("Mod+Enter")}</kbd> to {mode === "edit" ? "save" : "file"}</>
               : "A title is all it takes to file one."}
           </span>
           <span className="flex-1" />
@@ -161,7 +162,7 @@ export function QuickFile({ status, onExpand }: {
       <button
         type="button"
         className="quick-file-more"
-        title="Open the full form (⌘↵)"
+        title={`Open the full form (${shortcutLabel("Mod+Enter")})`}
         onClick={() => { onExpand({ title: title.trim(), ...(status ? { status } : {}) }); setTitle(""); }}
       >
         More…

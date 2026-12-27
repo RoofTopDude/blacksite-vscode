@@ -82,7 +82,9 @@ import { SequenceService } from "./sequences/sequence-service.js";
 import { RunProvider } from "./run-provider.js";
 import { RunTheaterPanel } from "./run-theater-panel.js";
 import { RunFocusCoordinator } from "./runs/run-focus-coordinator.js";
-import { WindowsDesktopCaptureService } from "./sequences/windows-desktop-capture.js";
+import { DesktopPermissionError, type DesktopWindowCandidate } from "./sequences/desktop-adapter.js";
+import { DesktopCaptureService } from "./sequences/desktop-capture.js";
+import { SCREEN_RECORDING_SETTINGS } from "./sequences/mac-desktop-capture.js";
 import { DeckViewer } from "./deck/viewer.js";
 import { DiagramViewer, MermaidCodeLensProvider } from "./diagrams/diagram-viewer.js";
 import { extendMarkdownItWithMermaid } from "./diagrams/markdown-preview-mermaid.js";
@@ -261,7 +263,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
 
   const chromium = new ChromiumRunner();
   const runFocus = new RunFocusCoordinator();
-  const desktopCapture = new WindowsDesktopCaptureService(context.workspaceState, workspaceRoot);
+  const desktopCapture = new DesktopCaptureService(context.workspaceState, workspaceRoot);
   let runStore: RunStore | undefined;
   let sequences: SequenceService | undefined;
   try {
@@ -480,10 +482,18 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   context.subscriptions.push(hooksPanel, vscode.commands.registerCommand("blacksite.manageHooks", () => hooksPanel.open()));
   context.subscriptions.push(vscode.commands.registerCommand("blacksite.runs.authorizeExternalApplication", async () => {
     if (!desktopCapture.available()) {
-      void vscode.window.showInformationMessage("External application capture is currently available on Windows only.");
+      void vscode.window.showInformationMessage("External application capture is available on Windows and macOS only.");
       return;
     }
-    const candidates = await desktopCapture.enumerateForUser();
+    let candidates: DesktopWindowCandidate[];
+    try {
+      candidates = await desktopCapture.enumerateForUser();
+    } catch (error) {
+      const settings = error instanceof DesktopPermissionError ? ["Open System Settings"] : [];
+      const choice = await vscode.window.showErrorMessage(`Blacksite: ${error instanceof Error ? error.message : String(error)}`, ...settings);
+      if (choice) await vscode.env.openExternal(vscode.Uri.parse(SCREEN_RECORDING_SETTINGS));
+      return;
+    }
     const selected = await vscode.window.showQuickPick(candidates.map((candidate) => ({
       label: candidate.title,
       description: path.basename(candidate.executablePath),

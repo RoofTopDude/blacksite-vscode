@@ -334,7 +334,7 @@ All available from the command palette under the **Blacksite** category.
 | Command | What it does |
 | --- | --- |
 | **Open Execution Runs** | Focus Run Explorer for retained timelines, evidence, and comparisons |
-| **Approve External Application for Read-Only Capture** | Authorize an external app window for read-only browser evidence capture |
+| **Approve External Application for Read-Only Capture** | Authorize one window of another application, on Windows or macOS, for read-only capture. macOS first asks you to allow screen recording for VS Code |
 
 ### Tickets
 

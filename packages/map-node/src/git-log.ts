@@ -10,12 +10,12 @@ import { parseGitCommits, parseGitLog, type GitFileStat, type GitHistory } from 
 
 export { parseGitCommits, parseGitLog, type GitFileStat, type GitHistory } from "@blacksite-agent/map-core";
 
-/** Windows path comparison is case-insensitive and git may hand back a
+/** Windows and macOS compare paths case-insensitively, and git may hand back a
     different-cased drive letter than vscode; normalize both sides identically
     before matching git paths to map node absolute paths. */
 export function normalizeAbsPath(p: string): string {
   const forward = p.replace(/\\/g, "/");
-  return process.platform === "win32" ? forward.toLowerCase() : forward;
+  return process.platform === "win32" || process.platform === "darwin" ? forward.toLowerCase() : forward;
 }
 
 function runGit(cwd: string, args: string[], timeoutMs: number): Promise<string | null> {

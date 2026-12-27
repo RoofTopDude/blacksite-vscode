@@ -194,14 +194,16 @@ function copyPdfWorker() {
   );
 }
 
-// The WebP decoder's glue is bundled, but emscripten would locate its .wasm through
+// The WebP and AVIF decoders' glue is bundled, but emscripten would locate its .wasm through
 // import.meta.url, which means nothing in this CJS output. src/webp-image.ts compiles the binary
 // from out/ itself and hands it to the decoder, so stage it next to extension.js.
-function copyWebpDecoder() {
-  cpSync(
-    resolve(__dirname, "node_modules/@jsquash/webp/codec/dec/webp_dec.wasm"),
-    resolve(__dirname, "out/webp_dec.wasm"),
-  );
+function copyImageDecoders() {
+  for (const format of ["webp", "avif"]) {
+    cpSync(
+      resolve(__dirname, `node_modules/@jsquash/${format}/codec/dec/${format}_dec.wasm`),
+      resolve(__dirname, `out/${format}_dec.wasm`),
+    );
+  }
 }
 
 if (watchMode) {
@@ -220,7 +222,7 @@ if (watchMode) {
   copyMarkdownPreviewAssets();
   copyBundledSkills();
   copyPdfWorker();
-  copyWebpDecoder();
+  copyImageDecoders();
   console.log("Watching for changes...");
 } else {
   await esbuild.build(buildOptions);
@@ -233,5 +235,5 @@ if (watchMode) {
   copyMarkdownPreviewAssets();
   copyBundledSkills();
   copyPdfWorker();
-  copyWebpDecoder();
+  copyImageDecoders();
 }

@@ -560,14 +560,14 @@ export class ReferenceToolService {
 
     let img;
     try {
-      // Same portable chain the attachment path uses: Jimp, then WASM libwebp and libheif, then
+      // Same portable chain the attachment path uses: Jimp, then WASM libwebp, libavif and libheif, then
       // macOS ImageIO for whatever those decline — so a WebP or HEIC crops on Windows too.
       img = await decodeImage(await fs.promises.readFile(attachment.path), attachment.path);
     } catch (err) {
       const detail = err instanceof Error && err.message ? ` (${err.message})` : "";
       return {
         ok: false,
-        error: `'${attachment.name}' could not be read as an image${detail}. Supported on every platform: PNG, JPEG, GIF, BMP, TIFF, WebP, HEIC and HEIF; AVIF is converted on macOS only.`
+        error: `'${attachment.name}' could not be read as an image${detail}. Supported on every platform: PNG, JPEG, GIF, BMP, TIFF, WebP, AVIF, HEIC and HEIF.`
           + (extensionOf(attachment.name) === "svg" ? " SVG is markup — read it with reference_read." : ""),
       };
     }

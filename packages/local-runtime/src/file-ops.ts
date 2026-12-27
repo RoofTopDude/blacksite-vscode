@@ -730,7 +730,7 @@ function globToRegex(glob: string): RegExp {
     } else if ("^$+.(){}|\\".includes(c)) re += "\\" + c;
     else re += c;
   }
-  return new RegExp("^" + re + "$", process.platform === "win32" ? "i" : "");
+  return new RegExp("^" + re + "$", process.platform === "win32" || process.platform === "darwin" ? "i" : "");
 }
 
 /** True when `include` looks like a glob rather than a plain substring. Lets file_search accept

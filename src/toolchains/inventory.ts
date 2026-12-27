@@ -126,7 +126,7 @@ function sidePythonInstalls(): Array<{ path: string; source: string }> {
       }
     } catch { /* not present */ }
   };
-  add(path.join(home, ".pyenv", "versions"), "pyenv");
+  add(process.platform === "win32" ? path.join(home, ".pyenv", "pyenv-win", "versions") : path.join(home, ".pyenv", "versions"), "pyenv");
   if (process.platform === "darwin") {
     for (const prefix of ["/opt/homebrew/opt", "/usr/local/opt"]) {
       try {
@@ -154,6 +154,28 @@ async function pyLauncherInstalls(env: NodeJS.ProcessEnv): Promise<Array<{ path:
     .map((match) => ({ version: match[1], path: match[2]!.trim() }));
 }
 
+/** Visual Studio's C++ compiler, which its installer never puts on the PATH: vswhere, installed with
+ *  it, says where it is. */
+async function visualStudioInstalls(env: NodeJS.ProcessEnv): Promise<ToolchainInstall[]> {
+  if (process.platform !== "win32") return [];
+  const vswhere = path.join(env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Microsoft Visual Studio", "Installer", "vswhere.exe");
+  if (!fs.existsSync(vswhere)) return [];
+  const output = await run(vswhere, ["-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath", "-utf8"], env);
+  return (output ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).flatMap((root): ToolchainInstall[] => {
+    try {
+      const version = fs.readFileSync(path.join(root, "VC", "Auxiliary", "Build", "Microsoft.VCToolsVersion.default.txt"), "utf8").trim();
+      const compiler = path.join(root, "VC", "Tools", "MSVC", version, "bin", "Hostx64", "x64", "cl.exe");
+      return fs.existsSync(compiler) ? [{ toolchain: "C/C++", command: "cl", path: compiler, version, source: "Visual Studio" }] : [];
+    } catch { return []; }
+  });
+}
+
+/** Whether /usr/bin/python3 and clang are real. Without Apple's command line tools they are
+ *  placeholders, and running one opens a dialog offering to install the tools. */
+async function appleToolsInstalled(env: NodeJS.ProcessEnv): Promise<boolean> {
+  return process.platform !== "darwin" || await run("/usr/bin/xcode-select", ["-p"], env) !== undefined;
+}
+
 function parseVersion(output: string, pattern: RegExp): string | undefined {
   const match = pattern.exec(output);
   return match ? match.slice(1).find(Boolean) : undefined;
@@ -166,18 +188,20 @@ export async function probeMachine(env: NodeJS.ProcessEnv = buildSanitizedProces
   const unique = (file: string): boolean => {
     let real = file;
     try { real = fs.realpathSync.native(file); } catch { /* keep as is */ }
-    const key = process.platform === "win32" ? real.toLowerCase() : real;
+    const key = process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real;
     if (seenReal.has(key)) return false;
     seenReal.add(key);
     return true;
   };
 
   const tasks: Array<Promise<ToolchainInstall | undefined>> = [];
+  const appleTools = await appleToolsInstalled(env);
   for (const probe of PROBES) {
     for (const command of probe.commands) {
       for (const file of whichAll(command, env)) {
         // Windows' Store aliases for Python only offer to install one; they are not installs.
         if (process.platform === "win32" && /[\\/]WindowsApps[\\/]/i.test(file) && probe.toolchain === "Python") continue;
+        if (!appleTools && file.startsWith("/usr/bin/") && (probe.toolchain === "Python" || probe.toolchain === "C/C++")) continue;
         if (!unique(file)) continue;
         tasks.push(run(file, probe.args, env).then((output) => output === undefined ? undefined : {
           toolchain: probe.toolchain, command, path: file, version: parseVersion(output, probe.version), source: "PATH",
@@ -192,6 +216,7 @@ export async function probeMachine(env: NodeJS.ProcessEnv = buildSanitizedProces
       toolchain: "Python", command: side.path, path: side.path, version: parseVersion(output, python.version), source: side.source,
     }));
   }
+  const visualStudio = visualStudioInstalls(env);
   const launched = pyLauncherInstalls(env).then((installs) => installs
     .filter((install) => unique(install.path))
     .map((install): ToolchainInstall => ({ toolchain: "Python", command: "py", path: install.path, version: install.version, source: "py launcher" })));
@@ -199,6 +224,7 @@ export async function probeMachine(env: NodeJS.ProcessEnv = buildSanitizedProces
   const installs = [
     ...(await Promise.all(tasks)).filter((install): install is ToolchainInstall => !!install),
     ...await launched,
+    ...await visualStudio,
   ];
   const managers = MANAGERS.filter((name) => whichAll(name, env).length > 0);
   const present = new Set(installs.map((install) => install.toolchain));

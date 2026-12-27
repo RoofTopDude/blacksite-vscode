@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { post } from "@/lib/bridge";
+import { shortcutLabel } from "@/lib/shortcut";
 import { WORKSPACE_ICONS } from "@/components/workspace-icons";
 import { OPEN_LAUNCHER_EVENT } from "@/components/WorkspaceBar";
 import { StarterPrompts, type StarterPrompt } from "./StarterPrompts";
@@ -43,7 +44,7 @@ export function Welcome({ onStarter, entrance }: { onStarter: (prompt: StarterPr
         <span><kbd>@</kbd> attach a file</span>
         <span><kbd>/</kbd> commands</span>
         <span><kbd>↑</kbd> recall</span>
-        <span><kbd>Ctrl+Shift+E</kbd> explain a selection</span>
+        <span><kbd>{shortcutLabel("Mod+Shift+E")}</kbd> explain a selection</span>
       </div>
     </div>
   );

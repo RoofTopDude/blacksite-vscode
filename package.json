@@ -3,7 +3,7 @@
   "publisher": "blacksite",
   "displayName": "Blacksite",
   "description": "AI coding assistant with deep workspace integration",
-  "version": "2.4.0-local.1",
+  "version": "2.4.0",
   "icon": "media/extension-icon.png",
   "repository": {
     "type": "git",
@@ -1449,6 +1449,7 @@
     "eval:live": "npm run build && node tests/integration/eval/run.mjs"
   },
   "dependencies": {
+    "@jsquash/avif": "^2.1.1",
     "@jsquash/webp": "^1.5.0",
     "class-variance-authority": "^0.7.1",
     "d3-force": "^3.0.0",
