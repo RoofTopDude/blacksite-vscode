@@ -39,6 +39,13 @@ describe("describeRunProblem", () => {
       .toMatchObject({ kind: "usage_limit", detail: "You've hit your usage limit. Try again in 3 hours." });
   });
 
+  it.each([
+    ["Codex was not found on this computer. Install the Codex CLI.", "Codex is not installed"],
+    ["Codex could not start (/opt/homebrew/bin/codex): env: node: No such file or directory", "Codex could not start"],
+  ])("sends a ChatGPT plan without a working Codex to its setup: %s", (message, title) => {
+    expect(describeRunProblem(message, { provider: "openai", model: "gpt-x", subscription: true })).toMatchObject({ kind: "credentials", title, actions: ["set_up"] });
+  });
+
   it("keeps an unknown failure's own words and adds no second copy of them", () => {
     const problem = describeRunProblem("Blocked by a hook: no commits on Fridays");
     expect(problem).toEqual({ kind: "unknown", title: "The run stopped", detail: "Blocked by a hook: no commits on Fridays", actions: ["continue"] });

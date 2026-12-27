@@ -53,7 +53,7 @@ are under **Details**, and status chips are under **Current configuration**.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `blacksite.provider` | `anthropic` | The active provider (`anthropic`, `openrouter`, `openai`, `bedrock`), mirrored from the sidebar Settings. A user-level value seeds a new install |
-| `blacksite.chatgpt.codexPath` | (empty) | Absolute path to the Codex executable for ChatGPT subscription sign-in. Blank uses the Codex VS Code extension or `codex` on PATH. Reload the window after changing |
+| `blacksite.chatgpt.codexPath` | (empty) | Absolute path to the Codex executable for ChatGPT subscription sign-in. Blank finds the Codex VS Code extension, the Codex CLI or the ChatGPT desktop app. Used the next time Codex starts; reload the window if it is already connected |
 | `blacksite.chatgpt.reasoningSummary` | `detailed` | How much of the model's reasoning ChatGPT summarizes in the chat: `auto`, `concise`, `detailed` or `none`. ChatGPT sends no reasoning unless asked, and some models return none even when asked. Applies to the next request |
 | `blacksite.chatgpt.verbosity` | `medium` | How long ChatGPT's answers run: `low`, `medium`, `high`, or `default` to leave the model's own setting (low for every ChatGPT model). Applies to the next turn |
 | `blacksite.chatgpt.reuseConversation` | `true` | Keep one ChatGPT conversation open across the agent's steps instead of starting a new one for every model call. Blacksite starts a fresh one whenever its transcript and ChatGPT's would disagree |

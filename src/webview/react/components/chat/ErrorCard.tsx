@@ -8,6 +8,7 @@ function actionFor(action: RunProblemAction, resumable: boolean): { label: strin
   switch (action) {
     case "api_key": return { label: "Update key", run: () => actions.openSettingsSection("model") };
     case "sign_in": return { label: "Sign in", run: () => actions.openSettingsSection("model") };
+    case "set_up": return { label: "Set up", run: () => actions.openSettingsSection("model") };
     case "model": return { label: "Change model", run: () => actions.openSettingsSection("model") };
     case "spend_limit": return { label: "Change limit", run: () => actions.openSettingsSection("agent") };
     case "new_chat": return { label: "New chat", run: () => actions.newChat() };

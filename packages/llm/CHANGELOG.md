@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- `locateCodex` finds the Codex CLI off the PATH on macOS and Linux, and `CodexAppServer` takes it (or any
+  function) in place of a path. A Codex that exits while starting says why.
+
 ## 0.1.0
 
 First release. The model layer of the Blacksite VS Code extension (1.33.0-pre.2), extracted unchanged

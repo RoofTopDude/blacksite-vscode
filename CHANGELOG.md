@@ -3,6 +3,21 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 2.2.1
+
+Stable release. If you use a ChatGPT plan on a Mac or Linux, Blacksite now finds Codex in more of the
+places it can be installed.
+
+### Fixed
+
+- **Codex is found when it is not on VS Code's own PATH.** That covers Codex installed by Homebrew, npm,
+  Bun, a Node version manager such as nvm, or OpenAI's installer, and the copy inside the ChatGPT
+  desktop app on a Mac. An npm install no longer needs `node` on the PATH.
+- Installing Codex while VS Code is open no longer takes a restart. Press **Refresh usage** in
+  **Settings > Model**.
+- When Codex is missing or can't start, the message says which, and why. It used to say only that the
+  connection had closed.
+
 ## 2.2.0
 
 Stable release. You can now let the agent work without asking for permission, for as long as you

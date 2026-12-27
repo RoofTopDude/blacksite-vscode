@@ -3,7 +3,7 @@
   "publisher": "blacksite",
   "displayName": "Blacksite",
   "description": "AI coding assistant with deep workspace integration",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "icon": "media/extension-icon.png",
   "repository": {
     "type": "git",
@@ -440,7 +440,7 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "Optional absolute path to the Codex executable used for ChatGPT subscription sign-in. Otherwise Blacksite uses the installed Codex VS Code extension or codex on PATH. Reload the window after changing."
+          "description": "Optional absolute path to the Codex executable used for ChatGPT subscription sign-in. Leave it empty to have Blacksite find the Codex VS Code extension, the Codex CLI or the ChatGPT desktop app. Used the next time Codex starts; reload the window if it is already connected."
         },
         "blacksite.chatgpt.reasoningSummary": {
           "type": "string",

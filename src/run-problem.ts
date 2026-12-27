@@ -10,7 +10,7 @@ export type RunProblemKind =
   | "model" | "too_long" | "spend_limit" | "rejected" | "incomplete" | "unknown";
 
 /** What a button on the card does. The webview owns the labels and the behaviour. */
-export type RunProblemAction = "api_key" | "sign_in" | "model" | "spend_limit" | "continue" | "new_chat";
+export type RunProblemAction = "api_key" | "sign_in" | "set_up" | "model" | "spend_limit" | "continue" | "new_chat";
 
 export interface RunProblem {
   kind: RunProblemKind;
@@ -72,6 +72,10 @@ export function describeRunProblem(message: string, context: RunProblemContext =
   if (/no api key|credentials are not configured/i.test(message)) {
     return problem("credentials", context.provider === "bedrock" ? "AWS credentials needed" : `No API key for ${provider}`, "Add one in Settings to start chatting.", ["api_key", "model"]);
   }
+  if (/^Codex was not found on this computer/.test(message)) {
+    return problem("credentials", "Codex is not installed", "ChatGPT plans run through OpenAI's Codex. Install the Codex CLI or the Codex VS Code extension, or give its location in the setting blacksite.chatgpt.codexPath.", ["set_up"]);
+  }
+  if (/^Codex could not start/.test(message)) return problem("credentials", "Codex could not start", message, ["set_up"]);
   if (/sign in with chatgpt|not signed in/i.test(message) || (context.subscription && (status === 401 || /unauthorized|token.*expired/i.test(all)))) {
     return problem("credentials", "Sign in to ChatGPT", "Blacksite needs you to sign in again before it can use your plan.", ["sign_in"]);
   }

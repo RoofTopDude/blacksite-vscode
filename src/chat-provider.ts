@@ -117,7 +117,7 @@ import { findSubagentProfile, mergeBuiltinSubagentProfiles } from "./builtin-sub
 import { SkillStore, buildSkillRoster } from "./skills/skill-store.js";
 import { SkillToolProvider as SkillToolService } from "./skills/skill-tools.js";
 import { ChatGptService, DEFAULT_CHATGPT_OPTIONS } from "@blacksite-agent/llm/node";
-import { CodexAppServer } from "@blacksite-agent/llm/node";
+import { CodexAppServer, locateCodex } from "@blacksite-agent/llm/node";
 import { PlanningStore } from "./planning-store.js";
 import type { TicketToolProvider } from "./ticket-store.js";
 import { VectorStore } from "./vector-store.js";
@@ -299,19 +299,18 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
   private _chatGptService(): ChatGptService {
     if (this._chatgpt) return this._chatgpt;
-    const configured = vscode.workspace.getConfiguration("blacksite.chatgpt").get<string>("codexPath", "").trim();
-    const extension = vscode.extensions.getExtension("openai.chatgpt");
     const platform = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
     const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-    const binary = process.platform === "win32" ? "codex.exe" : "codex";
-    const bundled = extension ? path.join(extension.extensionPath, "bin", `${platform}-${arch}`, binary) : undefined;
-    // npm installs a .cmd shim on Windows; run its JS launcher with Node, never a shell.
-    const npmLauncher = process.platform === "win32"
-      ? (process.env.PATH ?? "").split(path.delimiter).map((dir) => path.join(dir, "node_modules", "@openai", "codex", "bin", "codex.js")).find((file) => path.isAbsolute(file) && fs.existsSync(file))
-      : undefined;
-    const executable = configured || (bundled && fs.existsSync(bundled) ? bundled : npmLauncher ?? binary);
+    // Asked each time Codex is started, so one installed since the window opened is found.
+    const locate = () => {
+      const extension = vscode.extensions.getExtension("openai.chatgpt");
+      return locateCodex({
+        configured: vscode.workspace.getConfiguration("blacksite.chatgpt").get<string>("codexPath", ""),
+        preferred: extension ? [path.join(extension.extensionPath, "bin", `${platform}-${arch}`, process.platform === "win32" ? "codex.exe" : "codex")] : [],
+      });
+    };
     const home = path.join(this._context.globalStorageUri.fsPath, "chatgpt");
-    const service = new ChatGptService(new CodexAppServer(executable, home), home,
+    const service = new ChatGptService(new CodexAppServer(locate, home), home,
       (state) => this._post({ type: "chatgpt_state", state }),
       async (url) => vscode.env.openExternal(vscode.Uri.parse(url)),
       // Read on every request, so a change to any of these applies to the next turn.
