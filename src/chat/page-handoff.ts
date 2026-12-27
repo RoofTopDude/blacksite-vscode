@@ -17,7 +17,7 @@ interface Missed { message: Message; chars: number }
 /** Messages that carry a whole state: only the latest matters to a page that saw none of them. */
 const REPLACES_EARLIER: ReadonlySet<unknown> = new Set([
   "session_runtime", "plan_run_state", "attention_state", "settings_data", "approval_mode", "settings_deferred",
-  "rewind_points", "research_state", "project_setup_state", "history_data", "key_status_update", "chatgpt_state",
+  "rewind_points", "research_state", "project_setup_state", "history_data", "key_status_update", "chatgpt_state", "antigravity_state",
   "memory_stats", "preview_assets",
 ]);
 

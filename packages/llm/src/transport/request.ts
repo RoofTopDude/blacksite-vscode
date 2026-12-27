@@ -26,6 +26,7 @@ export const PROVIDER_BASE_URLS = {
   openrouter: "https://openrouter.ai/api/v1/chat/completions",
   openai: "https://api.openai.com/v1/chat/completions",
   openaiResponses: "https://api.openai.com/v1/responses",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/interactions",
 } as const;
 
 /** A credential, or a function that returns the current one. A function is called once per request
@@ -39,7 +40,7 @@ export async function resolveCredential<T>(source: CredentialSource<T> | undefin
 /** Session-lived settings for one provider route. */
 export interface ModelClientConfig {
   provider: ProviderName;
-  /** Anthropic, OpenAI and OpenRouter key. Unused on Bedrock, which signs with `bedrock`. */
+  /** Anthropic, OpenAI, OpenRouter and Gemini key. Unused on Bedrock, which has `bedrock`. */
   apiKey?: CredentialSource<string>;
   /** Overrides the provider's endpoint (a proxy, a gateway, a local server). */
   baseUrl?: string;
@@ -47,15 +48,22 @@ export interface ModelClientConfig {
   bedrockApi?: "converse" | "mantle";
   /** Read per turn: whether Bedrock's newer stop reasons are mapped rather than collapsed. */
   bedrockExtendedStopReasons?: () => boolean;
-  /** Route OpenAI reasoning models through the Responses API, which replays reasoning. */
+  /** Reach OpenAI reasoning models through the Responses API, which keeps their reasoning between
+   *  tool calls and has web search. Unset: on OpenAI's own endpoint. See `openAIResponsesUse`. */
   useResponsesApi?: boolean;
+  /** OpenAI's Pro mode does more work per answer, at the model's ordinary token rates. */
+  reasoningMode?: "standard" | "pro";
   cacheTtl?: CacheTtl;
   retryPolicy?: RetryPolicy;
   serviceTier?: OpenAIServiceTier;
+  /** OpenAI's reasoning effort, and Gemini's thinking level. Each route sends the nearest one its
+   *  model accepts. */
   reasoningEffort?: OpenAIReasoningEffort;
   /** Sampling controls beyond temperature, filtered to `modelSupportedParameters`. */
   sampling?: Partial<Record<SamplingKey, number | undefined>>;
   modelSupportedParameters?: string[];
+  /** Reasoning depths the provider's catalog lists for the model, where it lists them (OpenRouter). */
+  modelReasoningEfforts?: string[];
   /** OpenRouter attribution headers. */
   httpReferer?: string;
   xTitle?: string;
@@ -120,6 +128,17 @@ export interface TransportLatches {
   bedrockCacheTtlUnsupported: boolean;
   /** OpenRouter rejected the tool-result cache anchor. */
   openRouterToolCacheRejected: boolean;
+  /** Reasoning the model refused to read back, by signature or encrypted payload: history before it
+   *  changed, or another account produced it. */
+  refusedReasoning: Set<string>;
+  /** Parts of OpenAI's `reasoning` parameter this account or model rejected ("summary", "mode"). */
+  rejectedReasoningOptions: Set<string>;
+  /** Models that turned out not to have the processing tier the session asks for. */
+  modelsWithoutTier: Set<string>;
+  /** Models on Bedrock that refused the reasoning setting sent with the request. */
+  modelsWithoutReasoningSetting: Set<string>;
+  /** Models that refused the provider's own web search, as a tool or in the history of the chat. */
+  modelsWithoutSearch: Set<string>;
 }
 
 export function freshLatches(): TransportLatches {
@@ -128,6 +147,11 @@ export function freshLatches(): TransportLatches {
     bedrockCacheUnsupported: false,
     bedrockCacheTtlUnsupported: false,
     openRouterToolCacheRejected: false,
+    refusedReasoning: new Set(),
+    rejectedReasoningOptions: new Set(),
+    modelsWithoutTier: new Set(),
+    modelsWithoutReasoningSetting: new Set(),
+    modelsWithoutSearch: new Set(),
   };
 }
 

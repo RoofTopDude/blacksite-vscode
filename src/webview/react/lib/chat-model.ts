@@ -33,6 +33,13 @@ const NO_CHOICES: ApprovalChoices = { irreversible: false, similar: "", rule: ""
 /** The rule that stands for the project's own tests, builds and linters. */
 export const PROJECT_CHECKS_RULE = "@project";
 
+/** What a web search turned up, kept whole: the retained result is cut short when it is long. */
+export interface SearchFound {
+  sources: Array<{ url: string; title: string; snippet: string }>;
+  /** Google's search chips, which its terms ask an app to show with the answer. */
+  suggestionsHtml?: string;
+}
+
 export interface ToolCall {
   id: string;
   parentTurnId: string;
@@ -73,6 +80,7 @@ export interface ToolCall {
   startedAt: number | null;
   elapsedMs: number | null;
   change: ToolChange | null;
+  search?: SearchFound;
   /**
    * Files this call changed that the host holds a before/after snapshot for, so the row can
    * offer to reopen each one as a real editor diff.
@@ -779,6 +787,20 @@ export function applyToolOutput(call: ToolCall, chunks: ReadonlyArray<{ stream?:
   if (capped) output.capped = true;
 }
 
+function searchFound(result: any): SearchFound | undefined {
+  const listed: SearchFound["sources"] = (Array.isArray(result?.results) ? result.results : [])
+    .filter((item: any) => typeof item?.url === "string" && /^https?:\/\//i.test(item.url))
+    .map((item: any) => ({ url: item.url, title: readStr(item.title), snippet: readStr(item.snippet) }));
+  const sources = listed.filter((source, index) => listed.findIndex((other) => other.url === source.url) === index);
+  const suggestionsHtml = readStr(result?.suggestionsHtml);
+  return sources.length || suggestionsHtml ? { sources, ...(suggestionsHtml ? { suggestionsHtml } : {}) } : undefined;
+}
+
+/** What this turn's web searches found, oldest first. */
+export function searchesOf(turn: Turn): SearchFound[] {
+  return turn.toolCallList.flatMap((call) => call.search ?? []);
+}
+
 export function applyToolResult(turn: Turn, call: ToolCall, rawResult: any, elapsedMs: any, diffs?: ToolDiffInfo[]): void {
   const presentation = toolResultPresentation(call.toolName, rawResult);
   const parsed = parseToolResult(rawResult);
@@ -796,7 +818,9 @@ export function applyToolResult(turn: Turn, call: ToolCall, rawResult: any, elap
   // Derive the change from the full parsed result, THEN retain only a bounded copy so a long
   // transcript can't accumulate unbounded memory from large tool outputs.
   call.change = toolChangePresentation(call.toolName, call.input, parsed);
-  call.result = boundRetainedResult(parsed);
+  if (call.toolName === "web_search") call.search = searchFound(parsed);
+  // Markup for the page, not something to read.
+  call.result = boundRetainedResult(call.search?.suggestionsHtml ? { ...parsed, suggestionsHtml: undefined } : parsed);
   // Only ever replaced by a non-empty list: a re-delivered result (the replay a reconnecting
   // webview receives) must not strip diffs the row is already offering.
   if (diffs?.length) call.diffs = diffs.filter((diff) => !!diff?.path);

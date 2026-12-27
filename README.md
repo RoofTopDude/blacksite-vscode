@@ -3,7 +3,7 @@
 An AI coding agent for VS Code that can see more than the open file: the shape of the codebase,
 the plan, follow-up work, project context, and the actions it has taken.
 
-Blacksite is **bring-your-own-key**. You connect your own Anthropic, OpenAI, OpenRouter, or AWS Bedrock account, and your tokens are billed by that provider directly. Blacksite never proxies your requests through a server of ours, because there isn't one.
+Blacksite is **bring-your-own-key**. You connect your own Anthropic, OpenAI, Google Gemini, OpenRouter, or AWS Bedrock account, and your tokens are billed by that provider directly. Blacksite never proxies your requests through a server of ours, because there isn't one.
 
 ## What's in it
 
@@ -31,7 +31,7 @@ see the affected territory on the map.
 
 **Map Notes** — durable annotations on files and relationships, with git history and diffs.
 
-**Browser & Research** — web search through your model provider's built-in search (Claude, OpenRouter, ChatGPT) or Brave, domain-scoped HTTPS reads, exact-value input review, structured local-browser forms and optional independent reviewer delegation. Public Chromium rendering remains unavailable pending a proven network boundary. [Setup and limitations](docs/guide/browser-research.md).
+**Browser & Research** — web search through your model provider's built-in search (Claude, OpenAI, ChatGPT, Gemini, OpenRouter, AWS) or Brave, domain-scoped HTTPS reads, exact-value input review, structured local-browser forms and optional independent reviewer delegation. Public Chromium rendering remains unavailable pending a proven network boundary. [Setup and limitations](docs/guide/browser-research.md).
 
 **Execution Runs** — retained, seekable evidence for bounded browser and local-tool sequences.
 Scrub synchronized actions, screenshots, DOM/accessibility state, console/network events, and
@@ -45,7 +45,7 @@ or ambiguous work blocks only its ticket so the rest of the queue keeps moving.
 ## Requirements
 
 - VS Code 1.139 or newer
-- An API key for at least one supported provider: Anthropic, OpenAI, OpenRouter, or AWS Bedrock
+- An API key for at least one supported provider: Anthropic, OpenAI, Google Gemini, OpenRouter, or AWS Bedrock. A ChatGPT subscription or a Google account can stand in for a key
 
 ## Install
 

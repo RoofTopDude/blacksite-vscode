@@ -23,14 +23,14 @@ import {
 } from "@blacksite-agent/llm";
 import { anthropicSseStream } from "@blacksite-agent/llm/testing";
 import { eventFrame, streamFromChunks } from "@blacksite-agent/llm/testing";
-import { responsesReasoningToolCallTurn, responsesTextTurn } from "@blacksite-agent/llm/testing";
+import { geminiTurn, responsesReasoningToolCallTurn, responsesTextTurn } from "@blacksite-agent/llm/testing";
 
 vi.mock("node:fs/promises", async (original) => ({ ...(await original<typeof import("node:fs/promises")>()), mkdir: vi.fn(async () => {}) }));
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-type Route = "anthropic" | "mantle" | "bedrock" | "openai" | "openrouter" | "responses";
-const ROUTES: Route[] = ["anthropic", "mantle", "bedrock", "openai", "openrouter", "responses"];
+type Route = "anthropic" | "mantle" | "bedrock" | "openai" | "openrouter" | "responses" | "gemini";
+const ROUTES: Route[] = ["anthropic", "mantle", "bedrock", "openai", "openrouter", "responses", "gemini"];
 
 const SEARCH: HostedSearchPolicy = { scope: "approved", allowedDomains: ["nodejs.org", "github.com"], deniedDomains: ["denied.example"] };
 const IMAGE: ImageBlock = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==" } };
@@ -50,6 +50,8 @@ function routeOptions(route: Route): Partial<AgentSessionOptions> {
       return { provider: "openrouter", model: "anthropic/claude-sonnet-4.6", thinking: { enabled: true, budgetTokens: 4000, effort: "medium" } };
     case "responses":
       return { provider: "openai", model: "o4-mini", useResponsesApi: true, reasoningEffort: "medium" };
+    case "gemini":
+      return { provider: "gemini", model: "gemini-helium", reasoningEffort: "medium" };
   }
 }
 
@@ -153,6 +155,10 @@ function toolTurn(route: Route): ReadableStream<Uint8Array> {
       reasoningId: "rs_1", summaryText: "I should read the readme.", encryptedContent: "ENC_1",
       callId: "call_1", toolName: "file_read", toolArgs: { path: "README.md" },
     });
+    case "gemini": return geminiTurn({
+      thought: { summary: ["I should read the readme."], signature: "SIG_1" },
+      calls: [{ id: "call_1", name: "file_read", args: { path: "README.md" }, signature: "SIG_2" }],
+    });
   }
 }
 
@@ -162,6 +168,7 @@ function textTurn(route: Route): ReadableStream<Uint8Array> {
     case "bedrock": return bedrockTextTurn();
     case "openai": case "openrouter": return chatTextTurn();
     case "responses": return responsesTextTurn("Done.");
+    case "gemini": return geminiTurn({ text: ["Done."] });
   }
 }
 
@@ -263,7 +270,10 @@ describe("provider request snapshots", () => {
       vi.stubGlobal("fetch", fetchMock);
       const session = createSession(route, {
         toolLoading: () => "on_demand",
-        researchProvider: { dispatch: vi.fn(async () => ({ ok: true })), hostedSearch: () => SEARCH },
+        researchProvider: {
+          dispatch: vi.fn(async () => ({ ok: true })),
+          hostedSearch: (search: { filters: string }) => (search.filters === "none" ? { ...SEARCH, scope: "any" } : SEARCH),
+        },
       });
       await run(session, "What is the current Node LTS?");
       await expectRequests(fetchMock, session, "hosted-search", route);
@@ -271,7 +281,8 @@ describe("provider request snapshots", () => {
 
     /* Stable caching: the rarely changing part of the attached context goes behind the system cache
        boundary, and only the live part rides at the tail. The live part changes between the two
-       rounds here; the system section must not. */
+       rounds here; the system section must not. The Responses route keeps every copy it is sent
+       instead (see append-only-history.spec.ts), so there the whole block is in the first message. */
     it(`${route}: stable context behind the system cache boundary`, async () => {
       const fetchMock = vi.fn()
         .mockResolvedValueOnce({ ok: true, status: 200, body: toolTurn(route) })
@@ -292,9 +303,9 @@ describe("provider request snapshots", () => {
       await run(session, "Read the readme and summarise it.");
       expect(fetchMock).toHaveBeenCalledTimes(2);
       const bodies = fetchMock.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>);
-      const systemOf = (body: Record<string, unknown>): unknown => body["system"] ?? body["instructions"]
+      const systemOf = (body: Record<string, unknown>): unknown => body["system"] ?? body["instructions"] ?? body["system_instruction"]
         ?? (body["messages"] as Array<Record<string, unknown>>)[0];
-      expect(JSON.stringify(systemOf(bodies[0]!))).toContain("Instructions: be brief.");
+      expect(JSON.stringify(route === "responses" ? bodies[0]!["input"] : systemOf(bodies[0]!))).toContain("Instructions: be brief.");
       expect(JSON.stringify(systemOf(bodies[1]!))).toBe(JSON.stringify(systemOf(bodies[0]!)));
       expect(JSON.stringify(bodies[0])).toContain("Git: 1 changed");
       expect(JSON.stringify(bodies[1])).toContain("Git: 2 changed");

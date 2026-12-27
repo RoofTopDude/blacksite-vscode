@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import type { BedrockCredentials } from "@blacksite-agent/llm";
+import { hasBedrockAccess, type BedrockCredentials } from "@blacksite-agent/llm";
 import { resolveBedrockCredentialsFromEnvironment } from "@blacksite-agent/llm/node";
 
 const PREFIX = "blacksite.apiKey.";
@@ -8,6 +8,7 @@ const PLACEHOLDERS: Record<string, string> = {
   anthropic:  "sk-ant-api03-…",
   openrouter: "sk-or-…",
   openai:     "sk-…",
+  gemini:     "Gemini API key from Google AI Studio",
   bedrock:    "AWS access key / secret (collected step by step)",
   github:     "ghp_… or github_pat_…",
   gitlab:     "glpat-…",
@@ -82,13 +83,9 @@ export class SecretStore {
     if (raw) {
       try {
         const parsed = JSON.parse(raw) as Partial<BedrockCredentials>;
-        if (parsed.region && parsed.accessKeyId && parsed.secretAccessKey) {
-          return {
-            region: parsed.region,
-            accessKeyId: parsed.accessKeyId,
-            secretAccessKey: parsed.secretAccessKey,
-            sessionToken: parsed.sessionToken || undefined,
-          };
+        if (hasBedrockAccess(parsed)) {
+          const { region, accessKeyId, secretAccessKey, sessionToken, apiKey } = parsed;
+          return { region, accessKeyId, secretAccessKey, sessionToken: sessionToken || undefined, ...(apiKey ? { apiKey } : {}) };
         }
       } catch { /* fall through to the credential chain below */ }
     }
@@ -103,13 +100,33 @@ export class SecretStore {
   async promptForBedrockCredentials(): Promise<BedrockCredentials | undefined> {
     const existing = await this.getBedrockConfig();
 
+    const kind = await vscode.window.showQuickPick([
+      { label: "AWS access key", detail: "Works with every Bedrock feature, web search included.", id: "accessKey" as const },
+      { label: "Bedrock API key", detail: "One key from the Bedrock console. Opens the models, but not web search.", id: "apiKey" as const },
+    ], { title: "Blacksite — AWS Bedrock: how do you sign in?", ignoreFocusOut: true });
+    if (!kind) return undefined;
+    const steps = kind.id === "apiKey" ? 2 : 4;
+
     const region = await vscode.window.showInputBox({
-      title: "Blacksite — AWS Bedrock (1/4): Region",
+      title: `Blacksite — AWS Bedrock (1/${steps}): Region`,
       prompt: "AWS region for Bedrock (e.g. us-east-1).",
       value: existing?.region ?? "us-east-1",
       ignoreFocusOut: true,
     });
     if (!region?.trim()) return undefined;
+
+    if (kind.id === "apiKey") {
+      const apiKey = await vscode.window.showInputBox({
+        title: "Blacksite — AWS Bedrock (2/2): Bedrock API key",
+        prompt: "Create one in the Bedrock console under API keys. Stored in VS Code SecretStorage.",
+        password: true,
+        ignoreFocusOut: true,
+      });
+      if (!apiKey?.trim()) return undefined;
+      const config: BedrockCredentials = { region: region.trim(), apiKey: apiKey.trim() };
+      await this.setBedrockConfig(config);
+      return config;
+    }
 
     const accessKeyId = await vscode.window.showInputBox({
       title: "Blacksite — AWS Bedrock (2/4): Access Key ID",
@@ -149,7 +166,7 @@ export class SecretStore {
 
   /** Return masked status for all known providers — used by the settings panel. */
   async getProviderStatus(): Promise<Record<string, boolean>> {
-    const providers = ["anthropic", "openrouter", "openai", "bedrock", "voyage", "github", "gitlab", "jira", "confluence", "salesforce"];
+    const providers = ["anthropic", "openrouter", "openai", "gemini", "bedrock", "voyage", "github", "gitlab", "jira", "confluence", "salesforce"];
     const result: Record<string, boolean> = {};
     for (const p of providers) {
       result[p] = await this.hasApiKey(p);

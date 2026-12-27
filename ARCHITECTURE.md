@@ -109,16 +109,45 @@ separate build step during development.
   and yields `ProviderTurnStreamEvent`s. `ProviderTurnRunner` folds them into a result and owns
   retries and the outage wait.
 - **Routes.** Anthropic, Bedrock Converse, Bedrock Mantle, OpenAI Chat Completions (also
-  OpenRouter) and OpenAI Responses each live in `packages/llm/src/providers/`; the per-provider
+  OpenRouter), OpenAI Responses and Gemini each live in `packages/llm/src/providers/`; the per-provider
   wire converters are in `packages/llm/src/wire/`. Adding a provider means a route, a wire
   module and a stop-reason normalizer — not touching the loop.
+- **What a route offers beyond a reply is asked for, not assumed.** `hostedSearchRouteFor`,
+  `serviceTiersFor`, `openAIResponsesUse`, `supportsProReasoning` and the effort tables answer for a
+  provider and model; the session, the settings page and the request all use the same answers. A
+  wrong guess costs one refused request: the route drops the feature, says so, and remembers it
+  (`TransportLatches`).
+- **Hosted search** runs inside the reply, except on Bedrock, where it is a request of its own
+  (`HostedSearchRoute.separate`) that our `web_search` tool makes. Consent is per provider, in
+  `ResearchHost`; what a provider needs replayed is a `provider_native` block.
 - **ChatGPT** is a `ModelTransport` over the Codex app-server (`packages/llm/src/node/`), and
   `AgentSessionOptions.modelTransport` accepts any other transport the same way.
+- **Gemini on a Google account is not a route.** Google lets other programs put an interface on its
+  own agent, Antigravity CLI, and forbids using that sign-in as a model for another agent's loop.
+  See the next section.
 - **Boundaries.** Lint keeps the package off `vscode`, `src/` and Node built-ins (outside
   `src/node`); `tests/browser/llm-core-browser.spec.ts` runs the core in Chrome.
 - **Request snapshots.** `tests/unit/provider-request-snapshots.spec.ts` pins the exact body each
   route sends. Prompt caching depends on byte-identical prefixes, so a snapshot diff is a
   behaviour change to review, never something to accept just to pass.
+
+**An agent with its own loop: `src/external-agent/`.** With Gemini on a Google account,
+`AgentSession` does not run its own loop. `_sendExternal` hands the whole request to an
+`ExternalAgent`, today only `AntigravityService`, which runs `agy acp` and speaks the
+[Agent Client Protocol](https://agentclientprotocol.com) to it.
+
+- `acp-connection.ts` is the JSON-RPC pipe, `antigravity-service.ts` the account, the conversations
+  and one turn's events, `acp-tools.ts` the agent's tool calls in Blacksite's terms.
+- `src/agent/external-turn.ts` turns those events into the session's own: transcript rows, approvals
+  through the session's gate, diffs through the journal, hooks, and history another provider can
+  continue from. Command rules come from `LocalRuntime.shellLineOutcome`, which judges the line as
+  every shell might read it, because the agent chooses the shell.
+- The agent's conversation is carried on only while `chatFingerprint` matches the chat it left. After
+  a rewind or another provider's turn it gets a new conversation and a transcript of the chat.
+- **Nothing else may use it.** `_modelCredential` throws for it, so a new feature that asks for a
+  model fails with the reason instead of sending the account somewhere it may not go. Only
+  `_chatCredential` lets it through. Keep it that way: Google's terms allow the interface, not a
+  proxy, and an account used as one can be closed.
 
 ## Tools and the runtime boundary
 

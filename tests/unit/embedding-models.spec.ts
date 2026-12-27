@@ -30,6 +30,10 @@ describe("embeddingModelsForProvider", () => {
 });
 
 describe("defaultEmbeddingForProvider", () => {
+  it("seeds Google's own model for gemini", () => {
+    expect(defaultEmbeddingForProvider("gemini")).toEqual({ model: "gemini-embedding-2", dims: 768 });
+    expect(embeddingModelsForProvider("gemini").every((m) => m.provider === "gemini")).toBe(true);
+  });
   it("seeds Titan for bedrock, Voyage 3.5 for voyage, and OpenAI otherwise", () => {
     expect(defaultEmbeddingForProvider("bedrock").model).toBe("amazon.titan-embed-text-v2:0");
     expect(defaultEmbeddingForProvider("voyage")).toEqual({ model: "voyage-3.5", dims: 1024 });

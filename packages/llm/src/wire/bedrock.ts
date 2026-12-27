@@ -8,15 +8,37 @@
 */
 import { EMPTY_TURN_PLACEHOLDER } from "../history.js";
 import { mediaFormat } from "../media.js";
+import { bedrockReasoning, resolveBedrockReasoningEffort, type OpenAIReasoningEffort } from "../model-limits.js";
 import { ProviderStreamError } from "../provider-retry.js";
 import type { AgentMessage, ContentBlock, ModelStopReason, ToolSchema } from "../types.js";
 import type {
   BedrockCachePoint,
   BedrockContentBlock,
+  BedrockConverseRequest,
   BedrockImageFormat,
   BedrockMessage,
   BedrockToolDef,
 } from "../bedrock-types.js";
+
+/** What Nova 2 sends in place of its reasoning, which Amazon keeps to itself. */
+export const REDACTED_REASONING = "[REDACTED]";
+
+/** The field that sets how deeply a model other than Claude reasons, or undefined to send none. */
+export function bedrockReasoningFields(model: string, wanted: OpenAIReasoningEffort | undefined): BedrockConverseRequest["additionalModelRequestFields"] {
+  const effort = resolveBedrockReasoningEffort(model, wanted);
+  switch (bedrockReasoning(model)?.field) {
+    case "reasoningConfig": return effort && effort !== "none" ? { reasoningConfig: { type: "enabled", maxReasoningEffort: effort } } : undefined;
+    case "reasoning_effort": return effort ? { reasoning_effort: effort } : undefined;
+    case "reasoning": return { reasoning: { ...(effort ? { effort } : {}), summary: "auto" } };
+    case undefined: return undefined;
+  }
+}
+
+/** The same field at the least the model can do, for helper calls that want words and not thought. GLM
+ *  5 otherwise reasons at its deepest, and can spend the whole reply limit before it writes any. */
+export function bedrockReasoningOff(model: string): BedrockConverseRequest["additionalModelRequestFields"] {
+  return bedrockReasoningFields(model, bedrockReasoning(model)?.efforts[0]);
+}
 
 function nonEmptyBedrockContent(blocks: BedrockContentBlock[]): BedrockContentBlock[] {
   const filtered = blocks.filter((b) => !("text" in b) || b.text.trim().length > 0);

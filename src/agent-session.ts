@@ -4,6 +4,7 @@ import { toolRoundFingerprint } from "./orchestration/tool-round-fingerprint.js"
 import { ProgressMonitor, progressPrompt, type ProgressFacts } from "./orchestration/progress-monitor.js";
 import type { HookInput, HookOutcome } from "./hooks.js";
 import { browserTool, redactBrowserPayload } from "./browser/privacy.js";
+import type { ResearchContext } from "./browser/approval-types.js";
 import {
   type AgentMessage,
   type AnthropicBetaExtras,
@@ -23,6 +24,7 @@ import {
   forModelMedia,
   mediaFormat,
   mediaFormatsFor,
+  modelRouteFor,
   type MediaBlock,
   isContextOverflowErrorMessage,
   isOutputTokenLimitErrorMessage,
@@ -80,6 +82,7 @@ export { summarizeResult } from "./agent/tool-results.js";
 import { ContextArchive } from "./context/archive.js";
 import { ContextLedger, type RequestShape } from "./context/ledger.js";
 import { ContextReportAccumulator, toolResultStats } from "./context/report.js";
+import { AttachedCopies, withAttachedCopies, withoutAttachedCopies, type AttachmentPlan } from "./context/attached-copies.js";
 import { attachedContextSections, layoutAttachedContext, type AttachedContextPieces, type WorkspaceContextParts } from "./context/layout.js";
 import { BASELINE_CONTEXT_FLAGS, contextLedgerActive, type ContextFlags } from "./context/flags.js";
 import { AGING_TARGET_FRACTION, AGING_TURN_START_FRACTION, planAging, tokensFrom, type AgingCache } from "./context/policy.js";
@@ -141,7 +144,9 @@ import type { Checkpoint } from "./checkpoint.js";
    keep working, and so the split stays an internal file-layout change rather than an API
    break. Import them directly from their own modules in new code. */
 import { saveReceived, type ReceivedFile } from "./agent/received-files.js";
-import { sanitizePendingGateForPersistence, stripMediaForPersistence, wrapAttachedContext, wrapStableAttachedContext } from "./agent/transcript-hygiene.js";
+import { chatFingerprint, chatTranscript, runExternalTurn } from "./agent/external-turn.js";
+import type { ExternalAgent, ExternalTurn } from "./external-agent/external-agent.js";
+import { sanitizePendingGateForPersistence, stripMediaForPersistence, wrapAttachedContext, wrapHeldContext, wrapStableAttachedContext } from "./agent/transcript-hygiene.js";
 
 
 export { stripMediaForPersistence };
@@ -635,6 +640,8 @@ export class AgentSession {
    * approve network operations once it is set.
    */
   private _untrustedSources = new Set<string>();
+  /** Searches run as requests of their own since the last usage report, which bills them. */
+  private _separateSearches = 0;
   /** A plan run asked for the turn to end at its next tool-round boundary. See requestPause. */
   private _pauseRequested = false;
   /** The harness's note about where the previous request stopped, waiting for the next turn. */
@@ -643,6 +650,9 @@ export class AgentSession {
   private _activeRunNotice?: string;
   /** Messages the user sent mid-run, waiting for the run's next step. See enqueueSteer. */
   private _steers: SteerMessage[] = [];
+  /** The running turn of an agent with its own loop, and the conversation it left behind. */
+  private _externalTurn?: ExternalTurn;
+  private _externalSession?: { id: string; upTo: string };
   /** tool_search results, by tool_use id, whose content a native Anthropic request replaces with
    *  `tool_reference` blocks. Stored apart from the message so history stays provider-neutral. */
   private _toolReferenceResults = new Map<string, string[]>();
@@ -819,6 +829,8 @@ export class AgentSession {
   private readonly _contextReport = new ContextReportAccumulator();
   /** The request most recently handed to the transport: what the next usage_update describes. */
   private _lastModelRequest?: ModelRequest;
+  /** What the model has been told of the attached context, where it keeps every copy. */
+  private _attachedCopies = new AttachedCopies();
   /** The ledger's view of that request, taken when its usage arrived. Feeds the status line. */
   private _lastContextSnapshot?: LedgerSnapshot;
   /** Phase 4.3: the agent's note for the next compaction, kept verbatim ahead of the summary. */
@@ -848,6 +860,8 @@ export class AgentSession {
       bedrockApi: opts.bedrockApi,
       bedrockExtendedStopReasons: opts.bedrockExtendedStopReasons,
       useResponsesApi: opts.useResponsesApi,
+      reasoningMode: opts.reasoningMode,
+      modelReasoningEfforts: opts.modelReasoningEfforts,
       cacheTtl: opts.cacheTtl,
       retryPolicy: opts.retryPolicy,
       serviceTier: opts.serviceTier,
@@ -971,6 +985,8 @@ export class AgentSession {
       messages: snapshot.messages,
       fullHistory: snapshot.fullHistory,
     });
+    // It was there for the turns being discarded, and cannot be told to forget them.
+    this._externalSession = undefined;
     this._approvalGrants.clear();
     this._pendingGate = undefined;
     this._freshness.clear();
@@ -1043,8 +1059,8 @@ export class AgentSession {
    * and `live` is the single block every request has always carried. With it on, the parts that
    * change rarely move into `stable`, which the wire sends behind a cache boundary.
    */
-  private _attachedContext(): { stable: string; live: string; sections?: ContextSection[] } {
-    const pieces: AttachedContextPieces = {
+  private _attachedPieces(): AttachedContextPieces {
+    return {
       requestProfile: this._requestModePrompt,
       skills: this._skillContext(),
       workspace: this._workspaceContext,
@@ -1052,6 +1068,18 @@ export class AgentSession {
       contextStatus: this._contextStatusLine(),
       checklist: this._completionChecklist(),
     };
+  }
+
+  /** What to attach to the newest message, on a route whose history must not change once sent.
+   *  Undefined on every other route, which is sent {@link _attachedContext} instead. */
+  private _attachmentPlan(): AttachmentPlan | undefined {
+    if (!this._modelTransport.keepsPrefix?.(this.opts.model)) return undefined;
+    const pieces = this._attachedPieces();
+    return this._attachedCopies.plan(this.messages, attachedContextSections(pieces), wrapHeldContext(layoutAttachedContext(pieces, false).live));
+  }
+
+  private _attachedContext(): { stable: string; live: string; sections?: ContextSection[] } {
+    const pieces = this._attachedPieces();
     const { stable, live } = layoutAttachedContext(pieces, this._contextFlags().stableCaching);
     return {
       stable: wrapStableAttachedContext(stable),
@@ -1136,7 +1164,8 @@ export class AgentSession {
    *  reason they consult {@link supportsVision}. */
   takes(kind: "audio" | "video", mediaType: string): boolean {
     const format = mediaFormat(kind, mediaType);
-    return !!format && !!this.opts.mediaSupport?.()[kind] && !!mediaFormatsFor(this.provider, this.opts.bedrockApi)[kind]?.has(format);
+    const responses = !this.opts.subscriptionStream && modelRouteFor(this._modelClient.config, this.opts.model) === "openai-responses";
+    return !!format && !!this.opts.mediaSupport?.()[kind] && !!mediaFormatsFor(this.provider, this.opts.bedrockApi, responses)[kind]?.has(format);
   }
 
   private _receivable(media: MediaBlock[] | undefined): MediaBlock[] | undefined {
@@ -1194,6 +1223,7 @@ export class AgentSession {
       autoContinueCount: this._autoContinueCount || undefined,
       pendingGate: sanitizePendingGateForPersistence(this._pendingGate),
       providerState: this._providerTurnSession.exportState?.(),
+      externalSession: this._externalSession,
       dirtyMapFiles: this._dirtyMapFiles.size > 0 ? [...this._dirtyMapFiles] : undefined,
       noteEnforcementCount: this._noteEnforcementCount || undefined,
       verification: this._verification.status !== "idle" ? { ...this._verification, files: [...this._verification.files] } : undefined,
@@ -1260,6 +1290,7 @@ export class AgentSession {
     this._verificationBeforeEdits = undefined;
     this._createdFiles = new Set((state.createdFiles ?? []).filter((entry) => typeof entry === "string"));
     this._isCompacting = false;
+    this._externalSession = state.externalSession;
     if (sameModel) this._providerTurnSession.importState?.(state.providerState);
   }
 
@@ -1887,6 +1918,7 @@ export class AgentSession {
    */
   enqueueSteer(steer: SteerMessage): void {
     this._steers.push(steer);
+    this._externalTurn?.wake();
   }
 
   /** Remove and return steers the run ended without delivering. */
@@ -2018,8 +2050,11 @@ export class AgentSession {
       // an over-count here lands as an unexplained reconciliation deficit that depresses the
       // accounting grade the rest of the feature gates on. The one deliberate omission is the
       // cache_control markers: they carry no tokens, and their positions travel separately.
-      const normalized = normalizeForProvider([...this.messages]);
-      const attached = this._attachedContext();
+      // A route that keeps its copies has already had this turn's written onto the newest message.
+      const held = this._modelTransport.keepsPrefix?.(this.opts.model) ?? false;
+      const copies = held ? { index: this.messages.length - 1, text: this.messages.at(-1)?.attached, commit: () => { /* sent */ } } : undefined;
+      const normalized = normalizeForProvider(copies ? withAttachedCopies(this.messages, copies) : withoutAttachedCopies([...this.messages]));
+      const attached = copies ? { stable: "", live: "" } : this._attachedContext();
       const traceInput = format === "anthropic"
         ? {
             system: buildAnthropicSystemBlocks(this.opts.systemPrompt, this._compressedSummary, this.opts.cacheTtl, attached.stable || undefined),
@@ -2094,15 +2129,17 @@ export class AgentSession {
 
   /** Everything this turn's request needs, as plain data for the model client. */
   private _buildModelRequest(): ModelRequest {
-    const request = this._composeModelRequest();
+    const plan = this._attachmentPlan();
+    const request = this._composeModelRequest(plan);
+    plan?.commit();
     this._lastModelRequest = request;
     return request;
   }
 
   /** The request the next call would send, without recording it as sent. */
-  private _composeModelRequest(): ModelRequest {
+  private _composeModelRequest(plan = this._attachmentPlan()): ModelRequest {
     const toolPlan = this._toolPlan();
-    const attached = this._attachedContext();
+    const attached = plan ? { stable: "", live: "", sections: undefined } : this._attachedContext();
     const request: ModelRequest = {
       model: this.opts.model,
       system: this.opts.systemPrompt,
@@ -2111,7 +2148,7 @@ export class AgentSession {
       ...(attached.stable ? { contextStable: attached.stable } : {}),
       ...(attached.sections ? { contextSections: attached.sections } : {}),
       // Clips an earlier model in this conversation could take, which this one may not.
-      messages: forModelMedia(this.messages, this.opts.mediaSupport?.() ?? {}),
+      messages: forModelMedia(plan ? withAttachedCopies(this.messages, plan) : withoutAttachedCopies(this.messages), this.opts.mediaSupport?.() ?? {}),
       tools: { wire: toolPlan.wire, deferred: toolPlan.deferred, references: this._toolReferenceResults },
       thinking: this._planThinking(),
       hostedSearch: this._hostedSearch(),
@@ -2470,14 +2507,35 @@ export class AgentSession {
 
   /** The route's own web search, when this session's route has one (see hostedSearchRouteFor). */
   private _hostedSearchRoute(): HostedSearchRoute | undefined {
-    return this._modelTransport.hostedSearchRoute;
+    return this._modelTransport.hostedSearchRoute?.(this.opts.model);
   }
 
-  /** The provider's search to declare on this request: on for this chat, on a route that has one. */
+  /** The provider's search to declare on this request: on for this chat, on a route that runs it
+   *  inside the reply. Where it is a request of its own, the model asks through our web_search. */
   private _hostedSearch(): (HostedSearchPolicy & HostedSearchRoute) | undefined {
     const route = this._hostedSearchRoute();
-    const policy = route ? this.opts.researchProvider?.hostedSearch?.() : undefined;
+    const policy = route && !route.separate ? this.opts.researchProvider?.hostedSearch?.(route) : undefined;
     return route && policy ? { ...route, ...policy } : undefined;
+  }
+
+  private _researchContext(): ResearchContext {
+    const hostedRoute = this._hostedSearchRoute();
+    if (!hostedRoute?.separate) return { hostedRoute };
+    return {
+      hostedRoute,
+      searchWeb: async (query, policy, signal) => {
+        const results = await this._modelTransport.searchWeb!(query, policy, signal);
+        this._separateSearches++;
+        return results;
+      },
+    };
+  }
+
+  /** Whether this tool's values stay out of the transcript. A search the provider runs is shown with
+   *  its query and links, wherever it runs; those are its sources. */
+  private _hidesValues(toolName: string): boolean {
+    if (!browserTool(toolName)) return false;
+    return !(toolName === "web_search" && this._hostedSearchRoute()?.separate && !this.opts.researchProvider?.searchesWithBrave?.());
   }
 
   /** The Anthropic API can defer definitions itself (see agent/tool-loading.ts). Direct API only:
@@ -3107,7 +3165,7 @@ export class AgentSession {
         earliestIndex = Math.min(earliestIndex, i);
         return { ...block, content: stub };
       });
-      if (changed) this.messages[i] = { role: message.role, content: next };
+      if (changed) this.messages[i] = { ...message, content: next };
     }
     return { ids, freedTokens: estimateTokens(freedChars), earliestIndex };
   }
@@ -3611,7 +3669,7 @@ export class AgentSession {
         changed = true;
         return { ...block, content: stub };
       });
-      if (changed) this.messages[i] = { role: msg.role, content: nextBlocks };
+      if (changed) this.messages[i] = { ...msg, content: nextBlocks };
     }
     if (stubbed > 0) {
       this._contextReport.noteSetAside("emergency", stubbed, estimateTokens(freed));
@@ -3844,7 +3902,7 @@ export class AgentSession {
       takes: (kind, mediaType) => this.takes(kind, mediaType),
       noteBrowserResult: (result) => { if (this._isBrowserUnavailableResult(result)) this._browserUnavailable = true; },
       browserUnavailable: () => this._browserUnavailable,
-      hostedSearchRoute: () => this._hostedSearchRoute(),
+      researchContext: () => this._researchContext(),
       searchTools: (toolCallId, payload) => this._handleToolSearch(toolCallId, payload),
       readTranscript: (payload) => this._handleTranscriptRead(payload),
       memory: (op, payload) => this._handleMemory(op, payload),
@@ -4074,7 +4132,10 @@ export class AgentSession {
 
     const forModel = await this._modelCopy(tc, runtimeType, result, ok, pendingMedia);
     result = forModel.shown;
-    const summary = browserTool(tc.name)
+    const searched = !this._hidesValues(tc.name) && tc.name === "web_search" ? result as { hosted?: string; results?: unknown[] } | undefined : undefined;
+    const summary = searched?.hosted
+      ? hostedSearchSummary(searched.hosted, searched.results?.length ?? 0)
+      : browserTool(tc.name)
       ? `${tc.name}: ${ok ? "completed" : String((result as Record<string, unknown> | undefined)?.["code"] ?? "failed")}`
       : describeOutcome(result, ok);
     const block = this._resultBlock(tc, forModel.model);
@@ -4089,7 +4150,7 @@ export class AgentSession {
       toolName: tc.name,
       ok,
       summary,
-      result: browserTool(tc.name) ? redactBrowserPayload(result, { keepErrors: tc.name.startsWith("web_") }) : result,
+      result: this._hidesValues(tc.name) ? redactBrowserPayload(result, { keepErrors: tc.name.startsWith("web_") }) : result,
       elapsedMs: Math.max(Date.now() - startedAt, 0),
       ...(diffs.length ? { diffs } : {}),
     };
@@ -4197,6 +4258,75 @@ export class AgentSession {
     return { model: result, shown: result };
   }
 
+  /**
+   * A turn carried out by an agent with its own loop. Blacksite's own tools, reminders, compaction
+   * and automatic continuations are for the loop below and have no part in it; what the session
+   * still does is show the work, gate it, and keep the history another model could continue from.
+   */
+  private async *_sendExternal(agent: ExternalAgent, before: AgentMessage[], text: string, media: MediaBlock[] | undefined): AsyncGenerator<AgentEvent> {
+    const checkpoints = this.opts.checkpointingEnabled !== false;
+    // Where this turn's own messages begin. They are written again as they grow.
+    let start = this.messages.length;
+    let fullStart = this._fullHistory.length;
+    const known = this._externalSession?.upTo === chatFingerprint(before) ? this._externalSession.id : undefined;
+    this._iteration++;
+    yield { type: "iteration_start", iteration: 1 };
+    if (checkpoints) this._saveCheckpoint(true);
+    const end = yield* runExternalTurn({
+      agent,
+      runtime: this.opts.runtime,
+      workspaceRoot: this.opts.workspaceRoot,
+      workspaceRoots: this.opts.workspaceRoots?.() ?? [this.opts.workspaceRoot],
+      planMode: this._activeRequestMode === "plan",
+      signal: this._signal,
+      journal: this.opts.editDiffJournal,
+      approve: (...args) => this._approvalGate(...args),
+      beforeTool: async (tc) => (await this._preToolError(tc))?.error,
+      afterTool: async (tc, result, ok) => {
+        const outcome = await this._runHook({ event: "PostToolUse", toolCallId: tc.id, toolName: tc.name, toolInput: tc.input, result, ok });
+        return [...(outcome.warnings ?? []), ...(outcome.context ?? [])];
+      },
+      describe: describeOutcome,
+      record: (messages) => {
+        this.messages.splice(start, Infinity, ...messages);
+        this._fullHistory.splice(fullStart, Infinity, ...messages);
+        if (checkpoints) this._saveCheckpoint();
+      },
+      steersWaiting: () => this._steers.length > 0,
+      takeSteers: () => {
+        const prompts = this._steers.map((steer) => ({ text: steer.text, media: this._receivable(steer.media) }));
+        const ids = this._deliverSteers();
+        start = this.messages.length;
+        fullStart = this._fullHistory.length;
+        return { ids, prompts };
+      },
+      contextReported: (used, size) => {
+        this._pressure.report(used);
+        this.opts.contextLength = size;
+        return { type: "runtime_state", state: this.runtimeState };
+      },
+      readUntrusted: (source) => { this._untrustedSources.add(source); },
+      running: (turn) => { this._externalTurn = turn; },
+    }, {
+      sessionId: known,
+      transcript: () => chatTranscript(before, this._compressedSummary),
+      text, media, model: this.opts.model,
+      planMode: this._activeRequestMode === "plan",
+    });
+    this._externalSession = end.sessionId ? { id: end.sessionId, upTo: chatFingerprint(this.messages) } : undefined;
+    this._lastStopReason = end.stopReason;
+    if (end.error) yield { type: "error", message: end.error };
+    yield { type: "runtime_state", state: this.runtimeState };
+    const finished = end.stopReason === "end_turn";
+    if (checkpoints && !finished) this._saveCheckpoint(true);
+    // Cleared only once the host has handled the end of the turn: see the end of _sendCore.
+    try {
+      yield { type: "turn_complete", stopReason: end.stopReason, iterations: 1 };
+    } finally {
+      if (checkpoints && finished) clearCheckpoint(this.opts.context);
+    }
+  }
+
   private async *_sendCore(userContent: string, sendOpts?: SendOptions): AsyncGenerator<AgentEvent> {
     const typed = sendOpts?.userText?.trim();
     if (typed) {
@@ -4221,6 +4351,7 @@ export class AgentSession {
         !!this.opts.visionFallbackProvider,
       )
       : null;
+    const chatBefore = this.opts.externalAgent ? [...this.messages] : [];
     this._providerTurnSession.appendUserText(userContent, this._receivable(sendOpts?.media));
     this._lastStopReason = undefined;
     this._pendingGate = undefined;
@@ -4233,6 +4364,10 @@ export class AgentSession {
     if (!continuesRequest(sendOpts?.origin) && !this.opts.approvalGrants) this._approvalGrants.clear();
     yield { type: "runtime_state", state: this.runtimeState };
     if (attachmentNotice) yield { type: "execution_diagnostic", level: "warn", message: attachmentNotice };
+    if (this.opts.externalAgent) {
+      yield* this._sendExternal(this.opts.externalAgent, chatBefore, userContent, this._receivable(sendOpts?.media));
+      return;
+    }
     if (!this.opts.contextLength && !this._contextLengthWarned) {
       this._contextLengthWarned = true;
       yield {
@@ -4358,6 +4493,20 @@ export class AgentSession {
       }
 
       let turnResult: ProviderTurnResult;
+      /** Searches the provider has started inside this reply, by id: when, for how long they took. */
+      const openSearches = new Map<string, { query: string; startedAt: number }>();
+      /** Closes the rows of searches that will report nothing more, because their reply is over. */
+      const closeSearches = (): AgentEvent[] => {
+        const label = this._hostedSearchRoute()?.label ?? this.provider;
+        const closed = [...openSearches].map(([toolCallId, { query, startedAt }]): AgentEvent => ({
+          type: "tool_call_result", toolCallId, toolName: "web_search", ok: false,
+          summary: `${label} searched for "${query}": the reply ended first`,
+          result: { ok: false, hosted: label, query, error: "The reply ended before the search finished." },
+          elapsedMs: Date.now() - startedAt,
+        }));
+        openSearches.clear();
+        return closed;
+      };
 
       try {
         const streamEvents = new ProviderTurnEventQueue<ProviderTurnStreamEvent>();
@@ -4390,6 +4539,7 @@ export class AgentSession {
             // The partial answer the user has been watching belongs to a generation that died.
             // Tell the webview to drop it so the retry's output replaces it rather than being
             // appended to it.
+            yield* closeSearches();
             yield { type: "turn_reset", reason: ev.reason };
           } else if (ev.type === "notice") {
             // Out-of-band operational message from the provider layer (e.g. a retry
@@ -4400,32 +4550,41 @@ export class AgentSession {
               type: "tool_call_start",
               toolCallId: ev.block.id,
               toolName: ev.block.name,
-              inputPreview: browserTool(ev.block.name) ? "Browser/research parameters (exact values shown only during review)" : JSON.stringify(ev.block.input).slice(0, 120),
-              input: (browserTool(ev.block.name) ? redactBrowserPayload(ev.block.input) : ev.block.input) as Record<string, unknown>,
+              inputPreview: this._hidesValues(ev.block.name) ? "Browser/research parameters (exact values shown only during review)" : JSON.stringify(ev.block.input).slice(0, 120),
+              input: (this._hidesValues(ev.block.name) ? redactBrowserPayload(ev.block.input) : ev.block.input) as Record<string, unknown>,
             };
           } else if (ev.type === "hosted_search") {
             const label = this._hostedSearchRoute()?.label ?? this.provider;
             const input = { query: ev.query };
-            if (!ev.error && ev.results.length) this._untrustedSources.add("web");
-            yield { type: "tool_call_start", toolCallId: ev.id, toolName: "web_search", inputPreview: JSON.stringify(input).slice(0, 120), input };
+            const startedAt = openSearches.get(ev.id)?.startedAt;
+            if (startedAt === undefined) yield { type: "tool_call_start", toolCallId: ev.id, toolName: "web_search", inputPreview: JSON.stringify(input).slice(0, 120), input };
+            if (ev.pending) { openSearches.set(ev.id, { query: ev.query, startedAt: startedAt ?? Date.now() }); continue; }
+            openSearches.delete(ev.id);
+            // The reply was written from what the search found, whether or not its sources are listed.
+            if (!ev.error) this._untrustedSources.add("web");
             yield {
               type: "tool_call_result",
               toolCallId: ev.id,
               toolName: "web_search",
               ok: !ev.error,
               summary: hostedSearchSummary(label, ev.results.length, ev.error),
-              result: ev.error ? { ok: false, hosted: label, query: ev.query, error: ev.error } : { ok: true, hosted: label, query: ev.query, results: ev.results },
-              elapsedMs: 0,
+              result: ev.error
+                ? { ok: false, hosted: label, query: ev.query, error: ev.error }
+                : { ok: true, hosted: label, query: ev.query, results: ev.results, ...(ev.suggestionsHtml ? { suggestionsHtml: ev.suggestionsHtml } : {}) },
+              elapsedMs: startedAt === undefined ? 0 : Date.now() - startedAt,
             };
           } else if (ev.type === "usage_update") {
             this._recordUsage(ev);
             this._recordContextUsage(ev);
+            const searches = (ev.webSearchRequests ?? 0) + this._separateSearches;
+            this._separateSearches = 0;
             yield {
               type: "usage_update", inputTokens: ev.inputTokens, outputTokens: ev.outputTokens,
               cacheReadTokens: ev.cacheReadTokens, cacheWriteTokens: ev.cacheWriteTokens, serviceTier: ev.serviceTier,
               // Billing detail only the response knows; without it the cost estimate has to guess.
               ...(ev.cacheWrite1hTokens !== undefined ? { cacheWrite1hTokens: ev.cacheWrite1hTokens } : {}),
-              ...(ev.webSearchRequests ? { webSearchRequests: ev.webSearchRequests } : {}),
+              ...(searches ? { webSearchRequests: searches } : {}),
+              ...(ev.costUsd !== undefined ? { costUsd: ev.costUsd } : {}),
               provider: this.provider, model: this.opts.model,
             };
             yield { type: "runtime_state", state: this.runtimeState };
@@ -4434,8 +4593,10 @@ export class AgentSession {
           }
         }
         turnResult = await turnPromise;
+        yield* closeSearches();
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
+        yield* closeSearches();
 
         // Catalogs can lag a newly released model or advertise the broadest upstream route while
         // this request lands on a narrower one. Learn an explicit provider correction, scoped to

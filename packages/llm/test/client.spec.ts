@@ -41,20 +41,50 @@ describe("modelRouteFor", () => {
     expect(modelRouteFor({ provider: "bedrock" }, "x")).toBe("bedrock-converse");
     expect(modelRouteFor({ provider: "bedrock", bedrockApi: "mantle" }, "x")).toBe("bedrock-mantle");
     expect(modelRouteFor({ provider: "openrouter" }, "o4-mini")).toBe("openai-chat");
-    expect(modelRouteFor({ provider: "openai" }, "o4-mini")).toBe("openai-chat");
-    expect(modelRouteFor({ provider: "openai", useResponsesApi: true }, "o4-mini")).toBe("openai-responses");
+    expect(modelRouteFor({ provider: "openai" }, "o4-mini")).toBe("openai-responses");
+    expect(modelRouteFor({ provider: "openai", useResponsesApi: false }, "o4-mini")).toBe("openai-chat");
+    // Chat Completions refuses tool calls from these while they reason, so there is nothing to choose.
+    expect(modelRouteFor({ provider: "openai", useResponsesApi: false }, "gpt-5.6")).toBe("openai-responses");
     // The Responses API is only for reasoning models; others stay on Chat Completions.
     expect(modelRouteFor({ provider: "openai", useResponsesApi: true }, "gpt-4.1")).toBe("openai-chat");
+  });
+
+  it("uses the Responses API on another endpoint only when asked to", () => {
+    const baseUrl = "http://localhost:1234/v1/chat/completions";
+    expect(modelRouteFor({ provider: "openai", baseUrl }, "gpt-5.6")).toBe("openai-chat");
+    expect(modelRouteFor({ provider: "openai", baseUrl, useResponsesApi: true }, "gpt-5.6")).toBe("openai-responses");
+    expect(modelRouteFor({ provider: "openai", baseUrl: "https://eu.api.openai.com/v1/chat/completions" }, "gpt-5.6")).toBe("openai-responses");
   });
 });
 
 describe("hostedSearchRouteFor", () => {
   it("offers the provider's search only on its own endpoint", () => {
-    expect(hostedSearchRouteFor({ provider: "anthropic" })).toEqual({ provider: "anthropic", label: "Claude" });
-    expect(hostedSearchRouteFor({ provider: "anthropic", baseUrl: "https://gateway.example/v1/messages" })).toBeUndefined();
-    expect(hostedSearchRouteFor({ provider: "openrouter" })).toEqual({ provider: "openrouter", label: "OpenRouter" });
-    expect(hostedSearchRouteFor({ provider: "bedrock" })).toBeUndefined();
-    expect(subscriptionTransport(async function* () { /* never called */ }).hostedSearchRoute).toEqual({ provider: "chatgpt", label: "ChatGPT" });
+    const gateway = "https://gateway.example/v1/messages";
+    expect(hostedSearchRouteFor({ provider: "anthropic" }, "claude-sonnet-5-6")).toEqual({ provider: "anthropic", label: "Claude", filters: "allow-and-deny" });
+    expect(hostedSearchRouteFor({ provider: "openrouter" }, "x/y")).toEqual({ provider: "openrouter", label: "OpenRouter", filters: "allow-and-deny" });
+    expect(hostedSearchRouteFor({ provider: "openai" }, "gpt-5.6")).toEqual({ provider: "openai", label: "OpenAI", filters: "allow-and-deny" });
+    expect(hostedSearchRouteFor({ provider: "gemini" }, "gemini-helium")).toEqual({ provider: "gemini", label: "Google", filters: "none" });
+    expect(subscriptionTransport(async function* () { /* never called */ }).hostedSearchRoute?.("gpt-6-sol")).toEqual({ provider: "chatgpt", label: "ChatGPT", filters: "allow" });
+    for (const provider of ["anthropic", "openrouter", "openai", "gemini"] as const) {
+      expect(hostedSearchRouteFor({ provider, baseUrl: gateway, useResponsesApi: true }, provider === "gemini" ? "gemini-helium" : "gpt-5.6")).toBeUndefined();
+    }
+  });
+
+  it("offers it only to models that can search while they use tools", () => {
+    expect(hostedSearchRouteFor({ provider: "openai" }, "gpt-4.1")).toBeUndefined();
+    expect(hostedSearchRouteFor({ provider: "openai", useResponsesApi: false }, "o4-mini")).toBeUndefined();
+    expect(hostedSearchRouteFor({ provider: "gemini" }, "gemini-2.5-pro")).toBeUndefined();
+    expect(hostedSearchRouteFor({ provider: "gemini" }, "gemini-3-flash-preview")).toBeDefined();
+  });
+
+  it("offers AWS search to credentials that can sign for it, in a region that has it", () => {
+    const keys = { accessKeyId: "AKIAEXAMPLE", secretAccessKey: "secret" };
+    const aws = { provider: "bedrock", label: "AWS", filters: "allow-and-deny", separate: true };
+    expect(hostedSearchRouteFor({ provider: "bedrock", bedrock: { region: "us-east-1", ...keys } }, "m")).toEqual(aws);
+    expect(hostedSearchRouteFor({ provider: "bedrock", bedrockApi: "mantle", bedrock: async () => ({ region: "us-east-1", ...keys }) }, "m")).toEqual(aws);
+    expect(hostedSearchRouteFor({ provider: "bedrock", bedrock: { region: "eu-central-1", ...keys } }, "m")).toBeUndefined();
+    expect(hostedSearchRouteFor({ provider: "bedrock", bedrock: { region: "us-east-1", apiKey: "bedrock-key" } }, "m")).toBeUndefined();
+    expect(hostedSearchRouteFor({ provider: "bedrock" }, "m")).toBeUndefined();
   });
 });
 

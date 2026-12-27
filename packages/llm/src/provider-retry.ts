@@ -296,6 +296,7 @@ const CONTEXT_OVERFLOW_PATTERNS: RegExp[] = [
   /maximum context length is [\d,]+ tokens/i,
   /context_length_exceeded/i,
   /input is too long for (the )?requested model/i,
+  /input token count.{0,40}exceeds the maximum/i, // Gemini
   /(exceeds?|exceeded).{0,40}context (window|length)/i,
   /context (window|length).{0,40}(exceeded|exceeds|too (long|large))/i,
 ];
@@ -317,8 +318,10 @@ export function extractContextOverflowLimit(message: string): number | null {
     const n = Number(cmp[2]!.replace(/,/g, ""));
     if (Number.isFinite(n) && n > 0) return n;
   }
-  // "maximum context length is 128000 tokens" (OpenAI-compatible phrasing).
-  const maxLen = /maximum context length is ([\d,]+) tokens/i.exec(message);
+  // "maximum context length is 128000 tokens" (OpenAI-compatible phrasing), or Gemini's "exceeds the
+  // maximum number of tokens allowed (1048576)".
+  const maxLen = /maximum context length is ([\d,]+) tokens/i.exec(message)
+    ?? /exceeds the maximum number of (?:input )?tokens allowed[:\s(]*([\d,]+)/i.exec(message);
   if (maxLen) {
     const n = Number(maxLen[1]!.replace(/,/g, ""));
     if (Number.isFinite(n) && n > 0) return n;

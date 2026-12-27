@@ -6,7 +6,7 @@ import { PlanRunController, type RunControllerHost } from "../../src/chat/plan-r
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-function setup(options: { live?: boolean; run?: Record<string, unknown>; decision?: Record<string, unknown> } = {}) {
+function setup(options: { live?: boolean; run?: Record<string, unknown>; decision?: Record<string, unknown>; unavailable?: string } = {}) {
   const posts: Any[] = [];
   const steers: Any[] = [];
   const sent: Array<{ content: string; request: Any }> = [];
@@ -41,6 +41,7 @@ function setup(options: { live?: boolean; run?: Record<string, unknown>; decisio
     postRunError: vi.fn(),
     postSessionState: () => undefined,
     modelCredential: async () => "key",
+    unavailable: () => options.unavailable,
     ensureSession: async () => session,
     startSession: async () => session,
     restoreSession: () => undefined,
@@ -122,6 +123,17 @@ describe("an answer to a queued decision", () => {
     const done = setup({ run: { status: "running" }, decision: { ...command, status: "approved" } });
     await done.runs.decide("D1", "approve", []);
     expect(done.posts.at(-1).message).toContain("already been answered");
+  });
+});
+
+describe("a chat that cannot carry out a plan run", () => {
+  it("says so instead of starting one, and starts no turn of one", async () => {
+    const { runs, posts, sent, service } = setup({ run: { status: "waiting_user" }, decision: command, unavailable: "Not with this provider." });
+    await runs.start("p1", {});
+    expect(posts).toContainEqual({ type: "plan_run_notice", level: "error", message: "Not with this provider." });
+    await runs.decide("D1", "approve", []);
+    await vi.waitFor(() => expect(service.pause).toHaveBeenCalled());
+    expect(sent).toHaveLength(0);
   });
 });
 

@@ -16,12 +16,14 @@ import {
   appendOpenAIWorkspaceContextTail,
   applyOpenAICacheParams,
   hasOpenAICacheBreakpoint,
+  hasResponsesCacheBreakpoint,
   looksLikePromptCacheRejection,
   openAISupportsExplicitPromptCache,
   stripOpenAICacheParams,
   toOpenAIMessages,
   withOpenAICacheBreakpoints,
 } from "@blacksite-agent/llm";
+import { responsesSseStream } from "@blacksite-agent/llm/testing";
 
 type Part = { type: string; text?: string; prompt_cache_breakpoint?: { mode: string } };
 const partsOf = (content: unknown): Part[] => content as Part[];
@@ -189,7 +191,12 @@ function createFakeContext() {
   };
 }
 
-function createSession(model: string, serviceTier?: "flex" | "fast") {
+/** OpenAI's own endpoint serves these models on the Responses API; another endpoint that speaks its
+ *  format gets Chat Completions. Both have to cache, and to account for it, the same way. */
+type Api = "Chat Completions" | "Responses";
+const APIS: Api[] = ["Chat Completions", "Responses"];
+
+function createSession(api: Api, model: string, serviceTier?: "flex" | "fast") {
   return new AgentSession({
     apiKey: "test-key",
     model,
@@ -198,6 +205,7 @@ function createSession(model: string, serviceTier?: "flex" | "fast") {
     runtime: { handleMessage: vi.fn(async () => ({ result: { ok: true } })) } as never,
     context: createFakeContext() as never,
     provider: "openai",
+    baseUrl: api === "Responses" ? undefined : "https://proxy.example/v1/chat/completions",
     serviceTier,
     maxIterations: 5,
     checkpointingEnabled: false,
@@ -206,8 +214,16 @@ function createSession(model: string, serviceTier?: "flex" | "fast") {
   } as never);
 }
 
-/** A chat-completions SSE stream carrying a usage chunk and an echoed service tier. */
-function sseStream(opts: { servedTier?: string; cached?: number; cacheWrite?: number } = {}): ReadableStream<Uint8Array> {
+/** A reply carrying its usage and an echoed service tier. */
+function sseStream(api: Api, opts: { servedTier?: string; cached?: number; cacheWrite?: number } = {}): ReadableStream<Uint8Array> {
+  if (api === "Responses") return responsesSseStream([
+    { type: "response.output_text.delta", delta: "done" },
+    { type: "response.output_item.done", item: { type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] } },
+    { type: "response.completed", response: {
+      status: "completed", output: [], ...(opts.servedTier ? { service_tier: opts.servedTier } : {}),
+      usage: { input_tokens: 10_000, output_tokens: 500, input_tokens_details: { cached_tokens: opts.cached ?? 0, cache_write_tokens: opts.cacheWrite ?? 0 } },
+    } },
+  ]);
   const usage: Record<string, unknown> = {
     prompt_tokens: 10_000,
     completion_tokens: 500,
@@ -223,13 +239,16 @@ function sseStream(opts: { servedTier?: string; cached?: number; cacheWrite?: nu
   return new ReadableStream<Uint8Array>({ start(c) { c.enqueue(bytes); c.close(); } });
 }
 
-const okResponse = (opts?: Parameters<typeof sseStream>[0]) =>
-  ({ ok: true, status: 200, headers: { get: () => null }, body: sseStream(opts) });
+const okResponse = (api: Api, opts?: Parameters<typeof sseStream>[1]) =>
+  ({ ok: true, status: 200, headers: { get: () => null }, body: sseStream(api, opts) });
 const badResponse = (status: number, text = "") =>
   ({ ok: false, status, headers: { get: () => null }, body: { cancel: () => Promise.resolve() }, text: async () => text });
 
 const bodyOf = (mock: ReturnType<typeof vi.fn>, i: number): Record<string, unknown> =>
   JSON.parse(String((mock.mock.calls[i]?.[1] as RequestInit | undefined)?.body ?? "{}"));
+
+const hasBreakpoint = (body: Record<string, unknown>): boolean =>
+  body["input"] ? hasResponsesCacheBreakpoint(body["input"] as never) : hasOpenAICacheBreakpoint(body["messages"] as never);
 
 async function collect(session: AgentSession, prompt: string): Promise<AgentEvent[]> {
   const events: AgentEvent[] = [];
@@ -240,30 +259,30 @@ async function collect(session: AgentSession, prompt: string): Promise<AgentEven
 const usageEvent = (events: AgentEvent[]) =>
   events.filter((e): e is Extract<AgentEvent, { type: "usage_update" }> => e.type === "usage_update").at(-1);
 
-describe("OpenAI prompt caching on the wire", () => {
+describe.each(APIS)("OpenAI prompt caching on the wire: %s", (api) => {
   it("sends explicit cache options, breakpoints and a stable key for a GPT-5.6 model", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(api));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      await collect(createSession("gpt-5.6-terra"), "hello");
+      await collect(createSession(api, "gpt-5.6-terra"), "hello");
       const body = bodyOf(fetchMock, 0);
       expect(body["prompt_cache_options"]).toEqual({ mode: "explicit" });
       expect(body["prompt_cache_retention"]).toBeUndefined();
       // OpenAI documents the key as required (not merely advisory) for reliable 5.6 matching.
       expect(typeof body["prompt_cache_key"]).toBe("string");
-      expect(hasOpenAICacheBreakpoint(body["messages"] as never)).toBe(true);
+      expect(hasBreakpoint(body)).toBe(true);
     } finally { vi.unstubAllGlobals(); }
   });
 
   it("sends extended retention and no breakpoints for a pre-5.6 model", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(api));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      await collect(createSession("gpt-5.1"), "hello");
+      await collect(createSession(api, "gpt-5.1"), "hello");
       const body = bodyOf(fetchMock, 0);
       expect(body["prompt_cache_retention"]).toBe("24h");
       expect(body["prompt_cache_options"]).toBeUndefined();
-      expect(hasOpenAICacheBreakpoint(body["messages"] as never)).toBe(false);
+      expect(hasBreakpoint(body)).toBe(false);
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -273,27 +292,27 @@ describe("OpenAI prompt caching on the wire", () => {
     const rejection = JSON.stringify({ error: { message: "Unrecognized request argument supplied: prompt_cache_options", param: "prompt_cache_options" } });
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(badResponse(400, rejection))
-      .mockResolvedValueOnce(okResponse());
+      .mockResolvedValueOnce(okResponse(api));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const events = await collect(createSession("gpt-5.6-sol"), "hello");
+      const events = await collect(createSession(api, "gpt-5.6-sol"), "hello");
       expect(fetchMock).toHaveBeenCalledTimes(2);
       const retry = bodyOf(fetchMock, 1);
       expect(retry["prompt_cache_options"]).toBeUndefined();
-      expect(hasOpenAICacheBreakpoint(retry["messages"] as never)).toBe(false);
+      expect(hasBreakpoint(retry)).toBe(false);
       expect(events.filter((e) => e.type === "turn_complete").at(-1)).toMatchObject({ stopReason: "end_turn" });
     } finally { vi.unstubAllGlobals(); }
   });
 });
 
-describe("OpenAI usage accounting", () => {
+describe.each(APIS)("OpenAI usage accounting: %s", (api) => {
   it("splits cache writes out of prompt_tokens instead of reporting them as zero", async () => {
     // cacheWriteTokens was hardcoded to 0, so on 5.6 — the first family to report and bill them
     // at 1.25x input — those tokens were both invisible and costed as ordinary input.
-    const fetchMock = vi.fn().mockResolvedValue(okResponse({ cached: 6_000, cacheWrite: 1_500 }));
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(api, { cached: 6_000, cacheWrite: 1_500 }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const usage = usageEvent(await collect(createSession("gpt-5.6-sol"), "hello"));
+      const usage = usageEvent(await collect(createSession(api, "gpt-5.6-sol"), "hello"));
       expect(usage).toMatchObject({ cacheReadTokens: 6_000, cacheWriteTokens: 1_500, outputTokens: 500 });
       // The three input categories must still sum to the reported prompt_tokens.
       expect(usage!.inputTokens + usage!.cacheReadTokens + usage!.cacheWriteTokens).toBe(10_000);
@@ -303,28 +322,28 @@ describe("OpenAI usage accounting", () => {
   it("reports the tier that served the turn, not the one that was asked for", async () => {
     // OpenAI is explicit that the echoed tier can differ from the requested one, and billing
     // follows what served it — costing a downgraded flex turn at half rates would under-report.
-    const fetchMock = vi.fn().mockResolvedValue(okResponse({ servedTier: "default" }));
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(api, { servedTier: "default" }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const usage = usageEvent(await collect(createSession("gpt-5.6-sol", "flex"), "hello"));
+      const usage = usageEvent(await collect(createSession(api, "gpt-5.6-sol", "flex"), "hello"));
       expect(bodyOf(fetchMock, 0)["service_tier"]).toBe("flex");
       expect(usage?.serviceTier).toBe("default");
     } finally { vi.unstubAllGlobals(); }
   });
 
   it("reports flex when flex actually served the turn", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okResponse({ servedTier: "flex" }));
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(api, { servedTier: "flex" }));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      expect(usageEvent(await collect(createSession("gpt-5.6-sol", "flex"), "hello"))?.serviceTier).toBe("flex");
+      expect(usageEvent(await collect(createSession(api, "gpt-5.6-sol", "flex"), "hello"))?.serviceTier).toBe("flex");
     } finally { vi.unstubAllGlobals(); }
   });
 
   it("falls back to the requested tier when the backend echoes nothing", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(api));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      expect(usageEvent(await collect(createSession("gpt-5.6-sol", "flex"), "hello"))?.serviceTier).toBe("flex");
+      expect(usageEvent(await collect(createSession(api, "gpt-5.6-sol", "flex"), "hello"))?.serviceTier).toBe("flex");
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -333,10 +352,10 @@ describe("OpenAI usage accounting", () => {
     // otherwise a turn charged in full would be reported at half price.
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(badResponse(429))
-      .mockResolvedValueOnce(okResponse());
+      .mockResolvedValueOnce(okResponse(api));
     vi.stubGlobal("fetch", fetchMock);
     try {
-      const usage = usageEvent(await collect(createSession("gpt-5.6-sol", "flex"), "hello"));
+      const usage = usageEvent(await collect(createSession(api, "gpt-5.6-sol", "flex"), "hello"));
       expect(bodyOf(fetchMock, 1)["service_tier"]).toBeUndefined();
       expect(usage?.serviceTier).toBeUndefined();
     } finally { vi.unstubAllGlobals(); }

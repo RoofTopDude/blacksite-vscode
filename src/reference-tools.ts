@@ -632,7 +632,7 @@ export class ReferenceToolService {
     const topK = Math.min(50, Math.max(1, typeof payload["topK"] === "number" ? Math.floor(payload["topK"]) : 10));
 
     const embedding = this.rag.buildEmbeddingService();
-    const vector = await embedding.embed(query);
+    const vector = await embedding.embed(query, "query");
     const vectors = new ExactLocalVectorProvider(this.rag.database);
     const hits = await vectors.search(vector, {
       topK: requestedName ? Math.min(200, topK * 5) : topK,

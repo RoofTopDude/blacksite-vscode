@@ -7,6 +7,29 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- **Google Gemini.** A new provider in **Settings > Model**, with two ways to use it:
+  - **An API key** from Google AI Studio gives you Gemini in all of Blacksite: chat, plan runs,
+    subagents and Ticket Loops, with pictures, sound and video, thinking levels and live prices.
+  - **A Google account** uses your Gemini plan, free or paid, in the chat. Google lets other apps
+    show its own agent, Antigravity, but not use a plan's models directly, so Antigravity does the
+    work with its own tools. Blacksite shows it, asks you before it edits files or runs commands,
+    and keeps the diffs. It needs Google's Antigravity CLI, which the settings page helps you install.
+  - [What each one can do](https://rooftopdude.github.io/blacksite-vscode/docs/providers-and-models.html#using-gemini)
+- **Choose the effort in the chat.** A new picker beside the model sets how much it thinks before it
+  answers, with every provider. It lists the levels your model has and marks its default. Older Claude
+  models have a number of thinking tokens instead.
+- **Web search with every provider.** OpenAI with an API key, Gemini and AWS Bedrock join Claude,
+  OpenRouter and ChatGPT. The agent asks once before a provider's first search, and the card says what
+  it costs. Answers list their web sources underneath.
+- **More of what your provider offers**, in **Settings > Generation**, shown only where the model has it:
+  - Cheaper or faster replies (Flex, Priority) on Gemini, Bedrock and OpenRouter, and Ultrafast on OpenAI.
+  - Pro mode on GPT-5.6 to 6.2, and every reasoning depth OpenRouter lists for a model.
+  - Reasoning effort on Bedrock for GPT-5.4 and later, GPT-OSS, GLM 5.3 and 5.4, and Nova 2 Lite. GPT
+    models there now show their reasoning too.
+  - Zero data retention routing on OpenRouter, in **Settings > Model**.
+- **Bedrock API keys** work as well as AWS access keys.
+- **Gemini embeddings** for memory, data and attachment search.
+- [What each provider adds](https://rooftopdude.github.io/blacksite-vscode/docs/providers-and-models.html#what-each-provider-adds)
 - **Scenes that look filmed.** Shadows soften with distance, corners darken, bright things glow, and
   the lens focuses on what matters and can move that focus during a shot. Saved pictures and videos
   draw every frame many times over, so shadows, blur and motion come out smooth.
@@ -24,9 +47,35 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- OpenAI's reasoning models use its Responses API by default, so they keep their reasoning between tool
+  calls and can search the web. Newer ones accept tools no other way. Custom endpoints are unchanged.
+- OpenRouter costs are the ones it reports, not estimates.
+- Allowing web search for a session covers the provider you allowed it for. Switching asks again.
+  If you chose **Always allow**, it now covers the newly added providers too.
 - A scene shows a still picture at once, and starts playing when it is ready.
 - The full-size view has the same controls as the card: comment on a moment, move the camera, use
   the sliders. What you set in one shows in the other.
+
+### Fixed
+
+- Models behind OpenRouter lost their reasoning at every tool call.
+- An `AWS_REGION` set in the environment was ignored when the keys came from an AWS profile.
+- Changing the thinking setting in the chat put Claude's effort back to its default. For newer Claude
+  models it also offered token counts, which they ignore.
+- Settings showed Temperature, Top P, penalty and seed controls for models they had no effect on. Only
+  the ones that are sent are shown, and Top P now works on Bedrock for models other than Claude.
+- A model on Bedrock that refused two things Blacksite sends, such as cache markers and a tier, failed
+  the turn. Blacksite now drops each and carries on.
+- OpenRouter routing choices could not be set back to Default, nor its site headers cleared.
+- A change made by a command or tool to a file you have open could go missing from the diffs, and
+  from what a rewind restores, because the editor had not noticed the change yet.
+- A rewind could say it had restored an open file that the editor then failed to save.
+- With several folders open that contain the same path, a rewind could leave out one of those files.
+- **An API key could go to the wrong provider** in two cases: a subagent on another provider that had
+  no key of its own was given the chat's, and compacting a chat right after a reload opened it with
+  the key of the provider that writes the summary.
+- A command you have denied is now refused inside a wrapper or another shell too, such as
+  `nohup bash -c "…"` when `bash` is denied.
 
 ### Codebase Map
 

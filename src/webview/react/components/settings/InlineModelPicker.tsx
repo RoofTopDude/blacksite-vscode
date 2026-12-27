@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
 import type { ProviderName } from "@/lib/protocol";
+import { GOOGLE_CHAT_ONLY, PROVIDER_TABS, planFor, providerConnected } from "./helpers";
 import { ModelPickerList } from "./ModelPickerList";
 
 export interface InlineModelPickerProps {
@@ -25,8 +26,8 @@ export function InlineModelPicker({ provider, selectedModel, onSelect, placehold
 
   const models = store.providerModels[provider] ?? [];
   const loading = store.providerModelsLoading[provider] ?? false;
-  const keySet = provider === "openai" && store.settings.providerSettings.openai?.authMode === "chatgpt"
-    ? store.chatgpt.status === "connected" : !!store.keyStatus[provider];
+  const chatOnly = planFor(store.settings, provider) === "google";
+  const keySet = !chatOnly && providerConnected(store, provider);
 
   // Refresh on every open so the catalog is never stale — TTL-guarded in the store,
   // and the cached list stays rendered while the refresh runs.
@@ -83,7 +84,9 @@ export function InlineModelPicker({ provider, selectedModel, onSelect, placehold
 
       {!keySet && (
         <div className="text-xs text-[color:var(--s-warn)]">
-          No API key for {provider} — set it in the Model tab to browse live models.
+          {chatOnly
+            ? GOOGLE_CHAT_ONLY
+            : `No API key for ${PROVIDER_TABS.find((tab) => tab.id === provider)?.label ?? provider} — set it in the Model tab to browse live models.`}
         </div>
       )}
 

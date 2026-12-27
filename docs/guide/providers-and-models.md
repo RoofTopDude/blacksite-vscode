@@ -1,6 +1,6 @@
 # Providers, Keys & Models
 
-Blacksite talks to four model providers. You supply the account and the credentials; requests go
+Blacksite talks to five model providers. You supply the account and the credentials; requests go
 straight from your machine to that provider's API. There is no Blacksite server in the path, so
 your provider's own dashboard is the authoritative record of what you spent and what you sent.
 
@@ -17,6 +17,7 @@ requirements for a first request.
 | **Anthropic** | `anthropic` | API key | The default. Direct access to the Claude family. |
 | **OpenRouter** | `openrouter` | API key | One key, many vendors' models. Easiest way to try several. |
 | **OpenAI** | `openai` | API key or ChatGPT sign-in | API billing or your plan's Codex allowance. |
+| **Google Gemini** | `gemini` | API key or Google account | A key gives you all of Blacksite. A Google account uses your Gemini plan, in the chat only. |
 | **AWS Bedrock** | `bedrock` | AWS credential chain | SigV4-signed. For teams already inside AWS. |
 
 Choose it in the **Settings** panel inside the Blacksite sidebar. The sidebar is the source of
@@ -26,12 +27,44 @@ also reads once as its starting provider.
 ### Why the choice matters less than you'd think
 
 Blacksite normalizes every provider onto one internal event stream before the agent loop sees it.
-Five separate streaming implementations converge on a single event type, so switching providers
+Six separate streaming implementations converge on a single event type, so switching providers
 mid-project changes which API is called and nothing else about how the agent behaves. Tool schemas
 are converted per provider at request time rather than authored several times.
 
 The practical consequence: pick whichever provider you already have billing set up with, and change
 your mind later without rework.
+
+### What each provider adds
+
+Every provider gets the same agent, tools and approvals. On top of that, Blacksite uses what the
+provider itself offers:
+
+| | Web search | Reasoning depth | Price and speed choices | Embeddings |
+| --- | --- | --- | --- | --- |
+| **Claude** (Anthropic API) | Claude's own | Effort, or a thinking budget on older models | Fast mode, on models that have it | None; Voyage AI, or an OpenAI or OpenRouter key |
+| **OpenAI** (API key) | OpenAI's own, on reasoning models | Reasoning effort, and Pro mode from GPT-5.6 to 6.2 | Standard, Flex, Fast, and Ultrafast on some models | Yes |
+| **OpenAI** (ChatGPT sign-in) | OpenAI's own | Reasoning effort | Speed, on models that offer it | Needs a key |
+| **Gemini** (API key) | Google's own, on Gemini 3 and later | Thinking level | Standard, Flex, Priority | Yes |
+| **Gemini** (Google account) | Antigravity's own | Chosen with the model | Set by your plan | Needs a key |
+| **OpenRouter** | The model's own, otherwise Exa | The depths its catalog lists for the model, and Pro mode for OpenAI's | The tiers the model's providers offer | Yes |
+| **AWS Bedrock** | AWS Web Search, with an AWS access key | Effort, or a thinking budget on older Claude models. Reasoning effort on GPT-5.4 and later, GPT-OSS, GLM 5.3 and 5.4, and Nova 2 Lite (Converse only) | Standard, Flex, Priority (Converse only) | Yes |
+
+Search is off until you allow it: see [Web search](browser-research.html#web-search). The reasoning
+and tier controls are in **Settings > Generation**, and show only what the selected model has.
+
+- **Flex** costs about half as much and answers more slowly. **Priority**, **Fast** and **Ultrafast**
+  cost more and answer sooner. If a tier has no room, or the model does not have it, Blacksite says
+  so and runs at Standard.
+- **Reasoning carries over between steps** on every provider, so a model picks up where it was after a
+  tool call. On Bedrock that is Claude's; other models there start their reasoning afresh. OpenAI does this on its Responses API, which Blacksite uses for its reasoning models. For
+  another endpoint that speaks OpenAI's format, turn on **Responses API** if it has one.
+- **OpenRouter** reports what each request cost, and Blacksite shows that figure instead of an
+  estimate. **Zero data retention only** limits it to upstream providers that keep nothing.
+
+Some things providers offer are left out on purpose, because they would act outside Blacksite's
+tools and approvals or do again what those already do: code run on the provider's servers, hosted
+shells, computer use and file stores, and fetching a page by address, which `web_read` does after
+asking you about the site.
 
 ### Following a live request
 
@@ -129,10 +162,69 @@ require API credentials. Return to **API key** authentication to use the standar
 
 #### What is not connected, on purpose
 
-ChatGPT sign-in gives Blacksite the model, not Codex's own agent. Codex's shell, file editing, web search, apps, plugins, memories and multi-agent
-tools stay off so that every action goes through Blacksite's tools and approvals. Sampling,
+ChatGPT sign-in gives Blacksite the model, not Codex's own agent. Codex's shell, file editing, apps,
+plugins, memories and multi-agent tools stay off so that every action goes through Blacksite's tools and
+approvals. Its web search is available once you allow it, like any other provider's. Sampling,
 output limits and prompt caching follow the model and cannot be changed. Codex's
 own conversation storage, review mode and voice features are not used.
+
+### Using Gemini
+
+In **Settings > Model**, choose **Gemini**, then pick one of two ways to pay for it.
+
+| | API key | Google account |
+| --- | --- | --- |
+| Billed to | Your Google Cloud project, or its free tier | Your Gemini plan, free or paid |
+| Runs | Blacksite's own agent, with all its tools | Google's Antigravity agent, with its tools |
+| Chat, edits, commands, approvals | Yes | Yes |
+| Plan runs, subagents, Ticket Loops, compaction, the Codebase Map tools | Yes | No |
+| Needs | A key | Antigravity CLI |
+
+#### With an API key
+
+Create a key in [Google AI Studio](https://aistudio.google.com/apikey), then set it on the same page.
+This is the way Google recommends for apps like Blacksite. Google may use what you send on its free
+tier to improve its products; on the paid tier it does not. While Google Search is on, Google keeps what
+is sent and answered for 30 days. Its [terms](https://ai.google.dev/gemini-api/terms)
+allow only the paid tier in the EEA, Switzerland and the UK.
+
+#### With a Google account
+
+1. Choose **Google account** under **Authentication**.
+2. If Antigravity CLI is not installed, choose **Install Antigravity CLI**. Google's installer
+   appears in a terminal; press Enter to run it, then choose **Check again**.
+3. Choose **Sign in with Google** and finish in your browser. If you already use Antigravity on this
+   computer, you are signed in already.
+4. Pick a model and send a message.
+
+Google does not let other apps use a Gemini plan's models directly. It does let them put their own
+interface on its own agent, unchanged, and that is what this does. Blacksite sends your message to
+Antigravity, shows what it says and does, and answers its questions. It never reads or stores
+Antigravity's sign-in.
+
+**What Blacksite still does.** Antigravity asks before it edits a file or runs a command, and that
+question goes through [Blacksite's approvals](approvals-and-safety.html): your command rules, **Allow
+all**, Auto-approve and Bypass permissions all apply. Changes to your project show as diffs and can
+be rewound; a rewind lists any that were made elsewhere, which stay. Plan mode is read-only. You can add a message while it works, or stop it. Your
+[hooks](approvals-and-safety.html#lifecycle-hooks) run too, except that `PreToolUse` can only stop
+what Antigravity asks about, which leaves out reading and searching.
+
+**What is different.**
+
+- Instructions, skills, MCP servers and settings come from Antigravity's own configuration, not from
+  Blacksite's. The files and context you attach to a message are still sent.
+- Rules you have set in Antigravity to allow something without asking still count. Blacksite is not
+  asked about those, and may miss the diff of an edit made that way.
+- Auto-approve has no model to review with here, so what it can't settle by its fixed rules comes to
+  you.
+- Antigravity manages its own context. If you rewind, switch from another provider mid-chat, or its
+  conversation is gone, Blacksite starts a new one and gives it the chat so far.
+- There are no prices, because nothing is billed by the token. When your plan's allowance runs out,
+  the chat says so.
+- **Sign out** signs Antigravity out on the whole computer, because it is Antigravity's own sign-in.
+
+Turning off telemetry in VS Code turns off Antigravity's when Blacksite starts it. If `agy` is
+somewhere unusual, set `blacksite.gemini.antigravityPath`.
 
 ### Using an API key
 
@@ -147,14 +239,20 @@ without re-prompting.
 
 ### AWS Bedrock
 
-Bedrock does not use a pasted key. Blacksite resolves credentials through the standard AWS chain:
+If AWS is set up on this computer there is nothing to paste. Blacksite resolves credentials through the
+standard AWS chain:
 
-1. Environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`)
+1. Environment variables (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, or a Bedrock
+   API key in `AWS_BEARER_TOKEN_BEDROCK`, with the region in `AWS_REGION`)
 2. Shared config and credentials files (`~/.aws/config`, `~/.aws/credentials`), including named
    profiles and SSO
 3. Container and instance metadata roles
 
 If `aws sts get-caller-identity` works in your terminal, Blacksite will authenticate.
+
+Otherwise run **Blacksite: Set API Key**, choose Bedrock, and enter an AWS access key or a Bedrock API
+key. A Bedrock API key opens the models only: web search needs an access key, in a region that has
+[AWS Web Search](browser-research.html#web-search).
 
 Bedrock also has a second choice — the API path, toggled in the sidebar Settings and mirrored to
 `blacksite.bedrockApi`:
@@ -204,7 +302,9 @@ models that take each kind, and can list only those.
 | Provider | Pictures | Sound | Video |
 | --- | --- | --- | --- |
 | Anthropic | Yes | No | No |
-| OpenAI (API key or ChatGPT) | Yes | WAV and MP3, on the models that hear | No |
+| OpenAI (API key) | Yes | WAV and MP3, on the models that hear; also M4A, OGG and WebM on its reasoning models | No |
+| OpenAI (ChatGPT) | Yes | WAV and MP3, on the models that hear | No |
+| Google Gemini (key or account) | Yes | Yes | Yes |
 | OpenRouter | On models that see | On models that hear, such as Gemini | On models that watch, such as Gemini |
 | AWS Bedrock (Converse) | On models that see | On models that hear, such as Nova | On models that watch, such as Nova |
 | AWS Bedrock (Mantle) | Yes | No | No |
@@ -231,9 +331,18 @@ generations. Blacksite handles the difference for you, but it helps to know what
 - **Budgeted thinking** (Claude 3.7 through 4.5): a fixed `budget_tokens` allowance.
 - **No thinking**: everything else.
 
+Gemini models have a **thinking level** instead, from minimal to high. The choices shown are the ones
+the selected model has, and its own default applies until you pick one.
+
+Other models that reason, whether through OpenAI, OpenRouter or Bedrock, have a **reasoning effort** in
+the same way.
+
 Which dialect a request uses is a function of the model, not a global setting, and the newer models
 reject the older shape outright. Blacksite picks the right one per model — including for models
 released after this build, which it assumes speak the newest dialect rather than failing closed.
+
+Set it beside the model under the message box, or in **Settings > Generation**. A change made while the
+agent is working applies from your next message.
 
 Raise effort for genuinely hard reasoning: root-causing a race condition, planning a migration.
 Leave it at the default for ordinary work. Thinking tokens are billed like any other output tokens.

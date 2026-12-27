@@ -1,0 +1,53 @@
+[
+  {
+    "url": "https://generativelanguage.googleapis.com/v1beta/interactions",
+    "headers": {
+      "api-revision": "2026-05-20",
+      "content-type": "application/json",
+      "x-goog-api-client": "blacksite-vscode/1.0",
+      "x-goog-api-key": "test-key"
+    },
+    "bodySha256": "f7a02844d0b91992",
+    "body": {
+      "model": "gemini-helium",
+      "store": false,
+      "stream": true,
+      "system_instruction": "You are the snapshot agent.",
+      "input": [
+        {
+          "type": "user_input",
+          "content": [
+            {
+              "type": "text",
+              "text": "What is the current Node LTS?"
+            }
+          ]
+        }
+      ],
+      "tools": {
+        "names": [
+          "google_search",
+          "shell_run",
+          "file_list",
+          "file_read",
+          "file_write",
+          "workspace_refresh",
+          "file_glob",
+          "file_search",
+          "test_run",
+          "git_op",
+          "tool_output_page",
+          "tool_output_search",
+          "question_card",
+          "tool_search"
+        ],
+        "sha256": "16b1c0126a8333d1"
+      },
+      "generation_config": {
+        "max_output_tokens": 32768,
+        "thinking_level": "medium",
+        "thinking_summaries": "auto"
+      }
+    }
+  }
+]

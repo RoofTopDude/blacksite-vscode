@@ -9,7 +9,7 @@ import * as vscodeMock from "./helpers/vscode-mock.js";
    does not model. Both are attached per test and removed afterwards. */
 type MockWorkspace = typeof vscodeMock.workspace & {
   textDocuments?: unknown[];
-  fs?: { readFile(uri: { fsPath: string }): Promise<Uint8Array> };
+  fs?: { readFile(uri: { fsPath: string }): Promise<Uint8Array>; stat(uri: { fsPath: string }): Promise<unknown> };
 };
 const workspace = vscodeMock.workspace as MockWorkspace;
 
@@ -35,6 +35,7 @@ beforeEach(() => {
       if (gate) await gate;
       return fs.promises.readFile(uri.fsPath);
     },
+    stat: (uri) => fs.promises.stat(uri.fsPath),
   };
 });
 
@@ -59,6 +60,41 @@ describe("EditDiffJournal", () => {
     const { total, sum } = accounted(journal);
     expect(total).toBe(sum);
     journal.dispose();
+  });
+
+  /* A program that writes files itself is ahead of the editor: the buffer of an open file still
+     holds the old text for a moment after the write. */
+  describe("a file that is open in the editor", () => {
+    const open = (file: string, text: string, isDirty = false) => {
+      const uri = vscodeMock.Uri.file(file);
+      workspace.textDocuments = [{ uri, isDirty, getText: () => text }];
+    };
+    const change = async (before: string | Buffer, buffer: string, after: string | Buffer | null, isDirty = false) => {
+      const file = path.join(root, "a.txt");
+      fs.writeFileSync(file, before);
+      open(file, buffer, isDirty);
+      const journal = new EditDiffJournal(root);
+      await journal.captureBefore("call-1", "file_write", { path: "a.txt" });
+      if (after === null) fs.rmSync(file); else fs.writeFileSync(file, after);
+      const summaries = await journal.captureAfter("call-1", true);
+      journal.dispose();
+      return summaries.map(({ additions, deletions }) => ({ additions, deletions }));
+    };
+
+    it("shows what was written to disk before the editor has caught up", async () => {
+      expect(await change("one\n", "one\n", "one\ntwo\n")).toEqual([{ additions: 1, deletions: 0 }]);
+      expect(await change("one\n", "one\n", null)).toEqual([{ additions: 0, deletions: 2 }]);
+    });
+
+    it("starts from the disk when an earlier write has not reached the editor yet", async () => {
+      expect(await change("one\ntwo\n", "one\n", "one\ntwo\nthree\n")).toEqual([{ additions: 1, deletions: 0 }]);
+    });
+
+    it("keeps to the buffer when it is unsaved, or says the same as the disk", async () => {
+      expect(await change("one\n", "unsaved\n", "two\n", true)).toEqual([]);
+      expect(await change("\uFEFFone\r\ntwo\n", "one\ntwo\n", "\uFEFFone\r\ntwo\r\n")).toEqual([]);
+      expect(await change(Buffer.from([0x63, 0x61, 0x66, 0xe9]), "café", Buffer.from([0x63, 0x61, 0x66, 0xe8]))).toEqual([]);
+    });
   });
 
   /* A retried call (or another lane's eviction) can drop the entry while captureAfter is reading

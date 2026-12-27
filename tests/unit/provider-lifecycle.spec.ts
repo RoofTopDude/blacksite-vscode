@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentSession, type AgentEvent, type AgentSessionOptions } from "../../src/agent-session.js";
 import { eventFrame, streamFromChunks } from "@blacksite-agent/llm/testing";
-import { responsesSseStream } from "@blacksite-agent/llm/testing";
+import { geminiSseStream, geminiTurnEvents, responsesSseStream } from "@blacksite-agent/llm/testing";
 
 // Exercise every advertised transport through the real session and mocked wire.
 const transports = [
@@ -11,6 +11,7 @@ const transports = [
   { name: "OpenAI Chat", provider: "openai", model: "gpt-4.1", wire: "chat" },
   { name: "OpenAI Responses", provider: "openai", model: "o3", useResponsesApi: true, wire: "responses" },
   { name: "OpenRouter", provider: "openrouter", model: "anthropic/claude-sonnet-4.6", wire: "chat" },
+  { name: "Gemini", provider: "gemini", model: "gemini-helium", wire: "gemini" },
 ] as const;
 
 type Transport = typeof transports[number];
@@ -19,6 +20,10 @@ function response(wire: Transport["wire"], opts: { tool?: boolean; incomplete?: 
   const text = opts.incomplete ? "Partial answer" : "Complete answer";
   const input = JSON.stringify({ path: "." });
   let events: Array<Record<string, unknown>>;
+  if (wire === "gemini") {
+    events = geminiTurnEvents({ ...(opts.tool ? { calls: [{ id: "call_1", name: "file_list", args: { path: "." } }] } : { text: [text] }), usage: { total_input_tokens: 10, total_output_tokens: 5 } });
+    return { ok: true, body: geminiSseStream(opts.incomplete ? events.slice(0, -2) : events, { done: !opts.incomplete }) };
+  }
   if (wire === "bedrock") {
     const frames = opts.tool ? [
       eventFrame("contentBlockStart", { contentBlockIndex: 0, start: { toolUse: { toolUseId: "call_1", name: "file_list" } } }),

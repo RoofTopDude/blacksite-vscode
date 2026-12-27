@@ -14,9 +14,12 @@ import {
 } from "@blacksite-agent/llm";
 
 export interface ProviderSettings {
-  authMode?: "apiKey" | "chatgpt";
+  /** How the provider is reached. `chatgpt` is OpenAI's plan, through Codex; `google` is a Google
+   *  account, which runs Google's own agent, Antigravity, instead of Blacksite's (see
+   *  external-agent/). Everything else uses an API key. */
+  authMode?: "apiKey" | "chatgpt" | "google";
   model: string;
-  /** OpenAI only: the API-key model, kept while ChatGPT sign-in is active so switching back
+  /** OpenAI and Gemini: the API-key model, kept while a sign-in is active so switching back
    *  restores it rather than resetting to the default. */
   apiKeyModel?: string;
   temperature: number;
@@ -25,7 +28,8 @@ export interface ProviderSettings {
    *  it will ask for (see MAX_ESCALATED_OUTPUT_TOKENS_UNLIMITED in agent-session.ts). */
   maxTokensUnlimited?: boolean;
   thinking?: ThinkingConfig;
-  /** Full OpenAI depth ladder — clamped per model family at request time. */
+  /** Full OpenAI depth ladder — clamped per model family at request time. Gemini's thinking levels
+   *  are a subset of it and use the same field. */
   reasoningEffort?: OpenAIReasoningEffort;
   /** The depth chosen under ChatGPT sign-in. Kept apart from `reasoningEffort` because the two
    *  routes offer different rungs: an API-key choice such as "Off" does not exist on a ChatGPT
@@ -62,9 +66,12 @@ export interface ProviderSettings {
    *  session's own client-side auto-compression is skipped for this provider — running both
    *  would double-summarize and waste a full extra model call for no benefit. */
   compactionTriggerTokens?: number;
-  /** Use the OpenAI Responses API instead of Chat Completions — reasoning continuity across
-   *  tool-call turns. Only takes effect for a reasoning model on the openai provider. */
+  /** Use the OpenAI Responses API instead of Chat Completions, for reasoning that carries across
+   *  tool calls and for web search. Unset leaves it to the model and endpoint: see
+   *  openAIResponsesUse. */
   useResponsesApi?: boolean;
+  /** OpenAI's Pro mode: more work on each answer, on the models that have it. */
+  reasoningMode?: "standard" | "pro";
   /** Sampling controls beyond temperature, keyed by SamplingKey. Stored per provider; only
    *  the subset the selected model accepts is offered in the UI or sent on the wire — see
    *  sampling-parameters.ts. */
@@ -91,7 +98,7 @@ export interface AgentMemorySettings {
 }
 
 export interface EmbeddingSettings {
-  /** Embedding provider — openai/openrouter/bedrock embed directly; voyage is a dedicated
+  /** Embedding provider — openai/openrouter/gemini/bedrock embed directly; voyage is a dedicated
    *  embeddings-only provider (Anthropic's recommended partner); anthropic itself has no
    *  embeddings endpoint and falls back to an openai/openrouter key. */
   provider?: ProviderName | "voyage";
@@ -131,8 +138,10 @@ export interface OpenRouterConfig {
   providerOrder?: string[];
   /** When false, only the ordered providers are tried — no silent fallback to others. */
   allowFallbacks?: boolean;
-  /** "deny" restricts routing to providers with a zero-data-retention policy. */
+  /** "deny" leaves out providers that may store or train on prompts. */
   dataCollection?: "allow" | "deny";
+  /** Route only to endpoints that keep nothing at all. */
+  zdr?: boolean;
   sort?: "price" | "throughput" | "latency";
 }
 
@@ -203,10 +212,11 @@ export function normalizeCostGuardrails(value: CostGuardrailSettings | undefined
 // write premium is a small, one-time cost against a session; a cold cache on every turn is not.
 // Only Anthropic-direct, Bedrock Mantle, and OpenRouter's Claude/Gemini cache-control path
 // actually consume this field today (see cacheControlFor's callers) — it is a harmless no-op for
-// direct OpenAI and Bedrock Converse, whose own cache dialects don't expose a TTL choice.
+// direct OpenAI, Gemini and Bedrock Converse, whose own cache dialects don't expose a TTL choice.
 export const PROVIDER_DEFAULTS: Record<ProviderName, ProviderSettings> = {
   anthropic:  { model: "claude-sonnet-5",             temperature: 1.0, maxTokens: 8192, thinking: { enabled: false, budgetTokens: 10000, effort: "high" }, cacheTtl: "1h" },
   openrouter: { model: "anthropic/claude-sonnet-5",   temperature: 1.0, maxTokens: 8192, cacheTtl: "1h" },
   openai:     { model: "gpt-5.6-terra",               temperature: 1.0, maxTokens: 8192, cacheTtl: "1h" },
+  gemini:     { model: "gemini-helium",               temperature: 1.0, maxTokens: 8192, cacheTtl: "1h" },
   bedrock:    { model: BEDROCK_CONVERSE_DEFAULT_MODEL, temperature: 1.0, maxTokens: 8192, thinking: { enabled: false, budgetTokens: 10000, effort: "high" }, cacheTtl: "1h" },
 };

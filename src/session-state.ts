@@ -83,6 +83,9 @@ export interface PersistedSessionState {
   autoContinueCount?: number;
   pendingGate?: PendingGateState;
   providerState?: Record<string, unknown>;
+  /** The conversation of an agent that keeps its own (see external-agent.ts), and which state of
+   *  this chat it holds. */
+  externalSession?: { id: string; upTo: string };
   fullHistory?: SessionMessage[];
   /** Workspace-relative paths edited this session with no qualifying
       Codebase Map note recorded since — see AgentSession's end-of-turn

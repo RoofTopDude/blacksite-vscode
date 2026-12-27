@@ -11,6 +11,7 @@
    object on the wire — so the marker is built by the Anthropic module, not duplicated here. */
 import { cacheControlFor } from "./anthropic.js";
 import { isTimedMedia, mediaFormat } from "../media.js";
+import { openRouterDetailsFor } from "./openrouter.js";
 import type {
   AgentMessage,
   AudioBlock,
@@ -36,6 +37,8 @@ export interface OAIMessage {
   content: string | OAIContentPart[] | null;
   tool_calls?: OAIToolCall[];
   tool_call_id?: string;
+  /** OpenRouter only. See wire/openrouter.ts. */
+  reasoning_details?: Array<Record<string, unknown>>;
 }
 
 /**
@@ -342,8 +345,8 @@ export function hasOpenAICacheBreakpoint(messages: OAIMessage[]): boolean {
  * before any tail existed, which is why cacheR sat flat near 30k while cacheW climbed all session.
  *
  * Anchors go on user and developer messages and on tool results, which take a breakpoint once their
- * `output` is a list of `input_text` parts rather than a bare string. Every result is sent in that
- * form, anchored or not, so a result does not change shape when its anchor moves on.
+ * `output` is a list of `input_text` parts rather than a bare string. Every one of them is sent in
+ * that form, anchored or not, so an item does not change shape when its anchor moves on.
  *
  * MUST be called before {@link appendResponsesWorkspaceContextTail}, for the same reason its Chat
  * Completions twin must: anchoring the volatile tail is the failure being fixed, not the fix.
@@ -351,21 +354,23 @@ export function hasOpenAICacheBreakpoint(messages: OAIMessage[]): boolean {
  */
 export function withResponsesCacheBreakpoints(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
   const isResult = (item: Record<string, unknown> | undefined): boolean => item?.["type"] === "function_call_output";
-  const out = items.map((item) => (isResult(item) && typeof item["output"] === "string" && item["output"]
-    ? { ...item, output: [{ type: "input_text", text: item["output"] }] }
-    : item));
+  const field = (item: Record<string, unknown>): "output" | "content" | undefined =>
+    isResult(item) ? "output" : item["type"] === "message" && item["role"] !== "assistant" ? "content" : undefined;
+  const out = items.map((item) => {
+    const key = field(item);
+    return key && typeof item[key] === "string" && item[key] ? { ...item, [key]: [{ type: "input_text", text: item[key] }] } : item;
+  });
   const anchor = (index: number): boolean => {
     const item = out[index]!;
-    const field = isResult(item) ? "output" : item["type"] === "message" && item["role"] !== "assistant" ? "content" : undefined;
-    if (!field) return false;
-    const value = item[field];
-    // An empty string is not a valid anchor — same rule as the Chat Completions twin.
-    const parts: Array<Record<string, unknown>> = typeof value === "string" ? (value ? [{ type: "input_text", text: value }] : [])
-      : Array.isArray(value) ? (value as Array<Record<string, unknown>>).slice() : [];
+    const key = field(item);
+    if (!key) return false;
+    const value = item[key];
+    // An empty string stayed a string above, and is not a valid anchor.
+    const parts: Array<Record<string, unknown>> = Array.isArray(value) ? (value as Array<Record<string, unknown>>).slice() : [];
     const last = parts.map((part) => part["type"] === "input_text").lastIndexOf(true);
     if (last < 0) return false;
     parts[last] = { ...parts[last], prompt_cache_breakpoint: { mode: "explicit" } };
-    out[index] = { ...item, [field]: parts };
+    out[index] = { ...item, [key]: parts };
     return true;
   };
 
@@ -456,7 +461,8 @@ export function hasOpenRouterToolTailAnchor(messages: OAIMessage[]): boolean {
   return messages.some((msg) => msg.role === "tool" && Array.isArray(msg.content));
 }
 
-export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string): OAIMessage[] {
+/** `openRouterModel` names the model behind OpenRouter, whose reasoning then goes back with its turns. */
+export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string, openRouterModel?: string): OAIMessage[] {
   const result: OAIMessage[] = [{ role: "system", content: systemPrompt }];
   // OpenAI/OpenRouter reject a tool message ("function call output") whose tool_call_id has
   // no matching assistant tool_call — a fatal 400 that ends the whole run (observed in the
@@ -506,7 +512,7 @@ export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string)
       } else {
         const textBlocks = (msg.content as ContentBlock[]).filter((b): b is TextBlock => b.type === "text");
         const toolBlocks = (msg.content as ContentBlock[]).filter((b): b is ToolUseBlock => b.type === "tool_use");
-        const content = textBlocks.map((t) => t.text).join("\n") || null;
+        const content = joinAssistantText(textBlocks) || null;
         const tool_calls = toolBlocks.length > 0 ? toolBlocks.map((tb) => {
           emittedCallIds.add(tb.id);
           return {
@@ -518,7 +524,8 @@ export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string)
         // A bare {role:assistant, content:null} with no tool calls contributes nothing and can
         // desync tool pairing on some providers — skip it entirely.
         if (content === null && !tool_calls) continue;
-        result.push({ role: "assistant", content, tool_calls });
+        const details = openRouterModel ? openRouterDetailsFor(msg, openRouterModel) : undefined;
+        result.push({ role: "assistant", content, tool_calls, ...(details ? { reasoning_details: details } : {}) });
       }
     }
   }
@@ -532,6 +539,13 @@ export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string)
 // function_call | function_call_output | reasoning | ...) rather than Chat Completions' nested
 // per-turn message objects — a tool call and its result are each their own top-level item,
 // matched by `call_id` (this harness's `tool_use.id` / `tool_result.tool_use_id`).
+
+/** One assistant message from the text blocks of a turn. A cited sentence arrives as blocks of its own
+ *  that run on from each other; other blocks are separate paragraphs. */
+export function joinAssistantText(blocks: readonly TextBlock[]): string {
+  return blocks.reduce((text, block, index) =>
+    index === 0 ? block.text : text + (block.citations || blocks[index - 1]!.citations ? "" : "\n") + block.text, "");
+}
 
 /** Flat function-tool shape: `{type, name, description, parameters}`, not Chat Completions'
  *  `{type:"function", function:{name,...}}` nesting. No `strict` — OpenAI's strict-mode schema
@@ -549,6 +563,9 @@ export function toResponsesTools(
 
 /**
  * Convert session history into the Responses API's flat `input` item array.
+ *
+ * An assistant turn goes out in the order it happened: a reasoning item is only accepted in front of
+ * the message, search or call it led to.
  *
  * Reasoning items only round-trip when they carry a `reasoningItemId` — the discriminator for
  * "this came from the Responses API itself" versus an Anthropic-origin thinking block (which
@@ -602,34 +619,37 @@ export function toResponsesInputItems(messages: AgentMessage[], options: { codex
         if (msg.content) items.push({ type: "message", role: "assistant", content: msg.content });
         continue;
       }
-      const blocks = msg.content as ContentBlock[];
-      // Reasoning leads the turn it belongs to, matching how _appendAssistantTurn already
-      // orders history (reasoning, then text, then tool calls) — so iterating in the blocks'
-      // stored order already replays reasoning ahead of the tool calls it informed.
-      for (const block of blocks) {
-        if (block.type !== "thinking" || !block.reasoningItemId) continue;
-        const summary = block.thinking ? [{ type: "summary_text", text: block.thinking }] : [];
-        items.push({
-          type: "reasoning",
-          id: block.reasoningItemId,
-          summary,
-          ...(block.encryptedContent ? { encrypted_content: block.encryptedContent } : {}),
-        });
-      }
-      // A Codex search ran after the reasoning and before the reply it informed. Only Codex can
-      // read these items back; the direct Responses path never asks for them.
-      if (options.codexNative) {
-        for (const block of blocks) {
-          if (block.type === "provider_native" && block.provider === "codex") items.push(structuredClone(block.block));
+      // Text waiting for its message: neighbours with the same phase are one.
+      let pending: TextBlock[] = [];
+      const flush = (): void => {
+        const content = joinAssistantText(pending);
+        const phase = pending[0]?.phase;
+        if (content) items.push({ type: "message", role: "assistant", content, ...(phase ? { phase } : {}) });
+        pending = [];
+      };
+      for (const block of msg.content as ContentBlock[]) {
+        if (block.type === "text") {
+          if (pending.length && pending[0]!.phase !== block.phase) flush();
+          pending.push(block);
+        } else if (block.type === "thinking" && block.reasoningItemId) {
+          flush();
+          items.push({
+            type: "reasoning",
+            id: block.reasoningItemId,
+            summary: block.thinking ? [{ type: "summary_text", text: block.thinking }] : [],
+            ...(block.encryptedContent ? { encrypted_content: block.encryptedContent } : {}),
+          });
+        } else if (block.type === "tool_use") {
+          flush();
+          emittedCallIds.add(block.id);
+          items.push({ type: "function_call", call_id: block.id, name: block.name, arguments: JSON.stringify(block.input) });
+        } else if (block.type === "provider_native" && block.provider === (options.codexNative ? "codex" : "openai")) {
+          // A search the endpoint ran itself. Codex and the API each read back only their own.
+          flush();
+          items.push(structuredClone(block.block));
         }
       }
-      const textBlocks = blocks.filter((b): b is TextBlock => b.type === "text");
-      if (textBlocks.length) items.push({ type: "message", role: "assistant", content: textBlocks.map((t) => t.text).join("\n") });
-      const toolBlocks = blocks.filter((b): b is ToolUseBlock => b.type === "tool_use");
-      for (const tb of toolBlocks) {
-        emittedCallIds.add(tb.id);
-        items.push({ type: "function_call", call_id: tb.id, name: tb.name, arguments: JSON.stringify(tb.input) });
-      }
+      flush();
     }
   }
 

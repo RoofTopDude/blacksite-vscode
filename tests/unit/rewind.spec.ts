@@ -115,6 +115,93 @@ describe("restoring files from the edit journal", () => {
     expect(await journal.planRestore(point)).toEqual({ files: [], unrestorable: [] });
   });
 
+  describe("when the file is open in the editor", () => {
+    /** An open document, and what VS Code does with it: a save over a newer file on disk is refused. */
+    const open = (rel: string, text: string, saves = true) => {
+      const uri = vscodeMock.Uri.file(file(rel));
+      const document = {
+        uri, isDirty: false, getText: () => text, positionAt: () => new vscodeMock.Position(0, 0),
+        save: vi.fn(async () => { if (saves) { fs.writeFileSync(file(rel), text); document.isDirty = false; } return saves; }),
+      };
+      workspace.textDocuments = [document];
+      const applyEdit = vi.fn(async (edit: { replacements: Array<{ text: string }> }) => { text = edit.replacements[0]!.text; document.isDirty = true; return true; });
+      Object.assign(workspace, { applyEdit });
+      return { document, applyEdit };
+    };
+    const original = (workspace as unknown as { applyEdit?: unknown }).applyEdit;
+    afterEach(() => { Object.assign(workspace, { applyEdit: original }); });
+
+    const changed = async () => {
+      fs.writeFileSync(file("a.ts"), "v1");
+      const journal = new EditDiffJournal(root);
+      await recordWrite(journal, "c1", "a.ts", "v2");
+      return journal;
+    };
+
+    it("goes through the editor when it shows what is on disk", async () => {
+      const journal = await changed();
+      const { document } = open("a.ts", "v2");
+      expect(await journal.applyRestore(await journal.planRestore(0))).toMatchObject({ restored: ["a.ts"], failed: [] });
+      expect(document.save).toHaveBeenCalled();
+      expect(read("a.ts")).toBe("v1");
+    });
+
+    it("writes to the disk when the editor has not seen the change yet", async () => {
+      const journal = await changed();
+      const { applyEdit } = open("a.ts", "v1", false);
+      expect(await journal.applyRestore(await journal.planRestore(0))).toMatchObject({ restored: ["a.ts"], failed: [] });
+      expect(applyEdit).not.toHaveBeenCalled();
+      expect(read("a.ts")).toBe("v1");
+    });
+
+    it("does not call a file restored that could not be saved", async () => {
+      const journal = await changed();
+      open("a.ts", "v2", false);
+      expect(await journal.applyRestore(await journal.planRestore(0))).toMatchObject({ restored: [], failed: [{ path: "a.ts", error: "the editor could not save it" }] });
+      expect(read("a.ts")).toBe("v2");
+    });
+  });
+
+  it("keeps to the right file when two open folders have the same path", async () => {
+    const folders = vscodeMock.workspace as unknown as { workspaceFolders?: unknown };
+    const before = folders.workspaceFolders;
+    for (const name of ["app", "api"]) { fs.mkdirSync(file(name)); fs.writeFileSync(file(`${name}/index.ts`), `${name} v1`); }
+    folders.workspaceFolders = ["app", "api"].map((name) => ({ name, uri: vscodeMock.Uri.file(file(name)) }));
+    try {
+      const journal = new EditDiffJournal(file("app"));
+      await journal.captureFiles("c1", "file_edit", [file("app/index.ts")]);
+      fs.writeFileSync(file("app/index.ts"), "app v2");
+      expect(await journal.captureAfter("c1", true)).toEqual([expect.objectContaining({ path: "index.ts", kind: "modified" })]);
+      // Both in one call, one of them new to its folder though the other has it.
+      fs.writeFileSync(file("api/new.ts"), "api's own");
+      await journal.captureFiles("c2", "file_edit_batch", ["app/index.ts", "api/index.ts", "app/new.ts"].map(file));
+      for (const name of ["app/index.ts", "api/index.ts", "app/new.ts"]) fs.writeFileSync(file(name), "v3");
+      expect(await journal.captureAfter("c2", true)).toHaveLength(3);
+      expect(await journal.applyRestore(await journal.planRestore(0))).toMatchObject({ failed: [] });
+      expect(["app/index.ts", "api/index.ts", "api/new.ts"].map(read)).toEqual(["app v1", "api v1", "api's own"]);
+      expect(fs.existsSync(file("app/new.ts"))).toBe(false);
+    } finally {
+      folders.workspaceFolders = before;
+    }
+  });
+
+  it("does not follow a folder that has become a link out of the workspace", async () => {
+    const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "bls-rewind-elsewhere-"));
+    try {
+      fs.mkdirSync(file("docs"));
+      fs.writeFileSync(file("docs/a.ts"), "v1");
+      const journal = new EditDiffJournal(root);
+      await recordWrite(journal, "c1", "docs/a.ts", "v2");
+      fs.rmSync(file("docs"), { recursive: true });
+      fs.writeFileSync(path.join(elsewhere, "a.ts"), "theirs");
+      fs.symlinkSync(elsewhere, file("docs"), "junction");
+      expect(await journal.applyRestore(await journal.planRestore(0))).toMatchObject({ restored: [], failed: [{ path: "docs/a.ts", error: "outside the workspace" }] });
+      expect(fs.readFileSync(path.join(elsewhere, "a.ts"), "utf8")).toBe("theirs");
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
   it("restores the exact bytes of a file that is not UTF-8", async () => {
     const latin1 = Buffer.from("caf\xe9\n", "latin1");
     fs.writeFileSync(file("legacy.txt"), latin1);
@@ -186,6 +273,8 @@ describe("rewind points and effects", () => {
   it("names the side effects the journal cannot undo, and only those", () => {
     expect(untrackedEffect("shell_run", { command: "rg", args: ["TODO"] })).toBeNull();
     expect(untrackedEffect("shell_run", { command: "npm", args: ["install"] })).toBe("ran `npm install`");
+    expect(untrackedEffect("antigravity_tool", { title: "create_issue", kind: "other" })).toBe("Antigravity: create_issue");
+    expect(untrackedEffect("antigravity_tool", { title: "Fetch nodejs.org", kind: "fetch" })).toBeNull();
     expect(untrackedEffect("git_op", { op: "status" })).toBeNull();
     expect(untrackedEffect("git_op", { op: "commit" })).toBe("git commit");
     expect(untrackedEffect("github_create_pr", {})).toBe("github create pr");

@@ -77,6 +77,9 @@ export class RewindRegistry {
 
 const READ_ONLY_GIT_OPS = new Set(["context", "status", "diff", "log"]);
 
+/** The kinds an external agent gives calls that change nothing. */
+const READING_KINDS: ReadonlySet<string> = new Set(["read", "search", "fetch", "think"]);
+
 /**
  * A description of what this call may have changed outside the edit journal, or null when it
  * changes nothing rewind would miss. Read-only commands and journalled file tools return null.
@@ -103,6 +106,8 @@ export function untrackedEffect(toolName: string, input: Record<string, unknown>
     case "sequence_execute":
     case "sequence_resume":
       return "ran an Execution Run sequence";
+    case "antigravity_tool": // a tool of Google's agent, its MCP servers' included
+      return READING_KINDS.has(text(args["kind"])) ? null : `Antigravity: ${text(args["title"]) || "an unnamed tool"}`;
     case "mcp_call_tool":
       return `called MCP tool ${text(args["toolName"]) || "(unknown)"}`;
     default:

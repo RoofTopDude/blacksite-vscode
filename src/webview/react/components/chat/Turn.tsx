@@ -17,6 +17,7 @@ import { HandoffCard, Seam } from "@/components/run/TurnNotes";
 import { Markdown } from "./Markdown";
 import { ErrorCard } from "./ErrorCard";
 import { QuestionCard } from "./QuestionCard";
+import { Sources } from "./Sources";
 import { Delta, openChange } from "./StatusBar";
 import { TranscriptDocumentCard } from "./TranscriptDocumentCard";
 import { ActivityLine, WorkLine, useRevealTarget } from "./Work";
@@ -153,6 +154,7 @@ function AssistantBody({ turn }: { turn: TurnModel }) {
           {live && <span className="cursor" />}
         </div>
       )}
+      {reply && !live && <Sources turn={turn} />}
       {empty && !live && <p className="text-sm text-muted-foreground">{placeholderText(turn)}</p>}
       {problem && <ErrorCard problem={problem} resumable={steps > 0 || !!reply} interactive={actionable} />}
       {/* Reports land mid-run, so the user can start reading while the agent is still working. */}

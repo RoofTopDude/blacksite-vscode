@@ -1,10 +1,10 @@
 import * as vscode from "vscode";
 import { createHash } from "node:crypto";
 import { BrowserApprovalCoordinator, bypassDecision } from "./approval-coordinator.js";
-import { BrowserPolicyError, type BrowserAnchor, type BrowserAudit, type BrowserDecision, type BrowserDelegation, type BrowserProposal, type ResearchUiState, type SearchProvider } from "./approval-types.js";
-import { type HostedSearchPolicy, type SearchScope } from "@blacksite-agent/llm";
+import { BrowserPolicyError, type BrowserAnchor, type BrowserAudit, type BrowserDecision, type BrowserDelegation, type BrowserProposal, type ResearchContext, type ResearchUiState, type SearchProvider } from "./approval-types.js";
+import { type HostedSearchPolicy, type HostedSearchRoute, type SearchScope } from "@blacksite-agent/llm";
 import { DomainPolicy, EMPTY_POLICY, normalizeDomain, normalizePolicy, readPolicy, redactedUrl, type ResearchPolicy } from "./domain-policy.js";
-import { ResearchService, type ResearchContext } from "./research-service.js";
+import { ResearchService } from "./research-service.js";
 import type { ContinuationModel } from "../continuation/continuation-model.js";
 
 /**
@@ -54,11 +54,13 @@ export class ResearchHost {
   private delegation?: BrowserDelegation;
   private disposed = false;
   private saving = false;
-  /** Hosted search allowed for this chat session only. Cleared with every other session grant. */
-  private hostedGrant = false;
-  /** Hosted search declined for this chat session; web_search stops asking until it is reset. */
-  private hostedDeclined = false;
-  private hostedByBypass = false;
+  /** Providers whose own search is allowed for this chat session only. An answer is about one
+   *  provider: switching to another changes who gets the queries and who bills them. Cleared with
+   *  every other session grant. */
+  private hostedGrants = new Set<HostedSearchRoute["provider"]>();
+  /** Providers whose search was declined for this chat session; web_search stops asking for them. */
+  private hostedDeclined = new Set<HostedSearchRoute["provider"]>();
+  private hostedByBypass = new Set<HostedSearchRoute["provider"]>();
   private readonly attestation: string;
   private ready: Promise<void>;
   private configSubscription: vscode.Disposable;
@@ -73,10 +75,11 @@ export class ResearchHost {
       reviewer,
     });
     this.service = new ResearchService(this.coordinator, async () => context.secrets.get("blacksite.research.braveKey"), undefined, {
-      enabled: () => this.hostedEnabled(),
-      enable: scope => this.enableHosted(scope),
-      declined: () => this.hostedDeclined,
-      decline: () => { this.hostedDeclined = true; },
+      enabled: route => this.hostedEnabled(route),
+      policy: route => this.hostedSearch(route),
+      enable: (route, scope) => this.enableHosted(route, scope),
+      declined: route => this.hostedDeclined.has(route.provider),
+      decline: route => { this.hostedDeclined.add(route.provider); },
     });
     this.ready = this.refresh();
     this.configSubscription = vscode.workspace.onDidChangeConfiguration(e => {
@@ -138,23 +141,26 @@ export class ResearchHost {
     } finally { this.saving = false; }
   }
   async dispatch(action: string, payload: Record<string, unknown>, signal?: AbortSignal, anchor?: BrowserAnchor, context?: ResearchContext): Promise<unknown> { await this.ready; return this.service.dispatch(action, payload, signal, anchor, context); }
-  private hostedEnabled(): boolean {
+  private hostedEnabled(route: HostedSearchRoute): boolean {
     const provider = this.policy.settings.searchProvider;
-    return provider === "hosted" || (provider === "none" && this.hostedForSession());
+    return provider === "hosted" || (provider === "none" && this.hostedForSession().includes(route.provider));
   }
   /** Allowed by the user for this session, or turned on under bypass and only as long as that lasts. */
-  private hostedForSession(): boolean { return this.hostedGrant || (this.hostedByBypass && this.bypass()); }
+  private hostedForSession(): HostedSearchRoute["provider"][] { return [...new Set([...this.hostedGrants, ...(this.bypass() ? this.hostedByBypass : [])])]; }
+  /** Whether searches go to Brave, whose exact query is reviewed each time and kept out of the transcript. */
+  searchesWithBrave(): boolean { return this.policy.settings.searchProvider === "brave"; }
   /**
    * The provider's own search, when it is on for this chat: what a session needs to declare it.
-   * Undefined when it is off — and when it is limited to approved sites but none are, since a
-   * search confined to nothing is not worth a tool slot (web_search then explains what to do).
+   * Undefined when it is off — and when it is limited to approved sites but none are, or the
+   * provider cannot limit it, since a search confined to nothing is not worth a tool slot
+   * (web_search then explains what to do).
    */
-  hostedSearch(): HostedSearchPolicy | undefined {
-    if (!this.hostedEnabled()) return undefined;
+  hostedSearch(route: HostedSearchRoute): HostedSearchPolicy | undefined {
+    if (!this.hostedEnabled(route)) return undefined;
     // With permissions bypassed any site not denied may be read, so there is no list to search within.
     const scope = this.policy.open ? "any" : this.policy.settings.searchScope ?? "any";
     const allowedDomains = this.policy.domains;
-    if (scope === "approved" && !allowedDomains.length) return undefined;
+    if (scope === "approved" && (!allowedDomains.length || route.filters === "none")) return undefined;
     return { scope, allowedDomains, deniedDomains: [...this.policy.settings.deniedDomains] };
   }
   /**
@@ -165,9 +171,9 @@ export class ResearchHost {
    * would be a side effect nobody asked for, and re-deriving the policy would revoke the
    * session's domain grants mid-run.
    */
-  private async enableHosted(scope: "session" | "global"): Promise<void> {
-    if (scope === "session" && this.bypass()) this.hostedByBypass = true;
-    else this.hostedGrant = true;
+  private async enableHosted(route: HostedSearchRoute, scope: "session" | "global"): Promise<void> {
+    if (scope === "session" && this.bypass()) this.hostedByBypass.add(route.provider);
+    else this.hostedGrants.add(route.provider);
     if (scope === "global") {
       const next = normalizePolicy({ ...structuredClone(this.policy.settings), searchProvider: "hosted" });
       this.saving = true;
@@ -262,9 +268,9 @@ export class ResearchHost {
   reset(): void {
     for (const [id, p] of this.pending) p.resolve({ id, decision: "deny" }, "Browser authorization was revoked before this request was answered. Nothing was sent.");
     this.delegation = undefined;
-    this.hostedGrant = false;
-    this.hostedByBypass = false;
-    this.hostedDeclined = false;
+    this.hostedGrants.clear();
+    this.hostedByBypass.clear();
+    this.hostedDeclined.clear();
     this.coordinator.reset();
     this.onRevoke?.();
   }

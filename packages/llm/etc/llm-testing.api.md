@@ -36,6 +36,38 @@ export function exceptionFrame(exceptionType: string, message: string): Uint8Arr
 export function failingStream(text: string, exceptionType: string, message?: string): ReadableStream<Uint8Array>;
 
 // @public
+export function geminiSseStream(events: Array<Record<string, unknown>>, options?: {
+    done?: boolean;
+}): ReadableStream<Uint8Array>;
+
+// @public (undocumented)
+export const geminiTurn: (turn: GeminiTurnOptions) => ReadableStream<Uint8Array>;
+
+// @public
+export function geminiTurnEvents(turn: GeminiTurnOptions): Array<Record<string, unknown>>;
+
+// @public (undocumented)
+export interface GeminiTurnOptions {
+    // (undocumented)
+    calls?: Array<{
+        id: string;
+        name: string;
+        args: Record<string, unknown>;
+        signature?: string;
+    }>;
+    // (undocumented)
+    status?: string;
+    // (undocumented)
+    text?: string[];
+    thought?: {
+        summary?: string[];
+        signature?: string;
+    };
+    // (undocumented)
+    usage?: Record<string, number>;
+}
+
+// @public
 export function responsesMidStreamErrorTurn(opts?: {
     code?: string;
     message?: string;

@@ -10,9 +10,18 @@
 /** AWS credentials + region, stored as a JSON blob in VS Code SecretStorage. */
 export interface BedrockCredentials {
   region: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+  /** An access key pair, which signs each request. */
+  accessKeyId?: string;
+  secretAccessKey?: string;
   sessionToken?: string;
+  /** A Bedrock API key (a bearer token). Used for the models in place of the pair when both are set,
+   *  as in AWS's own SDKs. */
+  apiKey?: string;
+}
+
+/** Whether these credentials can reach the models: a region, and a key of either kind. */
+export function hasBedrockAccess(credentials: Partial<BedrockCredentials> | undefined): credentials is BedrockCredentials {
+  return !!credentials?.region && (!!credentials.apiKey || (!!credentials.accessKeyId && !!credentials.secretAccessKey));
 }
 
 export interface BedrockMessage {
@@ -93,7 +102,15 @@ export interface BedrockConverseRequest {
      *  effort rung (Opus 4.5+/4.6+ vocabulary). Without this, Converse-path Claude always ran
      *  at the server default while the Mantle path honored the user's effort setting. */
     output_config?: { effort: string };
+    /** Amazon Nova 2. Absent leaves its extended thinking off. */
+    reasoningConfig?: { type: "enabled"; maxReasoningEffort: string };
+    /** GLM 5 and GPT-OSS. */
+    reasoning_effort?: string;
+    /** OpenAI's GPT models. Without `summary` the reply's reasoning is empty. */
+    reasoning?: { effort?: string; summary?: "auto" };
   };
+  /** The processing tier. Absent runs at the standard one. */
+  serviceTier?: { type: "flex" | "priority" };
   toolConfig?: {
     // A cachePoint may appear as its own entry after the stable tool list to mark
     // the tool schema block as cache-eligible.

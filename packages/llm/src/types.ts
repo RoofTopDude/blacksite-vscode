@@ -34,7 +34,7 @@ export type ModelStopReason =
   | "context_window_exceeded"
   | "protocol_violation";
 
-export type ProviderName = "anthropic" | "openrouter" | "openai" | "bedrock";
+export type ProviderName = "anthropic" | "openrouter" | "openai" | "bedrock" | "gemini";
 
 /** Prompt-cache breakpoint TTL. "5m" (the default — sends the bare `{type:"ephemeral"}`
  *  shape) or "1h" (adds `ttl:"1h"`, a 2x cache-write premium instead of 1.25x, but survives
@@ -45,13 +45,14 @@ export type CacheTtl = "5m" | "1h";
  * OpenAI processing tier. "flex" trades latency (queued, capacity-dependent) for half-price
  * tokens (the Batch API rate) on supported flagship models; "fast" is the inverse — double
  * rates for up to 2.5x standard speed. "auto"/unset sends no service_tier field at all,
- * leaving the account default in charge.
+ * leaving the account default in charge. "ultrafast" is quicker and dearer again, on a few GPT-6
+ * models only. A tier the selected model does not have is left out of the request.
  *
  * "priority" is the pre-2026-07-30 name for "fast". OpenAI kept it accepted on the wire for
  * backwards compatibility and routes it to Fast mode, so both spellings are valid here and
  * both are billed at the same 2x multiplier.
  */
-export type OpenAIServiceTier = "auto" | "default" | "flex" | "priority" | "fast";
+export type OpenAIServiceTier = "auto" | "default" | "flex" | "priority" | "fast" | "ultrafast";
 
 /**
  * OpenRouter's `provider` routing-preferences object, forwarded verbatim on the request.
@@ -63,8 +64,10 @@ export interface OpenRouterProviderPreferences {
   order?: string[];
   /** When false, only the ordered providers are tried — no silent fallback to others. */
   allowFallbacks?: boolean;
-  /** "deny" restricts routing to providers with a zero-data-retention policy. */
+  /** "deny" restricts routing to providers that do not store prompts to train on. */
   dataCollection?: "allow" | "deny";
+  /** Restrict routing to endpoints that keep nothing at all (zero data retention). */
+  zdr?: boolean;
   sort?: "price" | "throughput" | "latency";
 }
 
@@ -87,16 +90,27 @@ export interface HostedSearchPolicy {
   deniedDomains: string[];
 }
 
-/** The provider route a request runs on, when that route has a hosted search. */
+/** The provider route a request runs on, when that route has a web search of its own. */
 export interface HostedSearchRoute {
-  provider: "anthropic" | "openrouter" | "chatgpt";
-  /** What a consent prompt calls it: "Claude", "OpenRouter", "ChatGPT". */
+  provider: "anthropic" | "openrouter" | "chatgpt" | "openai" | "gemini" | "bedrock";
+  /** What a consent prompt calls it: "Claude", "OpenRouter", "Google". */
   label: string;
+  /** What the search can be held to: a list of sites and sites to leave out, a list only, or neither. */
+  filters: "allow-and-deny" | "allow" | "none";
+  /** The search is a request of its own (`ModelTransport.searchWeb`) and not a tool the provider
+   *  runs inside a reply. The model asks for it through the host's own search tool. */
+  separate?: boolean;
 }
 
 export interface TextBlock {
   type: "text";
   text: string;
+  /** Source citations Anthropic attached to this text during a hosted search. Part of what the
+   *  model wrote, so they go back unchanged; every other route sends the text alone. */
+  citations?: unknown[];
+  /** Whether OpenAI's model meant this as a progress note or as its answer. Sent back with the text
+   *  on the Responses API, where a note without it can be taken for the final answer. */
+  phase?: string;
 }
 
 export interface ThinkingBlock {
@@ -113,8 +127,8 @@ export interface ThinkingBlock {
   signature?: string;
   /**
    * The OpenAI Responses API's opaque encrypted reasoning payload (requested via
-   * `include: ["reasoning.encrypted_content"]`, present only when `useResponsesApi` is on
-   * for a reasoning model). Mutually exclusive with `signature` — a block carries one or the
+   * `include: ["reasoning.encrypted_content"]`, present only for a reasoning
+   * model on the Responses API). Mutually exclusive with `signature` — a block carries one or the
    * other depending on which provider produced it, never both. Like `signature`, it MUST be
    * replayed verbatim to preserve reasoning continuity across a tool-call turn; unlike
    * `signature`, dropping it does not 400 the next request (the model just loses continuity
@@ -193,16 +207,18 @@ export interface CompactionBlock {
 }
 
 /**
- * Work a provider ran on its own servers inside the turn (its built-in web search), kept exactly
- * as that provider sent it. Only the provider that produced it can read it back: Anthropic needs
- * its `server_tool_use` / `web_search_tool_result` blocks replayed verbatim (the result's
- * `encrypted_content` is how the model sees the search again, and a modified one is a 400), and a
- * Codex search arrives as an `exec` cell whose output holds the results. Every other wire format
- * skips the block; the model keeps whatever it wrote about the search.
+ * Part of a turn that only the provider that produced it can read back, kept exactly as it was sent.
+ * Anthropic needs its `server_tool_use` / `web_search_tool_result` blocks replayed verbatim (the
+ * result's `encrypted_content` is how the model sees the search again, and a modified one is a 400),
+ * a Codex search arrives as an `exec` cell whose output holds the results, OpenAI's reasoning items
+ * must be followed by the `web_search_call` they led to, and Gemini's `thought` and search steps
+ * carry the signatures it resumes from. OpenRouter's `reasoning_details` hold whichever of these the
+ * model behind it needs. Every other wire format skips the block; the model keeps whatever it wrote
+ * about it.
  */
 export interface ProviderNativeBlock {
   type: "provider_native";
-  provider: "anthropic" | "codex";
+  provider: "anthropic" | "codex" | "gemini" | "openai" | "openrouter";
   block: Record<string, unknown>;
 }
 
@@ -233,6 +249,10 @@ export type ReasoningBlock = ThinkingBlock | RedactedThinkingBlock;
 export interface AgentMessage {
   role: "user" | "assistant";
   content: string | ContentBlock[];
+  /** Context the host attached to this message when it was sent, for a route that must be sent the
+   *  same history every time (see {@link ModelTransport.keepsPrefix}). Host bookkeeping: the host
+   *  folds it into `content` before building a request, and no request carries this field. */
+  attached?: string;
 }
 
 export interface ProviderTurnUsage {
@@ -253,6 +273,9 @@ export type ProviderTurnStreamEvent =
   | { type: "thinking_block"; text: string; signature?: string; encryptedContent?: string; reasoningItemId?: string }
   /** A safety-encrypted thinking block. Opaque, but structurally required on replay. */
   | { type: "redacted_thinking_block"; data: string }
+  /** The end of one text block, from a route whose replies must be replayed block for block. Not
+   *  shown to a sink: the text itself has already streamed. */
+  | { type: "text_block_end"; citations?: unknown[]; phase?: string }
   | { type: "tool_use_block"; block: ToolUseBlock }
   /** Server-side compaction summary (Anthropic beta) — see {@link CompactionBlock}. */
   | { type: "compaction_block"; content: string }
@@ -260,7 +283,11 @@ export type ProviderTurnStreamEvent =
   | { type: "provider_native_block"; block: ProviderNativeBlock }
   /** A search the provider ran itself. Display only: the session shows it as a finished
    *  web_search row; nothing about it is executed or answered locally. */
-  | { type: "hosted_search"; id: string; query: string; results: HostedSearchResult[]; error?: string }
+  | { type: "hosted_search"; id: string; query: string; results: HostedSearchResult[]; error?: string;
+      /** HTML the provider's terms require to be shown with the results (Google's Search Suggestions). */
+      suggestionsHtml?: string;
+      /** The search ran, but what it found is still to come: the same id follows with its results. */
+      pending?: boolean }
   | { type: "stop_reason"; reason: ModelStopReason }
   /** Out-of-band operational message (e.g. "retrying after 429…") surfaced to the UI as
    *  an execution diagnostic; carries no model-facing content and is ignored by the
@@ -306,6 +333,9 @@ export interface ProviderTurnUsageEvent {
   contextTokens?: number;
   /** Searches the provider ran itself during this request. Billed per search, not per token. */
   webSearchRequests?: number;
+  /** What the provider says the request cost in US dollars, searches and all. OpenRouter reports it;
+   *  an estimate is made everywhere else. */
+  costUsd?: number;
   /** The processing tier that actually served the request, as echoed back by the provider —
    *  not the tier that was requested, which OpenAI may decline to honour and downgrade. Cost
    *  estimation scales the model's rates by it (flex bills at half, fast at double), so this
@@ -333,8 +363,8 @@ export interface ProviderTurnResult {
   /** Present only when server-side compaction fired this turn. Always placed first in the
    *  reconstructed assistant turn — see {@link CompactionBlock}. */
   compactionBlock?: CompactionBlock;
-  /** The turn's blocks in the order the provider produced them. Present only when the turn
-   *  contains provider-executed work: a hosted search sits between the reasoning and text
-   *  around it, and replaying it anywhere else would misplace the thinking it interleaves. */
+  /** The turn's blocks in the order the provider produced them. Present when the canonical order
+   *  would move something: a hosted search sits between the reasoning and text around it, and
+   *  reasoning that came after text or a call is tied to what was before it. */
   orderedBlocks?: ContentBlock[];
 }

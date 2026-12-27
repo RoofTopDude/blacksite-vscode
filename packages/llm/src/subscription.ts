@@ -54,7 +54,7 @@ export interface SubscriptionTransportOptions {
 }
 
 /** The ChatGPT route's name for its own web search. */
-export const CHATGPT_HOSTED_SEARCH_ROUTE: HostedSearchRoute = { provider: "chatgpt", label: "ChatGPT" };
+export const CHATGPT_HOSTED_SEARCH_ROUTE: HostedSearchRoute = { provider: "chatgpt", label: "ChatGPT", filters: "allow" };
 
 function subscriptionTail(req: ModelRequest): string {
   return [req.contextStable, req.contextTail].filter(Boolean).join("\n\n");
@@ -92,7 +92,7 @@ export function toSubscriptionRequest(req: ModelRequest, options: SubscriptionTr
 /** Wrap a subscription app's stream as a ModelTransport. */
 export function subscriptionTransport(stream: SubscriptionStream, options: SubscriptionTransportOptions = {}): ModelTransport {
   return {
-    hostedSearchRoute: CHATGPT_HOSTED_SEARCH_ROUTE,
+    hostedSearchRoute: () => CHATGPT_HOSTED_SEARCH_ROUTE,
     deferredToolName: (model, tool) => stream.deferredToolName?.(model, tool),
     stream: (req, signal) => stream(toSubscriptionRequest(req, options, signal)),
   };

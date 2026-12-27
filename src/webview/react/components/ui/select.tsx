@@ -160,7 +160,8 @@ function Select({ value, options, onChange, disabled, placeholder = "Select…",
         className="bls-select-trigger"
       >
         <span className={cn("truncate", !selected && "text-muted-foreground")}>
-          {selected ? `${valuePrefix ?? ""}${selected.label}` : placeholder}
+          {valuePrefix && <span className="bls-select-prefix">{valuePrefix}</span>}
+          {selected ? selected.label : placeholder}
         </span>
         <ChevronDown className={cn("disclosure size-3 shrink-0 text-muted-foreground", open && "rotate-180")} />
       </button>

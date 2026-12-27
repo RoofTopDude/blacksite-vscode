@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseAwsIniFile, resolveAwsEnvCredentials, resolveAwsProfile } from "../aws-credential-chain.js";
-import type { BedrockCredentials } from "../bedrock-types.js";
+import { hasBedrockAccess, type BedrockCredentials } from "../bedrock-types.js";
 
 /** Environment vars, then `~/.aws/{credentials,config}` for the active/default profile.
  *  Never throws — a missing/malformed AWS config file is a normal "not set up" state here,
@@ -32,9 +32,12 @@ export function resolveBedrockCredentialsFromEnvironment(
   const accessKeyId = envCreds?.accessKeyId || resolved.accessKeyId;
   const secretAccessKey = envCreds?.secretAccessKey || resolved.secretAccessKey;
   const sessionToken = envCreds?.sessionToken || resolved.sessionToken;
-  const region = envCreds?.region || resolved.region;
-  if (accessKeyId && secretAccessKey && region) {
-    return { region, accessKeyId, secretAccessKey, sessionToken };
-  }
-  return undefined;
+  const region = env["AWS_REGION"] || env["AWS_DEFAULT_REGION"] || resolved.region;
+  const apiKey = env["AWS_BEARER_TOKEN_BEDROCK"]?.trim();
+  const found = {
+    region: region ?? "",
+    ...(accessKeyId && secretAccessKey ? { accessKeyId, secretAccessKey, sessionToken } : {}),
+    ...(apiKey ? { apiKey } : {}),
+  };
+  return hasBedrockAccess(found) ? found : undefined;
 }

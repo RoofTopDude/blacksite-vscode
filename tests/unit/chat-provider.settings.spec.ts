@@ -83,6 +83,116 @@ describe("ChatProvider settings — switches that must not reset the model", () 
   });
 });
 
+/* Gemini on a Google account is Google's own agent in the chat, and may be nothing else: its terms
+   rule out using it as a model for anything of ours. These pin the places that would. */
+describe("ChatProvider settings — Gemini on a Google account", () => {
+  const google = { provider: "gemini" as const, providerSettings: { gemini: { authMode: "google" as const, model: "", temperature: 1, maxTokens: 8192 } } };
+  const service = (fields: Record<string, unknown> = {}) => ({ state: { status: "connected" }, busy: false, refresh: vi.fn(async () => undefined), signOut: vi.fn(async () => undefined), ...fields });
+  type Inner = Host & Record<string, (...args: unknown[]) => unknown>;
+
+  it("keeps the API-key model aside, and checks Antigravity once it is chosen", async () => {
+    const { host } = makeHost({ provider: "gemini", providerSettings: { gemini: { model: "gemini-carbon", temperature: 1, maxTokens: 8192 } } });
+    const antigravity = service();
+    Object.assign(host, { _antigravity: antigravity });
+    await host._onCredentialMessage("set_gemini_auth_mode", { mode: "google" });
+    expect(host._readSettings().providerSettings.gemini).toMatchObject({ authMode: "google", model: "" });
+    expect(antigravity.refresh).toHaveBeenCalledOnce();
+    await host._onCredentialMessage("set_gemini_auth_mode", { mode: "google" });
+    expect(antigravity.refresh).toHaveBeenCalledOnce();
+    await host._onCredentialMessage("set_gemini_auth_mode", { mode: "apiKey" });
+    expect(host._readSettings().providerSettings.gemini).toMatchObject({ authMode: "apiKey", model: "gemini-carbon" });
+  });
+
+  it("gives no other part of Blacksite a credential for it", async () => {
+    const host = makeHost(google).host as Inner;
+    await expect(host._modelCredential!("gemini")).rejects.toThrow("works in the chat only");
+    await expect(host._generateAssistantText!("system", "user")).rejects.toThrow("works in the chat only");
+    await expect(host._chatCredential!("gemini")).resolves.toBe("google-account");
+    expect(host._buildCompressionProvider!("google-account", host._readSettings(), {}, { forceEnabled: true })).toBeUndefined();
+  });
+
+  it("uses the key for everything when Gemini is on a key", async () => {
+    const host = makeHost({ provider: "gemini", providerSettings: { gemini: { authMode: "apiKey", model: "gemini-helium", temperature: 1, maxTokens: 8192 } } }).host as Inner;
+    Object.assign(host, { _secrets: { getOrPromptApiKey: async () => "key", getApiKey: async () => "key" } });
+    await expect(host._modelCredential!("gemini")).resolves.toBe("key");
+    expect(host._cachedPricing!("gemini", "gemini-helium")).toMatchObject({ inputPricePerM: expect.any(Number) });
+  });
+
+  it("turns a subagent away with the reason, and leaves one on another provider alone", async () => {
+    const host = makeHost(google).host as Inner;
+    const lane = async (settings: ExtendedSettings): Promise<unknown> => {
+      const run = host._runDelegatedLane!("google-account", settings, {}, { input: { task: "Look around" } }) as AsyncGenerator<unknown>;
+      return (await run.next()).value;
+    };
+    expect(JSON.stringify(await lane(host._readSettings()))).toContain("works in the chat only");
+    const elsewhere = { ...host._readSettings(), subagent: { provider: "anthropic" as const } };
+    // It gets as far as needing the rest of the host, which this one does not have.
+    const reached = await lane(elsewhere as ExtendedSettings).then((value) => `${JSON.stringify(value)}`, String);
+    expect(reached).not.toContain("works in the chat only");
+  });
+
+  it("never hands the chat's key to the provider chosen for subagents", async () => {
+    const host = makeHost({ provider: "anthropic" }).host as Inner;
+    const stored: Record<string, string> = {};
+    Object.assign(host, { _secrets: { getApiKey: async (name: string) => stored[name], getBedrockConfig: async () => ({ region: "us-east-1" }) } });
+    const settings = { ...host._readSettings(), subagent: { provider: "gemini" as const } };
+    const run = host._runDelegatedLane!("anthropic-key", settings, {}, { input: { task: "Look around" } }) as AsyncGenerator<unknown>;
+    expect(JSON.stringify((await run.next()).value)).toContain("No API key for gemini, the provider chosen for subagents");
+    stored["gemini"] = "gemini-key";
+    await expect(host._laneCredential!("gemini")).resolves.toBe("gemini-key");
+    // Bedrock's AWS credentials can come from the computer, with nothing stored here.
+    await expect(host._laneCredential!("bedrock")).resolves.toBe("aws-credentials");
+  });
+
+  it("opens a chat to compact it on the chat's own key, not the one that writes the summary", async () => {
+    const host = makeHost({ provider: "anthropic", compression: { enabled: true, provider: "openai", model: "gpt-5.6" } as never }).host as Inner;
+    const opened = vi.fn(async () => ({}));
+    const summarizer = vi.fn(() => undefined);
+    Object.assign(host, {
+      _session: null, _restoredSessionState: null, _startSession: opened, _buildCompressionProvider: summarizer,
+      _sessionStore: { loadActive: () => ({ messages: [{ role: "user", content: "hi" }] }) }, _restoreSessionFromState: vi.fn(),
+      _secrets: { getApiKey: async (name: string) => `${name}-key`, getOrPromptApiKey: async (name: string) => `${name}-key` },
+    });
+    await host["compactConversation"]!();
+    expect(opened).toHaveBeenCalledWith("anthropic-key");
+    expect(summarizer).toHaveBeenCalledWith("openai-key", expect.anything(), expect.anything(), { forceEnabled: true });
+  });
+
+  it("prices nothing, and claims no context window, for an account that is not billed by the token", () => {
+    const host = makeHost(google).host as Inner;
+    expect(host._cachedPricing!("gemini", "gemini-helium")).toBeUndefined();
+    expect(host._cachedContextLength!("gemini", "gemini-helium")).toBeUndefined();
+    expect(host._defaultModelsForProvider!("gemini", host._readSettings())).toEqual([]);
+  });
+
+  it("lists the account's own models, and settles on its default", async () => {
+    const { host } = makeHost(google);
+    const models = [{ id: "gemini-pro", name: "Gemini Pro", source: "api" }];
+    Object.assign(host, { _antigravity: service({ models: async () => models }) });
+    delete (host as unknown as Record<string, unknown>)["_fetchAndSendModels"];
+    await (host as Inner)._fetchAndSendModels!("gemini");
+    expect((host as unknown as { _post: ReturnType<typeof vi.fn> })._post).toHaveBeenCalledWith({ type: "models_data", provider: "gemini", models, source: "subscription" });
+    expect(host._readSettings().providerSettings.gemini?.model).toBe("gemini-pro");
+  });
+
+  it("asks before signing Antigravity out, and stops only a chat that is using it", async () => {
+    const { host } = makeHost(google);
+    const runner = { busy: true, cancel: vi.fn() };
+    const antigravity = service();
+    Object.assign(host, { _antigravity: antigravity, _runner: runner });
+    const ask = vi.spyOn(vscode.window, "showWarningMessage").mockResolvedValue(undefined as never);
+    await host._onCredentialMessage("antigravity_account", { action: "logout" });
+    expect(antigravity.signOut).not.toHaveBeenCalled();
+    ask.mockResolvedValue("Sign out" as never);
+    await host._onCredentialMessage("antigravity_account", { action: "logout" });
+    expect(antigravity.signOut).toHaveBeenCalledOnce();
+    expect(runner.cancel).not.toHaveBeenCalled();
+    antigravity.busy = true;
+    await host._onCredentialMessage("antigravity_account", { action: "logout" });
+    expect(runner.cancel).toHaveBeenCalledOnce();
+  });
+});
+
 describe("ChatProvider settings — the visible-settings mirror", () => {
   it("finishes a provider switch even when the settings file cannot be written", async () => {
     const { host } = makeHost({});

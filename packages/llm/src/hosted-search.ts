@@ -14,8 +14,8 @@ import type { HostedSearchPolicy, HostedSearchResult } from "./types.js";
 export const HOSTED_SEARCH_MAX_USES = 5;
 /** Results per search shown and requested where the provider takes a count. */
 const RESULTS_PER_SEARCH = 8;
-/** Both Anthropic and OpenRouter cap domain filters; a long list is a request_too_large. */
-const MAX_FILTER_DOMAINS = 100;
+/** What every provider that takes a list of sites caps it at; a longer one fails the request. */
+export const MAX_FILTER_DOMAINS = 100;
 
 /**
  * Anthropic's server-side web search tool. The basic version on purpose: from 20260209 on, the
@@ -30,13 +30,102 @@ export function anthropicWebSearchTool(policy: HostedSearchPolicy): Record<strin
   return tool;
 }
 
-/** OpenRouter's server tool. `engine: auto` uses the routed model's own search where it has one
- *  and Exa otherwise, so it works whichever model is selected. */
-export function openRouterWebSearchTool(policy: HostedSearchPolicy): Record<string, unknown> {
+/**
+ * OpenRouter's server tool. The default engine uses the routed model's own search where it has one
+ * and Exa otherwise, so it works whichever model is selected. OpenAI's own search takes no list of
+ * sites to leave out when it is reached this way, and ignores one without saying so, so a request
+ * that has such a list names Exa, which honours it.
+ */
+export function openRouterWebSearchTool(policy: HostedSearchPolicy, model = ""): Record<string, unknown> {
   const parameters: Record<string, unknown> = { max_uses: HOSTED_SEARCH_MAX_USES, max_results: RESULTS_PER_SEARCH };
+  if (policy.scope !== "approved" && policy.deniedDomains.length && /^~?openai\//i.test(model)) parameters["engine"] = "exa";
   if (policy.scope === "approved") parameters["allowed_domains"] = policy.allowedDomains.slice(0, MAX_FILTER_DOMAINS);
   else if (policy.deniedDomains.length) parameters["excluded_domains"] = policy.deniedDomains.slice(0, MAX_FILTER_DOMAINS);
   return { type: "openrouter:web_search", parameters };
+}
+
+/**
+ * OpenAI's web search on the Responses API. It answers from OpenAI's own index without fetching live
+ * pages, like the search behind ChatGPT sign-in: a page the model asks for by address could carry
+ * something out of the conversation in that address. Takes both lists at once.
+ */
+export function openAIWebSearchTool(policy: HostedSearchPolicy): Record<string, unknown> {
+  const filters: Record<string, unknown> = {};
+  if (policy.scope === "approved") filters["allowed_domains"] = policy.allowedDomains.slice(0, MAX_FILTER_DOMAINS);
+  if (policy.deniedDomains.length) filters["blocked_domains"] = policy.deniedDomains.slice(0, MAX_FILTER_DOMAINS);
+  return { type: "web_search", external_web_access: false, ...(Object.keys(filters).length ? { filters } : {}) };
+}
+
+/** Built-in tool calls one OpenAI reply may make. Opening a page it found counts as one too, so
+ *  this is roomier than {@link HOSTED_SEARCH_MAX_USES}. */
+export const OPENAI_MAX_TOOL_CALLS = HOSTED_SEARCH_MAX_USES * 3;
+
+/** A finished `web_search_call`. `search` is absent when it opened or read a page instead. */
+export function openAISearchCall(item: Record<string, unknown>): { id: string; page?: string; search?: { query: string; results: HostedSearchResult[]; error?: string } } {
+  const id = text(item["id"], 200) ?? "openai-search";
+  const action = (item["action"] && typeof item["action"] === "object" ? item["action"] : {}) as Record<string, unknown>;
+  const kind = action["type"];
+  if (kind === "open_page" || kind === "find_in_page") return { id, page: text(action["url"], 2000) };
+  const queries = Array.isArray(action["queries"]) ? action["queries"].filter((q): q is string => typeof q === "string" && !!q.trim()) : [];
+  const seen = new Set<string>();
+  const results = (Array.isArray(action["sources"]) ? action["sources"] : [])
+    .filter((source): source is Record<string, unknown> => !!source && typeof source === "object")
+    // OpenAI's own feeds (weather, sports, finance) have a name instead of an address.
+    .map((source) => result(source["title"] ?? (source["url"] ? undefined : source["name"]), source["url"]))
+    .filter((source) => {
+      const key = source.url ?? source.title;
+      return key && !seen.has(key) ? !!seen.add(key) : false;
+    });
+  return {
+    id,
+    search: {
+      query: text(queries.length ? queries.join(" · ") : action["query"], 500) ?? "",
+      results,
+      ...(item["status"] === "failed" ? { error: "unavailable" } : {}),
+    },
+  };
+}
+
+/**
+ * Whether a Gemini model can be given Google Search next to Blacksite's own tools. Every current
+ * model can search, but only Gemini 3 and later accept it in the same request as function calls.
+ */
+export function geminiSearchesWithTools(model: string): boolean {
+  const id = model.trim().toLowerCase().replace(/^(?:google|models)\//, "");
+  return /^gemini-/.test(id) && !/^gemini-[12](?:[.-]|$)/.test(id);
+}
+
+/** The queries of a `google_search_call` step. The schema names a list; Google's example has one. */
+export function geminiSearchQueries(args: unknown): string[] {
+  const a = (args && typeof args === "object" ? args : {}) as Record<string, unknown>;
+  const list = Array.isArray(a["queries"]) ? a["queries"] : [a["query"]];
+  return list.filter((query): query is string => typeof query === "string" && !!query.trim()).map((query) => query.trim());
+}
+
+/** What a `google_search_result` step holds: sometimes the pages, always the suggestions Google
+ *  requires an app to show with an answer that used them. */
+export function geminiSearchResults(content: unknown): { results: HostedSearchResult[]; suggestionsHtml?: string } {
+  const list = (Array.isArray(content) ? content : []).filter((item): item is Record<string, unknown> => !!item && typeof item === "object");
+  const html = list.map((item) => item["search_suggestions"]).filter((value): value is string => typeof value === "string" && !!value.trim()).join("\n");
+  return {
+    results: list.map((item) => result(item["title"], item["url"], item["snippet"])).filter((item) => item.url || item.title),
+    ...(html ? { suggestionsHtml: html.slice(0, 100_000) } : {}),
+  };
+}
+
+/**
+ * What one search costs in US dollars, on top of the tokens its results take: the list price, before
+ * any monthly allowance (Google's first 5,000, AWS's free queries). Undefined where the provider
+ * charges it another way: against a ChatGPT plan, or in the total OpenRouter reports itself.
+ */
+export function hostedSearchUsd(provider: string): number | undefined {
+  switch (provider) {
+    case "anthropic":
+    case "openai": return 0.01;
+    case "gemini": return 0.014;
+    case "bedrock": return 0.007;
+    default: return undefined;
+  }
 }
 
 /** Codex thread config for ChatGPT sign-in. "cached" reads OpenAI's index without fetching
@@ -144,5 +233,6 @@ export function isCodexSearchCell(input: unknown): boolean {
 /** One line for the transcript row of a finished hosted search. */
 export function hostedSearchSummary(provider: string, count: number, error?: string): string {
   if (error) return `${provider} search failed: ${error.replace(/_/g, " ")}`;
+  if (!count) return `${provider}'s search listed no sources`;
   return `${count} result${count === 1 ? "" : "s"} from ${provider}'s search`;
 }

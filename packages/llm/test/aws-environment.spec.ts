@@ -26,6 +26,8 @@ describe("resolveBedrockCredentialsFromEnvironment", () => {
     writeAws("credentials", "[work]\naws_access_key_id = AKIA_WORK\naws_secret_access_key = work-secret\n");
     writeAws("config", "[profile work]\nregion = us-west-2\n");
     expect(resolveBedrockCredentialsFromEnvironment({ AWS_PROFILE: "work" }, home)).toMatchObject({ accessKeyId: "AKIA_WORK", region: "us-west-2" });
+    // The environment's region goes with a profile's keys.
+    expect(resolveBedrockCredentialsFromEnvironment({ AWS_PROFILE: "work", AWS_REGION: "eu-west-1" }, home)).toMatchObject({ accessKeyId: "AKIA_WORK", region: "eu-west-1" });
   });
 
   it("lets environment keys win while still taking the region from the profile", () => {

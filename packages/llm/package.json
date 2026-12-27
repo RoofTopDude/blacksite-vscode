@@ -1,7 +1,7 @@
 {
   "name": "@blacksite-agent/llm",
   "version": "0.1.0",
-  "description": "Provider-neutral model transport for Blacksite: one event stream from Anthropic, OpenAI, OpenRouter, Bedrock and ChatGPT.",
+  "description": "Provider-neutral model transport for Blacksite: one event stream from Anthropic, OpenAI, OpenRouter, Gemini, Bedrock and ChatGPT.",
   "license": "UNLICENSED",
   "private": true,
   "type": "module",

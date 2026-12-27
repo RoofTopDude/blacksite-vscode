@@ -2,24 +2,24 @@ import { Popover } from "radix-ui";
 import { SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Check } from "lucide-react";
+import { Select } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
 import {
-  EFFORT_LABELS,
-  OPENROUTER_EFFORTS,
   currentProviderSettings,
-  effectiveOpenRouterEffort,
-  effectiveReasoningEffort,
+  effortChoice,
+  effortSetting,
   fmtCtx,
   fmtK,
-  isOpenRouterReasoningModel,
-  isReasoningModel,
   modelShortLabel,
+  planFor,
+  providerConnected,
   selectedModelInfo,
-  supportedReasoningEfforts,
+  serviceTierChoice,
+  takesTemperature,
 } from "@/components/settings/helpers";
-import { resolveThinkingMode } from "@blacksite-agent/llm";
+import { canDisableThinking, resolveThinkingMode } from "@blacksite-agent/llm";
 
 /** A short row of choices, one of them current. */
 function Choices<T extends string | number>({ label, title, value, options, onChange }: {
@@ -54,26 +54,23 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
   const { settings } = store;
   const provider = settings.provider;
   const ps = currentProviderSettings(settings);
-  const subscription = provider === "openai" && ps.authMode === "chatgpt";
+  const subscription = planFor(settings, provider) !== null;
   const modelInfo = selectedModelInfo(settings, store.allModels);
-  // The thinking chip only applies to models that speak the Claude thinking dialect. On
-  // OpenRouter the catalog flag alone isn't enough: non-Claude reasoning models (Gemini,
-  // DeepSeek R1, …) carry supportsThinking too, but their reasoning is driven by the
-  // effort chips below — a thinking chip there would be a no-op knob.
-  const claudeDialect = resolveThinkingMode(ps.model) !== "none";
-  const supportsThinking = provider === "openrouter"
-    ? claudeDialect
-    : claudeDialect || (modelInfo ? !!modelInfo.supportsThinking : (provider === "anthropic" || provider === "bedrock"));
-  // OpenRouter carries the thinking budget via its unified `reasoning` parameter,
-  // so the same toggle works there for Claude-routed models.
-  const thinkingProvider = provider === "anthropic" || provider === "bedrock" || provider === "openrouter";
-  const orReasoning = provider === "openrouter" && isOpenRouterReasoningModel(ps.model, modelInfo);
-  const reasoning = isReasoningModel(ps.model);
-  // OpenAI reasoning models ignore sampling parameters — showing a temperature
-  // chip there advertises a knob that does nothing.
-  const showTemperature = !subscription && !(provider === "openai" && reasoning);
+  const effort = effortChoice(settings, modelInfo);
+  const effortName = effort?.kind === "budget" ? "Thinking" : "Effort";
+  const effortLabel = effort?.options.find((option) => option.value === effort.value)?.label;
+  // Thinking is a second switch only where a model has an effort whether or not it thinks: Claude,
+  // reached directly or on Bedrock. A budget-era model there takes a token count.
+  const thinkingMode = resolveThinkingMode(ps.model);
+  const thinkingSwitch = (provider === "anthropic" || provider === "bedrock") && effort?.kind === "effort" && thinkingMode !== "none" && canDisableThinking(ps.model)
+    ? thinkingMode
+    : null;
+  // A temperature chip where none is sent advertises a knob that does nothing.
+  const showTemperature = takesTemperature(settings);
   const thinking = ps.thinking ?? { enabled: false, budgetTokens: 10000 };
+  const tiers = serviceTierChoice(settings);
 
+  const connected = providerConnected(store, provider);
   const [modelOpen, setModelOpen] = useState(false);
   const [modelFilter, setModelFilter] = useState("");
   const modelRef = useRef<HTMLDivElement>(null);
@@ -91,8 +88,8 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
   // The switcher is live data — refresh the catalog every time it opens (TTL-guarded
   // in the store; the cached list stays rendered while the refresh runs).
   useEffect(() => {
-    if (modelOpen && (store.keyStatus[provider] || (provider === "openai" && store.chatgpt.status === "connected"))) actions.refreshModels(provider);
-  }, [modelOpen, provider, store.keyStatus, store.chatgpt.status]);
+    if (modelOpen && connected) actions.refreshModels(provider);
+  }, [modelOpen, provider, connected]);
 
   const filteredModels = useMemo(() => {
     const q = modelFilter.trim().toLowerCase();
@@ -103,9 +100,9 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
 
   return (
     <>
-      <div className="relative min-w-0" ref={modelRef}>
+      <div className="composer-model" ref={modelRef}>
         <button type="button" className="composer-choice" aria-expanded={modelOpen} title={`Model: ${ps.model}`} onClick={() => { setModelOpen((v) => !v); setModelFilter(""); }}>
-          <span className="truncate">{modelShortLabel(modelInfo ?? ps.model)}</span>
+          <span className="truncate">{modelShortLabel(modelInfo ?? ps.model) || "Default model"}</span>
           <ChevronDown className="size-3 shrink-0 opacity-70" />
         </button>
 
@@ -156,6 +153,25 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
         )}
       </div>
 
+      {effort && (
+        <Select
+          value={effort.value}
+          valuePrefix={`${effortName}: `}
+          placeholder="Default"
+          ariaLabel={effortName}
+          title={`${effortName}: ${effortLabel ?? "the model's own"}. More thinking is slower and uses more tokens.`}
+          side="top"
+          options={effort.options}
+          onChange={(value) => {
+            const next = effortSetting(settings, value);
+            if ("effort" in next) actions.setReasoningEffort(provider, next.effort);
+            else actions.setThinking(provider, next.thinking.enabled, next.thinking.budgetTokens, next.thinking.effort);
+          }}
+        />
+      )}
+
+      {effort && <span className="composer-break" aria-hidden />}
+
       {children}
 
       {!subscription && (
@@ -175,42 +191,24 @@ export function QuickSettings({ children }: { children?: React.ReactNode }) {
                   <Slider min={0} max={2} step={0.05} value={[ps.temperature ?? 1]} onValueChange={(v) => actions.setTemperature(provider, v[0] ?? 1)} aria-label="Temperature" />
                 </div>
               )}
-              {supportsThinking && thinkingProvider && (
+              {/* The effort beside the model covers every other model. */}
+              {thinkingSwitch && (
                 <Choices
                   label="Thinking"
-                  title="How many tokens the model may spend thinking before it answers"
-                  value={thinking.enabled ? thinking.budgetTokens || 10000 : 0}
-                  options={[{ value: 0, label: "Off" }, ...BUDGETS.map((budget) => ({ value: budget, label: fmtK(budget) }))]}
-                  onChange={(budget) => actions.setThinking(provider, budget > 0, budget || thinking.budgetTokens || 10000)}
+                  title={thinkingSwitch === "budget" ? "How many tokens the model may spend thinking before it answers" : "Whether the model thinks before it answers. Its effort applies either way."}
+                  value={thinking.enabled ? (thinkingSwitch === "budget" ? thinking.budgetTokens || 10000 : 1) : 0}
+                  options={thinkingSwitch === "budget"
+                    ? [{ value: 0, label: "Off" }, ...BUDGETS.map((budget) => ({ value: budget, label: fmtK(budget) }))]
+                    : [{ value: 0, label: "Off" }, { value: 1, label: "On" }]}
+                  onChange={(value) => actions.setThinking(provider, value > 0, (thinkingSwitch === "budget" && value) || thinking.budgetTokens || 10000, thinking.effort)}
                 />
               )}
-              {/* The rungs follow the selected model family. */}
-              {reasoning && provider === "openai" && (
-                <Choices
-                  label="Reasoning effort"
-                  value={effectiveReasoningEffort(ps.model, ps.reasoningEffort)}
-                  options={supportedReasoningEfforts(ps.model, null).map((effort) => ({ value: effort, label: EFFORT_LABELS[effort].chip }))}
-                  onChange={(effort) => actions.setReasoningEffort(provider, effort)}
-                />
-              )}
-              {orReasoning && (
-                <Choices
-                  label="Reasoning effort"
-                  title="Sent through OpenRouter's reasoning parameter. Off sends nothing."
-                  value={effectiveOpenRouterEffort(ps.reasoningEffort)}
-                  options={OPENROUTER_EFFORTS.map((effort) => ({ value: effort, label: EFFORT_LABELS[effort].chip }))}
-                  onChange={(effort) => actions.setReasoningEffort(provider, effort)}
-                />
-              )}
-              {provider === "openai" && (
+              {tiers && (
                 <Choices
                   label="Service tier"
-                  value={(ps.serviceTier ?? "auto") === "flex" ? "flex" : "auto"}
-                  options={[
-                    { value: "auto", label: "Standard" },
-                    { value: "flex", label: "Flex", title: "About half the price of Standard, for slower, queued responses. Limited model availability: a turn falls back to Standard when Flex can't serve it." },
-                  ]}
-                  onChange={(tier) => actions.setServiceTier(provider, tier === "flex" ? "flex" : "auto")}
+                  value={tiers.value}
+                  options={tiers.options.map((tier) => ({ value: tier.id, label: tier.label, title: tier.hint }))}
+                  onChange={(tier) => actions.setServiceTier(provider, tier)}
                 />
               )}
               <button type="button" className="text-action self-start" onClick={() => actions.setView("settings")}>All settings</button>

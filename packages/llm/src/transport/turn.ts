@@ -105,14 +105,22 @@ export class ProviderTurnRunner {
       const thinkingBlocks: ReasoningBlock[] = [];
       const toolCalls: ToolUseBlock[] = [];
       let text = "";
-      // The same turn in arrival order. Used only when it holds provider-executed work, which
-      // must replay exactly where it happened; otherwise the canonical order below is kept.
+      // The same turn in arrival order. Used only when it holds something that must replay exactly
+      // where it happened; otherwise the canonical order below is kept.
       const ordered: ContentBlock[] = [];
       let pendingText = "";
-      let hasNative = false;
-      const flushText = (): void => {
-        if (pendingText) ordered.push({ type: "text", text: pendingText });
+      let keepOrder = false;
+      const flushText = (citations?: unknown[], phase?: string): void => {
+        if (pendingText) ordered.push({ type: "text", text: pendingText, ...(citations?.length ? { citations } : {}), ...(phase ? { phase } : {}) });
         pendingText = "";
+      };
+      // The text so far is a message of its own: what follows is shown as a new paragraph.
+      let messageEnded = false;
+      /* Reasoning that follows text or a call. The canonical order would move it ahead of what it
+         was reasoning about, and the models that sign their reasoning refuse a block whose
+         predecessors changed. */
+      const noteReasoning = (): void => {
+        if (ordered.some((block) => block.type !== "thinking" && block.type !== "redacted_thinking")) keepOrder = true;
       };
       let stopReason: ModelStopReason | undefined;
       let compactionBlock: CompactionBlock | undefined;
@@ -139,7 +147,17 @@ export class ProviderTurnRunner {
           else if (event.type === "provider_activity") {
             activity(event.phase, event.message);
             continue;
+          } else if (event.type === "text_block_end") {
+            if (event.citations?.length || (event.phase && pendingText)) keepOrder = true;
+            if (event.phase) messageEnded = true;
+            flushText(event.citations, event.phase);
+            continue;
           }
+          if (event.type === "text_delta" && messageEnded && text) {
+            sink.emit({ type: "text_delta", text: "\n\n" });
+            text += "\n\n";
+          }
+          if (event.type === "text_delta") messageEnded = false;
           sink.emit(event);
           if (event.type === "text_delta") {
             text += event.text;
@@ -154,10 +172,12 @@ export class ProviderTurnRunner {
             };
             thinkingBlocks.push(block);
             flushText();
+            noteReasoning();
             ordered.push(block);
           } else if (event.type === "redacted_thinking_block") {
             thinkingBlocks.push({ type: "redacted_thinking", data: event.data });
             flushText();
+            noteReasoning();
             ordered.push({ type: "redacted_thinking", data: event.data });
           } else if (event.type === "tool_use_block") {
             toolCalls.push(event.block);
@@ -166,7 +186,7 @@ export class ProviderTurnRunner {
           } else if (event.type === "provider_native_block") {
             flushText();
             ordered.push(event.block);
-            hasNative = true;
+            keepOrder = true;
           } else if (event.type === "compaction_block") {
             compactionBlock = { type: "compaction", content: event.content };
           } else if (event.type === "stop_reason") {
@@ -257,7 +277,7 @@ export class ProviderTurnRunner {
         // truly blank one, so counting their reasoning as content disabled the recovery for them.
         empty: text.trim().length === 0 && toolCalls.length === 0 && !compactionBlock,
         compactionBlock,
-        ...(hasNative ? { orderedBlocks: ordered } : {}),
+        ...(keepOrder ? { orderedBlocks: ordered } : {}),
       };
     }
 

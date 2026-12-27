@@ -7,7 +7,9 @@
 import { converseBedrock, mantleMessage } from "./bedrock-client.js";
 import type { BedrockCredentials, BedrockUsage } from "./bedrock-types.js";
 import { isOpenAIReasoningModel, type OpenAIReasoningEffort } from "./model-limits.js";
+import { completeGeminiText } from "./providers/gemini.js";
 import { PROVIDER_BASE_URLS } from "./transport/request.js";
+import { bedrockReasoningOff } from "./wire/bedrock.js";
 import type { ProviderName } from "./types.js";
 
 export interface TextCompletionImage {
@@ -34,7 +36,7 @@ export interface TextCompletionRequest {
   systemPrompt: string;
   userPrompt: string;
   image?: TextCompletionImage;
-  /** Anthropic, OpenAI and OpenRouter. */
+  /** Anthropic, OpenAI, OpenRouter and Gemini. */
   apiKey?: string;
   /** Overrides the provider's endpoint. */
   baseUrl?: string;
@@ -175,6 +177,7 @@ export async function completeText(req: TextCompletionRequest, signal?: AbortSig
       modelId: model,
       systemPrompt,
       maxTokens,
+      reasoningFields: bedrockReasoningOff(model),
       messages: [{
         role: "user",
         content: image
@@ -224,6 +227,12 @@ export async function completeText(req: TextCompletionRequest, signal?: AbortSig
     const data = await response.json() as { content?: Array<{ type: string; text?: string }>; usage?: Record<string, unknown> };
     reportCompletionUsage(req.onUsage, anthropicCompletionUsage(data.usage));
     return data.content?.find((block) => block.type === "text")?.text?.trim() ?? "";
+  }
+
+  if (provider === "gemini") {
+    const reply = await completeGeminiText({ apiKey, baseUrl: req.baseUrl, model, system: systemPrompt, prompt: userPrompt, image, maxTokens }, signal);
+    reportCompletionUsage(req.onUsage, reply.usage);
+    return reply.text;
   }
 
   const baseUrl = req.baseUrl?.trim() || (provider === "openrouter"

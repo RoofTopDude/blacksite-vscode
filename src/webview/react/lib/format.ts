@@ -569,6 +569,7 @@ export const TOOL_GROUPS: ToolGroupDef[] = [
 export const ALL_TOOL_NAMES: string[] = TOOL_GROUPS.flatMap((g) => g.tools);
 
 export const TOOL_LABELS: Record<string, string> = {
+  antigravity_tool: "Antigravity",
   work_graph: "Work Graph",
   map_overview: "Map Overview",
   map_find: "Map Search",

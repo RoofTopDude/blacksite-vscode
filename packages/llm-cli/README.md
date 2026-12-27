@@ -15,10 +15,10 @@ node packages/llm-cli/dist/cli.js --help
 | `probe --fixture` | The same checks against a scripted Anthropic endpoint. Needs no key and no network |
 | `models --provider <p>` | The provider's model catalog |
 
-Providers are `anthropic`, `openai`, `openrouter`, `bedrock`, `bedrock-mantle` and `chatgpt`.
+Providers are `anthropic`, `openai`, `openrouter`, `gemini`, `bedrock`, `bedrock-mantle` and `chatgpt`.
 Credentials come from:
 
-- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OPENROUTER_API_KEY`.
+- `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` and `GEMINI_API_KEY`.
 - The AWS chain for Bedrock: `AWS_*` variables, then `~/.aws`. `AWS_PROFILE` picks a profile.
 - Your existing `codex login` for `chatgpt`. Override the binary with `--codex-path` and the home
   directory with `--codex-home`.

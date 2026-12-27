@@ -8,7 +8,7 @@ import { Section, Field, Note } from "./common";
 import { useResearch } from "@/lib/research-store";
 import { post } from "@/lib/bridge";
 import type { ResearchPolicy, SearchProvider } from "../../../../browser/approval-types";
-import type { SearchScope } from "@blacksite-agent/llm";
+import type { HostedSearchRoute, SearchScope } from "@blacksite-agent/llm";
 
 const PROVIDER_OPTIONS: Array<{ value: SearchProvider; label: string }> = [
   { value: "none", label: "Ask on the agent's first search" },
@@ -20,11 +20,17 @@ const SCOPE_OPTIONS: Array<{ value: SearchScope; label: string }> = [
   { value: "approved", label: "Approved domains only" },
 ];
 
-/** The search actually in effect, in words: the effective policy plus a grant made in chat. */
-function effectiveSearch(policy: ResearchPolicy, hostedSession: boolean | undefined): string {
+const SEARCH_NAMES: Record<HostedSearchRoute["provider"], string> = {
+  anthropic: "Claude", openai: "OpenAI", chatgpt: "ChatGPT", gemini: "Google", openrouter: "OpenRouter", bedrock: "AWS",
+};
+
+/** The search actually in effect, in words: the effective policy plus the grants made in chat. */
+function effectiveSearch(policy: ResearchPolicy, hostedSession: ReadonlyArray<HostedSearchRoute["provider"]> = []): string {
   if (policy.searchProvider === "brave") return "Brave Search API";
   if (policy.searchProvider === "hosted") return "your model provider's built-in search";
-  return hostedSession ? "your model provider's built-in search, allowed for this chat" : "none yet (the agent's first search asks)";
+  return hostedSession.length
+    ? `${hostedSession.map((provider) => SEARCH_NAMES[provider]).join(", ")} built-in search, allowed for this chat`
+    : "none yet (the agent's first search asks)";
 }
 
 export function ResearchPanel() {
@@ -39,17 +45,17 @@ export function ResearchPanel() {
   const policy = draft ?? state.configured;
   const update = (change: Partial<ResearchPolicy>) => setDraft({ ...policy, ...change });
   return <Section>
-    <Note>Reading a public page asks once per site. Search uses your model provider's built-in search (Claude, OpenRouter, ChatGPT) or a Brave API key. Interactive Chromium is limited to explicit local testing origins; public rendering, PDF, uploads and credential entry are unavailable.</Note>
+    <Note>Reading a public page asks once per site. Search uses your model provider's built-in search or a Brave API key. Interactive Chromium is limited to explicit local testing origins; public rendering, PDF, uploads and credential entry are unavailable.</Note>
     <Field label="Allowed domains" hint="One hostname per line, including its subdomains. Approving a source in chat records its site (wikipedia.org, not en.wikipedia.org). Workspace lists replace the user list. Only this confirmation grants new access.">
       <Textarea aria-label="Allowed research domains" value={policy.allowedDomains.join("\n")} onChange={e => update({ allowedDomains: e.target.value.split("\n") })} />
     </Field>
     <Field label="Denied domains" hint="Denies override every matching grant."><Textarea aria-label="Denied research domains" value={policy.deniedDomains.join("\n")} onChange={e => update({ deniedDomains: e.target.value.split("\n") })} /></Field>
     <Note>Effective allowed domains: {state.policy.allowedDomains.join(", ") || "none"}. Search in effect: {effectiveSearch(state.policy, state.hostedSession)}.</Note>
     <Field label="Unknown domains"><Select ariaLabel="Unknown domain policy" value={policy.unknownDomainPolicy} options={[{ value: "ask", label: "Ask human" }, { value: "deny", label: "Deny" }]} onChange={v => update({ unknownDomainPolicy: v as "ask" | "deny" })} /></Field>
-    <Field label="Search provider" hint="Built-in search runs on your model provider's servers inside the model's reply and is billed there. Bedrock and direct OpenAI have none yet. With the first option, the agent's first search asks you once per chat. Brave sends each reviewed query to Brave's API.">
+    <Field label="Search provider" hint="Built-in search is run and billed by your model provider. Every provider has one; it needs a reasoning model on OpenAI, Gemini 3 or later on Google, and an AWS access key on Bedrock. With the first option, the agent's first search asks you once per chat. Brave sends each reviewed query to Brave's API.">
       <Select ariaLabel="Search provider" value={policy.searchProvider} options={PROVIDER_OPTIONS} onChange={v => update({ searchProvider: v as SearchProvider })} />
     </Field>
-    <Field label="Search results from" hint="Applies to built-in search. ChatGPT search cannot exclude sites, so denied domains may still appear in its results. Brave search always uses approved domains.">
+    <Field label="Search results from" hint="Applies to built-in search. ChatGPT and Google search cannot exclude sites, so denied domains may still appear in their results, and Google search cannot be limited to approved ones, so it stays off with that choice. Brave search always uses approved domains.">
       <Select ariaLabel="Search results from" value={policy.searchScope ?? "any"} options={SCOPE_OPTIONS} onChange={v => update({ searchScope: v as SearchScope })} />
     </Field>
     {(policy.searchProvider === "brave" || state.keyConfigured) && (

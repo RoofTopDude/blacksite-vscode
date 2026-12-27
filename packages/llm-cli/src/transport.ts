@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { createModelClient, type ModelTransport, type ProviderName } from "@blacksite-agent/llm";
 import { ChatGptService, CodexAppServer, createChatGptTransport, resolveBedrockCredentialsFromEnvironment } from "@blacksite-agent/llm/node";
 
-export const PROVIDERS = ["anthropic", "openai", "openrouter", "bedrock", "bedrock-mantle", "chatgpt"] as const;
+export const PROVIDERS = ["anthropic", "openai", "openrouter", "gemini", "bedrock", "bedrock-mantle", "chatgpt"] as const;
 export type CliProvider = (typeof PROVIDERS)[number];
 
 export interface TransportFlags {
@@ -27,10 +27,11 @@ export interface CliTransport {
   close(): void;
 }
 
-const KEY_VARIABLES: Partial<Record<CliProvider, string>> = {
+export const KEY_VARIABLES: Partial<Record<CliProvider, string>> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
+  gemini: "GEMINI_API_KEY",
 };
 
 export class UsageError extends Error {}
@@ -47,6 +48,7 @@ export async function openTransport(flags: TransportFlags): Promise<CliTransport
     case "anthropic":
     case "openai":
     case "openrouter":
+    case "gemini":
       return {
         provider: flags.provider,
         transport: createModelClient({

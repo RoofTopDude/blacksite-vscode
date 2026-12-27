@@ -95,7 +95,7 @@ export async function ingestDocumentForRag(
 
   try {
     const vectors: number[][] = [];
-    for (const chunk of chunks) vectors.push(await embedding.embed(chunk.content));
+    for (const chunk of chunks) vectors.push(await embedding.embed(chunk.content, "document"));
 
     const vectorProvider = new ExactLocalVectorProvider(db);
     await vectorProvider.upsertBatch(vectors.map((vector, i) => ({

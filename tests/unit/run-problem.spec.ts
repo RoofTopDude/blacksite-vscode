@@ -39,6 +39,29 @@ describe("describeRunProblem", () => {
       .toMatchObject({ kind: "usage_limit", detail: "You've hit your usage limit. Try again in 3 hours." });
   });
 
+  it.each([
+    ["Antigravity CLI is not installed. Install it from Settings > Model to use Gemini with a Google account.", "credentials", "Antigravity CLI is not installed", "set_up"],
+    ["Antigravity is not signed in to a Google account. Sign in from Settings > Model.", "credentials", "Sign in to Google", "sign_in"],
+    ["Antigravity could not switch to the model gemini-x: Unknown model", "model", "Antigravity doesn't offer gemini-x to this account", "model"],
+    ["You have exhausted your quota on this model.", "usage_limit", "Antigravity usage limit reached", "model"],
+    ["Antigravity stopped (exit code 1): panic", "unknown", "The run stopped", "continue"],
+  ])("explains a Google account's problem: %s", (message, kind, title, action) => {
+    const problem = describeRunProblem(message, { provider: "gemini", model: "gemini-x", subscription: true });
+    expect(problem).toMatchObject({ kind, title });
+    expect(problem.actions[0]).toBe(action);
+  });
+
+  it("does not call a Gemini rate limit an empty account", () => {
+    const limited = "Gemini 429 (RESOURCE_EXHAUSTED): You exceeded your current quota, please check your plan and billing details.";
+    expect(describeRunProblem(limited, { provider: "gemini", model: "gemini-helium" })).toMatchObject({ kind: "rate_limit", actions: ["continue", "model"] });
+    expect(describeRunProblem("OpenAI 429: You exceeded your current quota", { provider: "openai" })).toMatchObject({ kind: "billing" });
+  });
+
+  it("sends a refused Gemini key to the key, whatever status Google gives it", () => {
+    const refused = 'Google Gemini 400: {"error":{"code":"invalid_request","message":"API key not valid. Please pass a valid API key."}}';
+    expect(describeRunProblem(refused, { provider: "gemini", model: "gemini-helium" })).toMatchObject({ kind: "credentials", title: "Google Gemini didn't accept your API key", actions: ["api_key"] });
+  });
+
   it("keeps an unknown failure's own words and adds no second copy of them", () => {
     const problem = describeRunProblem("Blocked by a hook: no commits on Fridays");
     expect(problem).toEqual({ kind: "unknown", title: "The run stopped", detail: "Blocked by a hook: no commits on Fridays", actions: ["continue"] });

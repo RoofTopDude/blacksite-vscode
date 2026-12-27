@@ -44,6 +44,7 @@ import {
   turnNarrative,
   checkpointLiveResponse,
   resetLiveResponse,
+  searchesOf,
   applyProviderActivity,
   toolDiffFor,
 } from "../../src/webview/react/lib/chat-model.js";
@@ -53,6 +54,20 @@ import {
 function freshState() {
   return createChatState();
 }
+
+describe("what a web search found", () => {
+  it("keeps the links and Google's chips for the answer, and the chips out of the row's result", () => {
+    const state = freshState();
+    const turn = createAssistantTurn(state, "turn-1");
+    const call = ensureToolCall(state, turn, { toolCallId: "s1", toolName: "web_search", input: { query: "node lts" } });
+    applyToolResult(turn, call, {
+      ok: true, hosted: "Google", query: "node lts", suggestionsHtml: "<div>chips</div>",
+      results: [{ title: "Node", url: "https://nodejs.org/", snippet: "v24" }, { title: "Node again", url: "https://nodejs.org/" }, { url: "javascript:alert(1)" }],
+    }, 5);
+    expect(searchesOf(turn)).toEqual([{ sources: [{ url: "https://nodejs.org/", title: "Node", snippet: "v24" }], suggestionsHtml: "<div>chips</div>" }]);
+    expect(JSON.stringify(call.result)).not.toContain("chips");
+  });
+});
 
 describe("provider activity", () => {
   it("updates the live phase timer without inserting assistant text or diagnostics", () => {

@@ -132,6 +132,7 @@ export type PauReceipt =
 /** Maps this session's provider/API choice onto a pau-profiler trace format, or null when
  *  there's no supported shape yet. Bedrock Converse's ContentBlock shape (toolUse/toolResult)
  *  doesn't match pau-profiler's Anthropic adapter (tool_use/tool_result) or its OpenAI one —
+ *  and Gemini's step list matches neither either, so both are
  *  scoped out of v1 rather than risk a silently-wrong analysis; a small custom adapter is the
  *  natural fast-follow once the rest of this feature is validated against real sessions. */
 export function pauTraceFormatFor(provider: string, useResponsesApi?: boolean, bedrockApi?: string): "anthropic" | "openai" | null {

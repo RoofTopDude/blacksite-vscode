@@ -35,11 +35,12 @@ describe("settings tool groups ↔ tool catalog", () => {
   });
 
   it("never labels a tool that doesn't exist", () => {
-    /* Two legitimate non-catalog labels: the pre-split `<service>_op` names, still
+    /* Three legitimate non-catalog labels: the pre-split `<service>_op` names, still
        routable for back-compat (see LEGACY_TOOL_ROUTES) so old transcripts render,
-       and "approval", which labels an approval card rather than a tool call. */
+       "approval", which labels an approval card rather than a tool call, and
+       "antigravity_tool", a tool of Google's agent that Blacksite has no counterpart for. */
     const nonCatalogLabels = new Set([
-      "github_op", "gitlab_op", "jira_op", "confluence_op", "salesforce_op", "approval",
+      "github_op", "gitlab_op", "jira_op", "confluence_op", "salesforce_op", "approval", "antigravity_tool",
     ]);
     const unknown = Object.keys(TOOL_LABELS).filter((name) => !definedNames.has(name) && !nonCatalogLabels.has(name));
     expect(unknown).toEqual([]);

@@ -8,9 +8,11 @@
   is nothing to fix rather than always allocating a copy.
 */
 import { forWireMedia, type MediaFormats } from "./media.js";
+import { openRouterReasoningKey } from "./wire/openrouter.js";
 import type {
   AgentMessage,
   ContentBlock,
+  ProviderNativeBlock,
   ThinkingBlock,
   ToolUseBlock,
   ProviderTurnResult,
@@ -41,6 +43,62 @@ export function appendWorkspaceContextTail(messages: AgentMessage[], workspaceCo
     out.push({ role: "user", content: [ctxBlock] });
   }
   return out;
+}
+
+/** What identifies a piece of reasoning only its provider can read: its signature or its payload. */
+function reasoningKey(block: ContentBlock): string | undefined {
+  if (block.type === "thinking") return block.signature ?? block.encryptedContent;
+  if (block.type === "provider_native" && block.provider === "openrouter") return openRouterReasoningKey(block);
+  return block.type === "redacted_thinking" ? block.data : undefined;
+}
+
+/** Every signed or encrypted reasoning block in a history, by {@link reasoningKey}. */
+export function reasoningKeys(messages: readonly AgentMessage[]): string[] {
+  return messages.flatMap((message) => typeof message.content === "string"
+    ? []
+    : message.content.flatMap((block) => reasoningKey(block) ?? []));
+}
+
+/**
+ * Leave out reasoning the endpoint has refused to read back.
+ *
+ * Newer Claude models tie each thinking block to everything before it. Once something earlier has
+ * changed (history was compacted, a tool was added) the blocks after it are refused, and stay
+ * refused on every later request, so the refusal is remembered rather than met again each turn.
+ */
+export function dropReasoning(messages: AgentMessage[], refused: ReadonlySet<string>): AgentMessage[] {
+  if (refused.size === 0) return messages;
+  return messages.map((message) => {
+    if (message.role !== "assistant" || typeof message.content === "string") return message;
+    const kept = message.content.filter((block) => {
+      const key = reasoningKey(block);
+      return key === undefined || !refused.has(key);
+    });
+    if (kept.length === message.content.length) return message;
+    return { ...message, content: kept.length ? kept : [{ type: "text", text: "(reasoning omitted)" }] };
+  });
+}
+
+/** Leave out the record of searches a provider ran itself. What was said about them stays. */
+export function dropSearches(messages: AgentMessage[], isSearch: (block: ProviderNativeBlock) => boolean): AgentMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "assistant" || typeof message.content === "string") return message;
+    const kept = message.content.filter((block) => block.type !== "provider_native" || !isSearch(block));
+    if (kept.length === message.content.length) return message;
+    return { ...message, content: kept.length ? kept : [{ type: "text", text: "(searched the web)" }] };
+  });
+}
+
+/** True for the 400 a Claude model returns when reasoning it is sent back followed something that
+ *  has since changed. The rest of the message varies, so only the documented phrase is matched. */
+export function isBoundReasoningRejection(status: number, text: string): boolean {
+  return status === 400 && /bound to a different conversation/i.test(text);
+}
+
+/** True for the 400 OpenAI returns when encrypted reasoning came from another account, as it does
+ *  after a chat moves from ChatGPT sign-in to an API key. */
+export function isForeignReasoningRejection(status: number, text: string): boolean {
+  return status === 400 && /invalid_encrypted_content|encrypted content[^"]{0,300}could not be (?:verified|decrypted|parsed)/i.test(text);
 }
 
 /** True when a message is a user turn whose content carries a tool_result block. */
@@ -320,17 +378,20 @@ export function stripUnsignedThinking(messages: AgentMessage[]): AgentMessage[] 
  * does not carry the web search tool, or one bound for Mantle, which has none — every
  * provider-native block is dropped, because a `server_tool_use` the API cannot account for is a
  * 400. Codex blocks (a conversation that switched providers) are always dropped. A turn left
- * with nothing gets the empty-turn placeholder so alternation survives.
+ * with nothing gets the empty-turn placeholder so alternation survives. Citations point into the
+ * search results, so they go wherever the results go. OpenAI's `phase` means nothing here.
  */
 export function resolveAnthropicNativeBlocks(messages: AgentMessage[], expand: boolean): AgentMessage[] {
-  if (!messages.some((m) => Array.isArray(m.content) && (m.content as ContentBlock[]).some((b) => b.type === "provider_native"))) return messages;
+  const affected = (block: ContentBlock): boolean => block.type === "provider_native" || (block.type === "text" && (!!block.phase || (!!block.citations && !expand)));
+  if (!messages.some((m) => Array.isArray(m.content) && (m.content as ContentBlock[]).some(affected))) return messages;
   return messages.map((msg) => {
     if (typeof msg.content === "string") return msg;
     const blocks = msg.content as ContentBlock[];
-    if (!blocks.some((b) => b.type === "provider_native")) return msg;
+    if (!blocks.some(affected)) return msg;
     const out: ContentBlock[] = [];
     for (const block of blocks) {
-      if (block.type !== "provider_native") out.push(block);
+      if (block.type === "text" && affected(block)) out.push({ type: "text", text: block.text, ...(block.citations && expand ? { citations: block.citations } : {}) });
+      else if (block.type !== "provider_native") out.push(block);
       else if (expand && block.provider === "anthropic") out.push(structuredClone(block.block) as unknown as ContentBlock);
     }
     return { ...msg, content: out.length ? out : [{ type: "text", text: EMPTY_TURN_PLACEHOLDER }] };
@@ -343,9 +404,9 @@ export function resolveAnthropicNativeBlocks(messages: AgentMessage[], expand: b
  * Compaction always leads, ahead of thinking — the one confirmed example orders it first, and it
  * represents an earlier "iteration" (a separate summarization pass the API ran before generating
  * the rest of the turn), so it belongs before whatever came out of that later generation. A turn
- * holding provider-executed work keeps its arrival order: a hosted search sits between the
- * reasoning and text around it, and replayed anywhere else the thinking it interleaves would be out
- * of place. Otherwise reasoning comes first, then text, then tool calls.
+ * holding provider-executed work, or reasoning that came after text or a call, keeps its arrival
+ * order: a hosted search sits between the reasoning and text around it, and signed reasoning is
+ * tied to what came before it. Otherwise reasoning comes first, then text, then tool calls.
  *
  * An empty turn (the model returned nothing at all) must still occupy a slot in the transcript: a
  * caller that answers it with a continuation *user* message would otherwise leave two consecutive

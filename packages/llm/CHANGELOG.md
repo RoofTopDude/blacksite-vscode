@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- `gemini`: Google's Gemini models over the Interactions API, with an API key. Streams text,
+  thought summaries and tool calls, replays thought signatures, takes images, sound, video and PDFs,
+  and maps the reasoning-effort setting onto each model's thinking levels. `completeText`,
+  `compressHistory`, the model catalog, limits and pricing know it too.
+- OpenAI reasoning models use the Responses API by default on OpenAI's own endpoint. `useResponsesApi`
+  still decides on another endpoint, and up to GPT-5.3.
+- Hosted web search on every provider: OpenAI (Responses), Gemini and AWS join Anthropic, OpenRouter and
+  ChatGPT. `ModelTransport.hostedSearchRoute` is now a method that takes the model, and a route says
+  what it can filter. On Bedrock the search is its own request: `ModelClient.searchWeb`.
+- Processing tiers on Gemini, Bedrock Converse and OpenRouter, and `ultrafast` on OpenAI.
+  `serviceTiersFor` lists what a route has. Usage reports the tier that served the request.
+- OpenAI's Pro reasoning mode, and a message's `phase` kept in history.
+- OpenRouter: `reasoning_details` are replayed, the catalog's reasoning depths are used, usage carries
+  the cost it reports, and `zdr` routing.
+- Bedrock Converse: `reasoningEffort` for models other than Claude (`bedrockReasoning` lists them), and
+  `sampling.topP`. A model that refuses several parts of a request loses each in turn, not only one.
+- Bedrock API keys: `BedrockCredentials.apiKey`, and `AWS_BEARER_TOKEN_BEDROCK` in the environment.
+- Fixed: `AWS_REGION` was ignored unless the access keys came from the environment too.
+- `/testing`: Gemini SSE fixture builders.
+
 ## 0.1.0
 
 First release. The model layer of the Blacksite VS Code extension (1.33.0-pre.2), extracted unchanged

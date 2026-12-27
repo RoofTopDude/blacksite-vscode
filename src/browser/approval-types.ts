@@ -2,7 +2,27 @@
 /** "hosted" is the model provider's own web search (Claude, OpenRouter, ChatGPT), run on its
  *  servers inside the model's turn rather than by Blacksite. */
 export type SearchProvider = "none" | "hosted" | "brave";
-import type { SearchScope } from "@blacksite-agent/llm";
+import type { HostedSearchPolicy, HostedSearchRoute, ModelTransport, SearchScope } from "@blacksite-agent/llm";
+/** Facts about the running session the agent cannot supply itself. Never read from the tool
+ *  payload: the payload is model-written. */
+export interface ResearchContext {
+  /** The provider's own web search, when the running route has one. */
+  hostedRoute?: HostedSearchRoute;
+  /** Runs one search, for a route whose search is a request of its own. */
+  searchWeb?: ModelTransport["searchWeb"];
+}
+
+/** Host-side switch for the model provider's own search; see ResearchHost. */
+export interface HostedSearchSwitch {
+  enabled(route: HostedSearchRoute): boolean;
+  /** What a search on `route` is held to; undefined while there is nothing it may search. */
+  policy(route: HostedSearchRoute): HostedSearchPolicy | undefined;
+  enable(route: HostedSearchRoute, scope: "session" | "global"): Promise<void>;
+  /** The user declined this provider's search this session; asking again on every search would nag. */
+  declined(route: HostedSearchRoute): boolean;
+  decline(route: HostedSearchRoute): void;
+}
+
 export interface ResearchPolicy {
   allowedDomains: string[];
   deniedDomains: string[];
@@ -15,8 +35,8 @@ export interface ResearchPolicy {
 export interface ResearchUiState {
   policy: ResearchPolicy;
   configured: ResearchPolicy;
-  /** Hosted search was allowed for this chat session only (not saved in settings). */
-  hostedSession?: boolean;
+  /** The providers whose own search was allowed for this chat session only (not saved in settings). */
+  hostedSession?: HostedSearchRoute["provider"][];
   delegation?: BrowserDelegation;
   keyConfigured: boolean;
   inputApprovalPreference?: "human" | "reviewer";

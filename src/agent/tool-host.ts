@@ -2,7 +2,8 @@
  *
  * Handlers live outside agent-session.ts, one per family (tool-handlers.ts, lanes.ts). This is the
  * whole of what they can reach: anything not listed here is the session's own business. */
-import type { HostedSearchRoute, ToolUseBlock } from "@blacksite-agent/llm";
+import type { ToolUseBlock } from "@blacksite-agent/llm";
+import type { ResearchContext } from "../browser/approval-types.js";
 import type {
   AgentEvent, AgentSessionOptions, ApprovalChoices, ApprovalReviewVerdict,
 } from "./contracts.js";
@@ -68,7 +69,7 @@ export interface ToolHost {
   /** Whether the model can be played or shown a clip of this type, rather than told about it. */
   takes(kind: "audio" | "video", mediaType: string): boolean;
   browserUnavailable(): boolean;
-  hostedSearchRoute(): HostedSearchRoute | undefined;
+  researchContext(): ResearchContext;
 
   // The session's own tools
   searchTools(toolCallId: string, payload: Payload): unknown;

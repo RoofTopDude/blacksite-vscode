@@ -9,6 +9,7 @@ export function acceptsSamplingParams(modelId: string | null | undefined): boole
 
 // @public (undocumented)
 export interface AgentMessage {
+    attached?: string;
     // (undocumented)
     content: string | ContentBlock[];
     // (undocumented)
@@ -75,6 +76,9 @@ export function anthropicWireMessages(ctx: TransportContext, req: ModelRequest, 
 // @public
 export function appendBedrockWorkspaceContextTail(messages: BedrockMessage[], workspaceContext: string): BedrockMessage[];
 
+// @public
+export function appendGeminiContextTail(steps: GeminiStep[], tail: string): GeminiStep[];
+
 // @public (undocumented)
 export function appendOpenAIWorkspaceContextTail(messages: OAIMessage[], workspaceContext: string): OAIMessage[];
 
@@ -106,6 +110,9 @@ export interface AudioBlock {
     // (undocumented)
     type: "audio";
 }
+
+// @public
+export function awsSearchAvailable(credentials: BedrockCredentials): boolean;
 
 // @public
 export const BEDROCK_CONVERSE_DEFAULT_MODEL = "us.anthropic.claude-sonnet-5";
@@ -226,6 +233,15 @@ export interface BedrockConverseRequest {
         output_config?: {
             effort: string;
         };
+        reasoningConfig?: {
+            type: "enabled";
+            maxReasoningEffort: string;
+        };
+        reasoning_effort?: string;
+        reasoning?: {
+            effort?: string;
+            summary?: "auto";
+        };
     };
     // (undocumented)
     inferenceConfig?: {
@@ -238,6 +254,9 @@ export interface BedrockConverseRequest {
     messages: BedrockMessage[];
     // (undocumented)
     modelId: string;
+    serviceTier?: {
+        type: "flex" | "priority";
+    };
     // (undocumented)
     system?: Array<{
         text: string;
@@ -277,12 +296,12 @@ export interface BedrockConverseStreamEvent {
 
 // @public
 export interface BedrockCredentials {
-    // (undocumented)
-    accessKeyId: string;
+    accessKeyId?: string;
+    apiKey?: string;
     // (undocumented)
     region: string;
     // (undocumented)
-    secretAccessKey: string;
+    secretAccessKey?: string;
     // (undocumented)
     sessionToken?: string;
 }
@@ -323,6 +342,25 @@ export type BedrockModelListResult = {
 
 // @public
 export function bedrockModelsToModelInfo(models: BedrockAvailableModel[]): ModelInfo[];
+
+// @public
+export interface BedrockReasoning {
+    efforts: OpenAIReasoningEffort[];
+    fallback?: OpenAIReasoningEffort;
+    field: "reasoningConfig" | "reasoning_effort" | "reasoning";
+}
+
+// @public
+export function bedrockReasoning(model: string): BedrockReasoning | undefined;
+
+// @public
+export function bedrockReasoningFields(model: string, wanted: OpenAIReasoningEffort | undefined): BedrockConverseRequest["additionalModelRequestFields"];
+
+// @public
+export function bedrockReasoningIsUnbounded(model: string, effort: OpenAIReasoningEffort | undefined): boolean;
+
+// @public
+export function bedrockReasoningOff(model: string): BedrockConverseRequest["additionalModelRequestFields"];
 
 // @public (undocumented)
 export function bedrockRuntimeEndpoint(region: string): string;
@@ -430,6 +468,9 @@ export function canDisableThinking(modelId: string | null | undefined): boolean;
 export function canonicalClaudeModelId(modelId: string): string | undefined;
 
 // @public
+export function catalogReasoningEfforts(listed: readonly string[] | undefined): OpenAIReasoningEffort[];
+
+// @public
 export const CHATGPT_HOSTED_SEARCH_ROUTE: HostedSearchRoute;
 
 // @public (undocumented)
@@ -496,7 +537,7 @@ export const CLAUDE_EFFORT_LADDER: readonly ClaudeEffort[];
 // @public
 export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
-// @public
+// @public (undocumented)
 export interface ClaudeLimits {
     contextWindow: number;
     maxOutputTokens: number;
@@ -522,6 +563,13 @@ export function complete(transport: {
 }, req: ModelRequest, options?: Partial<ProviderTurnOptions> & {
     onEvent?: (event: ProviderTurnStreamEvent) => void;
 }): Promise<ProviderTurnResult>;
+
+// @public
+export function completeGeminiText(req: GeminiTextRequest, signal?: AbortSignal): Promise<{
+    text: string;
+    status: string;
+    usage?: CompletionUsage;
+}>;
 
 // @public
 export function completeText(req: TextCompletionRequest, signal?: AbortSignal): Promise<string>;
@@ -575,6 +623,9 @@ export interface ContextSection {
 }
 
 // @public
+export function contextUpdate(sent: readonly ContextSection[], next: readonly ContextSection[]): string | undefined;
+
+// @public
 export function converseBedrock(opts: ConverseOptions, signal?: AbortSignal): Promise<BedrockConverseResponse>;
 
 // @public
@@ -588,12 +639,14 @@ export interface ConverseOptions {
     // (undocumented)
     credentials: BedrockCredentials;
     effort?: string;
-    // (undocumented)
-    maxTokens?: number;
+    maxTokens?: number | null;
     // (undocumented)
     messages: BedrockMessage[];
     // (undocumented)
     modelId: string;
+    reasoningFields?: BedrockConverseRequest["additionalModelRequestFields"];
+    // (undocumented)
+    serviceTier?: "flex" | "priority";
     stableContext?: string;
     // (undocumented)
     systemPrompt?: string;
@@ -602,6 +655,8 @@ export interface ConverseOptions {
     thinking?: BedrockThinkingConfig;
     // (undocumented)
     tools?: Array<BedrockToolDef | BedrockCachePoint>;
+    // (undocumented)
+    topP?: number;
 }
 
 // @public (undocumented)
@@ -620,6 +675,15 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy;
 export function defaultBedrockModel(api?: string, options?: {
     latest?: boolean;
 }): string;
+
+// @public
+export function defaultGeminiThinkingLevel(model: string): GeminiThinkingLevel | undefined;
+
+// @public
+export function dropReasoning(messages: AgentMessage[], refused: ReadonlySet<string>): AgentMessage[];
+
+// @public
+export function dropSearches(messages: AgentMessage[], isSearch: (block: ProviderNativeBlock) => boolean): AgentMessage[];
 
 // @public
 export const EMPTY_TURN_PLACEHOLDER = "(no response)";
@@ -675,6 +739,9 @@ export function fillEmptyMessageContent(messages: AgentMessage[]): AgentMessage[
 export const FLEX_STREAM_IDLE_TIMEOUT_MS = 900000;
 
 // @public
+export function forgetRefusedReasoning(ctx: TransportContext, req: ModelRequest, status: number, text: string): string | undefined;
+
+// @public
 export function formatDelay(ms: number): string;
 
 // @public
@@ -685,6 +752,83 @@ export function forWireMedia(messages: AgentMessage[], formats: MediaFormats): A
 
 // @public (undocumented)
 export function freshLatches(): TransportLatches;
+
+// @public
+export const GEMINI_CLIENT_HEADERS: {
+    readonly "content-type": "application/json";
+    readonly "Api-Revision": "2026-05-20";
+    readonly "x-goog-api-client": "blacksite-vscode/1.0";
+};
+
+// @public
+export const GEMINI_MAX_OUTPUT_TOKENS = 65536;
+
+// @public
+export const GEMINI_MEDIA: MediaFormats;
+
+// @public (undocumented)
+export function geminiCallSignatureBlock(id: string, signature: string): ProviderNativeBlock;
+
+// @public
+export function geminiErrorDetails(body: unknown): {
+    code: string;
+    message: string;
+} | undefined;
+
+// @public
+export function geminiPricing(modelId: string, now?: number): ModelPricing | undefined;
+
+// @public
+export function geminiSearchesWithTools(model: string): boolean;
+
+// @public
+export function geminiSearchQueries(args: unknown): string[];
+
+// @public
+export function geminiSearchResults(content: unknown): {
+    results: HostedSearchResult[];
+    suggestionsHtml?: string;
+};
+
+// @public
+export type GeminiStep = Record<string, unknown> & {
+    type: string;
+};
+
+// @public
+export function geminiStopReason(status: string, madeCall: boolean): ModelStopReason;
+
+// @public
+export function geminiStreamError(event: unknown): {
+    blocked: string;
+} | ProviderStreamError;
+
+// @public (undocumented)
+export interface GeminiTextRequest {
+    // (undocumented)
+    apiKey: string;
+    // (undocumented)
+    baseUrl?: string;
+    // (undocumented)
+    image?: {
+        mediaType: string;
+        data: string;
+    };
+    // (undocumented)
+    maxTokens: number;
+    // (undocumented)
+    model: string;
+    // (undocumented)
+    prompt: string;
+    // (undocumented)
+    system: string;
+}
+
+// @public
+export type GeminiThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
+
+// @public
+export function geminiUsage(usage: unknown): CompletionUsage | undefined;
 
 // @public
 export function getClaudeModelPricing(modelId: string, provider?: ProviderName): ModelPricing | undefined;
@@ -709,6 +853,9 @@ export function getModelPricing(provider: ProviderName, modelId: string): ModelP
 
 // @public
 export function getVisionSupport(provider: ProviderName, modelId: string): boolean | undefined;
+
+// @public
+export function hasBedrockAccess(credentials: Partial<BedrockCredentials> | undefined): credentials is BedrockCredentials;
 
 // @public
 export function hasOpenAICacheBreakpoint(messages: OAIMessage[]): boolean;
@@ -744,16 +891,21 @@ export interface HostedSearchResult {
 
 // @public
 export interface HostedSearchRoute {
+    filters: "allow-and-deny" | "allow" | "none";
     label: string;
     // (undocumented)
-    provider: "anthropic" | "openrouter" | "chatgpt";
+    provider: "anthropic" | "openrouter" | "chatgpt" | "openai" | "gemini" | "bedrock";
+    separate?: boolean;
 }
 
 // @public
-export function hostedSearchRouteFor(config: ModelClientConfig): HostedSearchRoute | undefined;
+export function hostedSearchRouteFor(config: ModelClientConfig, model: string): HostedSearchRoute | undefined;
 
 // @public
 export function hostedSearchSummary(provider: string, count: number, error?: string): string;
+
+// @public
+export function hostedSearchUsd(provider: string): number | undefined;
 
 // @public
 export class HttpError extends Error {
@@ -786,6 +938,9 @@ export function isAbortError(err: unknown): boolean;
 export function isBedrockCacheValidationError(err: unknown): boolean;
 
 // @public
+export function isBoundReasoningRejection(status: number, text: string): boolean;
+
+// @public
 export function isCodexSearchCell(input: unknown): boolean;
 
 // @public (undocumented)
@@ -793,6 +948,12 @@ export function isContextOverflowErrorMessage(message: string): boolean;
 
 // @public
 export function isFableFamily(modelId: string | null | undefined): boolean;
+
+// @public
+export function isForeignReasoningRejection(status: number, text: string): boolean;
+
+// @public
+export function isOfficialOpenAIEndpoint(baseUrl: string | undefined): boolean;
 
 // @public
 export function isOnDemandInvokable(model: BedrockAvailableModel): boolean;
@@ -811,6 +972,12 @@ export function isRetryableStatus(status: number): boolean;
 
 // @public (undocumented)
 export function isTimedMedia(block: ContentBlock): block is AudioBlock | VideoBlock;
+
+// @public
+export function joinAssistantText(blocks: readonly TextBlock[]): string;
+
+// @public
+export function keepsPrefixFor(config: ModelClientConfig, model: string): boolean;
 
 // @public (undocumented)
 export function listAvailableBedrockModels(creds: BedrockCredentials): Promise<BedrockModelListResult>;
@@ -870,8 +1037,14 @@ export interface MantleMessageResponse {
 // @public
 export function mapAnthropicModelEntry(m: RawAnthropicModelEntry): ModelInfo;
 
+// @public (undocumented)
+export function mapGeminiModelEntry(m: RawGeminiModelEntry): ModelInfo;
+
 // @public
 export function mapOpenRouterModelEntry(m: RawOpenRouterModelEntry): ModelInfo;
+
+// @public
+export const MAX_FILTER_DOMAINS = 100;
 
 // @public
 export function maxEffortWithThinkingDisabled(modelId: string | null | undefined): ClaudeEffort | null;
@@ -891,7 +1064,7 @@ export interface MediaFormats {
 }
 
 // @public
-export function mediaFormatsFor(provider: ProviderName, bedrockApi?: string): MediaFormats;
+export function mediaFormatsFor(provider: ProviderName, bedrockApi?: string, responses?: boolean): MediaFormats;
 
 // @public
 export interface MediaSupport {
@@ -913,9 +1086,13 @@ export class ModelClient implements ModelTransport {
     // (undocumented)
     readonly config: ModelClientConfig;
     // (undocumented)
-    get hostedSearchRoute(): HostedSearchRoute | undefined;
+    hostedSearchRoute(model: string): HostedSearchRoute | undefined;
+    // (undocumented)
+    keepsPrefix(model: string): boolean;
     // (undocumented)
     readonly latches: TransportLatches;
+    // (undocumented)
+    searchWeb(query: string, policy: HostedSearchPolicy, signal?: AbortSignal): Promise<HostedSearchResult[]>;
     // (undocumented)
     stream(req: ModelRequest, signal?: AbortSignal): AsyncGenerator<ProviderTurnStreamEvent>;
 }
@@ -932,6 +1109,7 @@ export interface ModelClientConfig {
     // (undocumented)
     cacheTtl?: CacheTtl;
     httpReferer?: string;
+    modelReasoningEfforts?: string[];
     // (undocumented)
     modelSupportedParameters?: string[];
     // (undocumented)
@@ -940,8 +1118,8 @@ export interface ModelClientConfig {
     openrouterProvider?: OpenRouterProviderPreferences;
     // (undocumented)
     provider: ProviderName;
-    // (undocumented)
     reasoningEffort?: OpenAIReasoningEffort;
+    reasoningMode?: "standard" | "pro";
     // (undocumented)
     retryPolicy?: RetryPolicy;
     sampling?: Partial<Record<SamplingKey, number | undefined>>;
@@ -1027,7 +1205,7 @@ export interface ModelRequest {
 }
 
 // @public
-export type ModelRoute = "anthropic" | "bedrock-converse" | "bedrock-mantle" | "openai-chat" | "openai-responses";
+export type ModelRoute = "anthropic" | "bedrock-converse" | "bedrock-mantle" | "openai-chat" | "openai-responses" | "gemini";
 
 // @public
 export function modelRouteFor(config: ModelClientConfig, model: string): ModelRoute;
@@ -1045,7 +1223,9 @@ export interface ModelToolPlan {
 // @public
 export interface ModelTransport {
     deferredToolName?(model: string, tool: string): string | undefined;
-    readonly hostedSearchRoute?: HostedSearchRoute;
+    hostedSearchRoute?(model: string): HostedSearchRoute | undefined;
+    keepsPrefix?(model: string): boolean;
+    searchWeb?(query: string, policy: HostedSearchPolicy, signal?: AbortSignal): Promise<HostedSearchResult[]>;
     // (undocumented)
     stream(req: ModelRequest, signal?: AbortSignal): AsyncGenerator<ProviderTurnStreamEvent>;
 }
@@ -1118,6 +1298,7 @@ export type OAIContentPart = {
 export interface OAIMessage {
     // (undocumented)
     content: string | OAIContentPart[] | null;
+    reasoning_details?: Array<Record<string, unknown>>;
     // (undocumented)
     role: "system" | "user" | "assistant" | "tool";
     // (undocumented)
@@ -1140,7 +1321,13 @@ export interface OAIToolCall {
 }
 
 // @public
+export const OPENAI_MAX_TOOL_CALLS: number;
+
+// @public
 export const OPENAI_MEDIA: MediaFormats;
+
+// @public
+export const OPENAI_RESPONSES_MEDIA: MediaFormats;
 
 // @public
 export function openAICompletionUsage(usage: Record<string, unknown> | undefined): CompletionUsage | undefined;
@@ -1149,10 +1336,33 @@ export function openAICompletionUsage(usage: Record<string, unknown> | undefined
 export function openAIEffectiveSystem(system: string, summary: string, stableContext?: string): string;
 
 // @public
+export function openAIModelVersion(model: string): number | undefined;
+
+// @public
 export type OpenAIReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
 // @public
-export type OpenAIServiceTier = "auto" | "default" | "flex" | "priority" | "fast";
+export function openAIResponsesUse(model: string, baseUrl?: string, preference?: boolean): {
+    on: boolean;
+    fixed: boolean;
+};
+
+// @public
+export function openAISearchCall(item: Record<string, unknown>): {
+    id: string;
+    page?: string;
+    search?: {
+        query: string;
+        results: HostedSearchResult[];
+        error?: string;
+    };
+};
+
+// @public
+export type OpenAIServiceTier = "auto" | "default" | "flex" | "priority" | "fast" | "ultrafast";
+
+// @public
+export function openAIServiceTiers(model: string): Array<"default" | "flex" | "fast" | "ultrafast">;
 
 // @public
 export function openAIStreamError(ev: Record<string, unknown>): ProviderStreamError | null;
@@ -1167,6 +1377,9 @@ export class OpenAIToolCallAccumulator {
     // (undocumented)
     push(delta: Record<string, unknown>): void;
 }
+
+// @public
+export function openAIWebSearchTool(policy: HostedSearchPolicy): Record<string, unknown>;
 
 // @public
 export const OPENROUTER_MEDIA: MediaFormats;
@@ -1184,6 +1397,7 @@ export interface OpenRouterProviderPreferences {
     order?: string[];
     // (undocumented)
     sort?: "price" | "throughput" | "latency";
+    zdr?: boolean;
 }
 
 // @public
@@ -1197,7 +1411,7 @@ export function openRouterServerToolCall(detail: unknown): {
 export function openRouterSupportsCacheControl(model: string): boolean;
 
 // @public
-export function openRouterWebSearchTool(policy: HostedSearchPolicy): Record<string, unknown>;
+export function openRouterWebSearchTool(policy: HostedSearchPolicy, model?: string): Record<string, unknown>;
 
 // @public
 export const OUTAGE_RETRY_SCHEDULE_MS: readonly number[];
@@ -1232,7 +1446,10 @@ export interface ParsedAwsProfile {
 export function parseEventHeaders(bytes: Uint8Array): Record<string, string>;
 
 // @public
-export function parseResponsesSSE(lines: AsyncIterable<string>): AsyncGenerator<ProviderTurnStreamEvent>;
+export function parseGeminiSSE(lines: AsyncIterable<string>, requestedTier?: string): AsyncGenerator<ProviderTurnStreamEvent>;
+
+// @public
+export function parseResponsesSSE(lines: AsyncIterable<string>, requestedTier?: string): AsyncGenerator<ProviderTurnStreamEvent>;
 
 // @public
 export function parseRetryAfter(header: string | null | undefined, nowMs?: number): number | null;
@@ -1241,11 +1458,15 @@ export function parseRetryAfter(header: string | null | undefined, nowMs?: numbe
 export function planThinking(input: ThinkingPlanInput): ThinkingPlan;
 
 // @public
+export function preservesThinking(modelId: string | null | undefined): boolean;
+
+// @public
 export const PROVIDER_BASE_URLS: {
     readonly anthropic: "https://api.anthropic.com/v1/messages";
     readonly openrouter: "https://openrouter.ai/api/v1/chat/completions";
     readonly openai: "https://api.openai.com/v1/chat/completions";
     readonly openaiResponses: "https://api.openai.com/v1/responses";
+    readonly gemini: "https://generativelanguage.googleapis.com/v1beta/interactions";
 };
 
 // @public
@@ -1261,14 +1482,14 @@ export interface ProviderActivityEvent {
 }
 
 // @public (undocumented)
-export type ProviderName = "anthropic" | "openrouter" | "openai" | "bedrock";
+export type ProviderName = "anthropic" | "openrouter" | "openai" | "bedrock" | "gemini";
 
 // @public
 export interface ProviderNativeBlock {
     // (undocumented)
     block: Record<string, unknown>;
     // (undocumented)
-    provider: "anthropic" | "codex";
+    provider: "anthropic" | "codex" | "gemini" | "openai" | "openrouter";
     // (undocumented)
     type: "provider_native";
 }
@@ -1350,6 +1571,13 @@ export type ProviderTurnStreamEvent = ProviderActivityEvent | {
 | {
     type: "redacted_thinking_block";
     data: string;
+}
+/** The end of one text block, from a route whose replies must be replayed block for block. Not
+*  shown to a sink: the text itself has already streamed. */
+| {
+    type: "text_block_end";
+    citations?: unknown[];
+    phase?: string;
 } | {
     type: "tool_use_block";
     block: ToolUseBlock;
@@ -1372,6 +1600,8 @@ export type ProviderTurnStreamEvent = ProviderActivityEvent | {
     query: string;
     results: HostedSearchResult[];
     error?: string;
+    suggestionsHtml?: string;
+    pending?: boolean;
 } | {
     type: "stop_reason";
     reason: ModelStopReason;
@@ -1416,6 +1646,7 @@ export interface ProviderTurnUsageEvent {
     // (undocumented)
     cacheWriteTokens: number;
     contextTokens?: number;
+    costUsd?: number;
     // (undocumented)
     inputTokens: number;
     // (undocumented)
@@ -1443,6 +1674,20 @@ export interface RawAnthropicModelEntry {
 }
 
 // @public (undocumented)
+export interface RawGeminiModelEntry {
+    // (undocumented)
+    displayName?: string;
+    // (undocumented)
+    inputTokenLimit?: number;
+    // (undocumented)
+    name: string;
+    // (undocumented)
+    outputTokenLimit?: number;
+    // (undocumented)
+    thinking?: boolean;
+}
+
+// @public (undocumented)
 export interface RawOpenRouterModelEntry {
     // (undocumented)
     architecture?: {
@@ -1460,6 +1705,11 @@ export interface RawOpenRouterModelEntry {
         completion?: string;
         input_cache_read?: string;
         input_cache_write?: string;
+    };
+    reasoning?: {
+        supported_efforts?: string[] | null;
+        default_effort?: string | null;
+        mandatory?: boolean;
     };
     // (undocumented)
     supported_parameters?: string[];
@@ -1484,7 +1734,16 @@ export function readResponseLines(body: ReadableStream<Uint8Array>, opts?: {
 export type ReasoningBlock = ThinkingBlock | RedactedThinkingBlock;
 
 // @public
+export function reasoningKeys(messages: readonly AgentMessage[]): string[];
+
+// @public
 export function recommendsRefusalFallback(modelId: string | null | undefined): boolean;
+
+// @public
+export function recoverMessagesRequest(ctx: TransportContext, req: ModelRequest, status: number, text: string): string | undefined;
+
+// @public
+export const REDACTED_REASONING = "[REDACTED]";
 
 // @public
 export interface RedactedThinkingBlock {
@@ -1508,6 +1767,9 @@ export function resolveAwsEnvCredentials(env: Readonly<Record<string, string | u
 
 // @public
 export function resolveAwsProfile(profile: string, credentialsIni: Record<string, Record<string, string>>, configIni: Record<string, Record<string, string>>): ParsedAwsProfile;
+
+// @public
+export function resolveBedrockReasoningEffort(model: string, effort: OpenAIReasoningEffort | undefined): OpenAIReasoningEffort | undefined;
 
 // @public
 export function resolveClaudeLimits(modelId: string | null | undefined): ClaudeLimits | null;
@@ -1550,7 +1812,19 @@ export type ResolvedThinking =
 export function resolveEffort(modelId: string | null | undefined, requested: ClaudeEffort | undefined): ClaudeEffort | undefined;
 
 // @public
+export function resolveGeminiThinkingLevel(model: string, effort: OpenAIReasoningEffort | undefined): GeminiThinkingLevel | undefined;
+
+// @public
+export function resolveOpenAIServiceTier<T extends string>(model: string, tier: T | undefined): T | undefined;
+
+// @public
+export function resolveOpenRouterServiceTier(model: string, tier: OpenAIServiceTier | undefined): OpenAIServiceTier | undefined;
+
+// @public
 export function resolveOutputCeiling(model: string | null | undefined, provider: string | null | undefined, reportedMaxOutputTokens?: number | null): number | null;
+
+// @public
+export function resolvePriorityTier(tier: string | undefined): "flex" | "priority" | undefined;
 
 // @public
 export function resolveReasoningEffort(model: string, effort: OpenAIReasoningEffort | undefined): OpenAIReasoningEffort | undefined;
@@ -1639,6 +1913,21 @@ export function sanitizeToolMessages(messages: AgentMessage[]): AgentMessage[];
 export type SearchScope = "any" | "approved";
 
 // @public
+export function searchWebWithAws(credentials: BedrockCredentials, query: string, policy: HostedSearchPolicy, options?: {
+    maxResults?: number;
+    signal?: AbortSignal;
+}): Promise<HostedSearchResult[]>;
+
+// @public
+export function serviceTierMultiplier(tier: string | undefined, model?: string, provider?: ProviderName, now?: number): number;
+
+// @public
+export function serviceTiersFor(route: {
+    provider: ProviderName;
+    bedrockApi?: "converse" | "mantle";
+}, model: string): Array<Exclude<OpenAIServiceTier, "auto">>;
+
+// @public
 export function shallowestReasoningEffort(model: string): OpenAIReasoningEffort;
 
 // @public
@@ -1664,6 +1953,9 @@ export function streamBedrockConverseTurn(ctx: TransportContext, req: ModelReque
 
 // @public (undocumented)
 export function streamBedrockMantle(ctx: TransportContext, req: ModelRequest): AsyncGenerator<ProviderTurnStreamEvent>;
+
+// @public (undocumented)
+export function streamGemini(ctx: TransportContext, req: ModelRequest): AsyncGenerator<ProviderTurnStreamEvent>;
 
 // @public
 export class StreamIdleTimeoutError extends Error {
@@ -1738,6 +2030,9 @@ export class SummaryOverflowError extends Error {
 export function supportedEfforts(modelId: string | null | undefined): readonly ClaudeEffort[];
 
 // @public
+export function supportedGeminiThinkingLevels(model: string): GeminiThinkingLevel[];
+
+// @public
 export function supportedReasoningEfforts(model: string): OpenAIReasoningEffort[];
 
 // @public (undocumented)
@@ -1750,13 +2045,21 @@ export function supportsFastMode(modelId: string | null | undefined): boolean;
 export function supportsNativeToolSearch(model: string): boolean;
 
 // @public
+export function supportsProReasoning(model: string): boolean;
+
+// @public
 export function supportsTaskBudget(modelId: string | null | undefined): boolean;
 
 // @public
 export function supportsThinking(modelId: string | null | undefined): boolean;
 
+// @public
+export function takesBedrockSampling(model: string): boolean;
+
 // @public (undocumented)
 export interface TextBlock {
+    citations?: unknown[];
+    phase?: string;
     // (undocumented)
     text: string;
     // (undocumented)
@@ -1866,6 +2169,17 @@ export function toBedrockThinking(thinking: ResolvedThinking): BedrockThinkingCo
 // @public (undocumented)
 export function toBedrockTools(tools: ToolSchema[]): BedrockToolDef[];
 
+// Warning: (ae-forgotten-export) The symbol "Schema" needs to be exported by the entry point index.d.ts
+//
+// @public
+export function toGeminiSchema(schema: unknown): Schema;
+
+// @public
+export function toGeminiSteps(messages: readonly AgentMessage[]): GeminiStep[];
+
+// @public (undocumented)
+export function toGeminiTools(tools: readonly ToolSchema[]): Array<Record<string, unknown>>;
+
 // @public (undocumented)
 export interface ToolResultBlock {
     // (undocumented)
@@ -1902,11 +2216,11 @@ export interface ToolUseBlock {
     type: "tool_use";
 }
 
-// @public (undocumented)
-export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string): OAIMessage[];
+// @public
+export function toOpenAIMessages(messages: AgentMessage[], systemPrompt: string, openRouterModel?: string): OAIMessage[];
 
 // @public
-export function toOpenRouterReasoningEffort(effort: OpenAIReasoningEffort): "low" | "medium" | "high" | undefined;
+export function toOpenRouterReasoningEffort(effort: OpenAIReasoningEffort, listed?: readonly string[]): OpenAIReasoningEffort | undefined;
 
 // @public
 export function toResponsesInputItems(messages: AgentMessage[], options?: {
@@ -1940,7 +2254,12 @@ export interface TransportContext {
 export interface TransportLatches {
     bedrockCacheTtlUnsupported: boolean;
     bedrockCacheUnsupported: boolean;
+    modelsWithoutReasoningSetting: Set<string>;
+    modelsWithoutSearch: Set<string>;
+    modelsWithoutTier: Set<string>;
     openRouterToolCacheRejected: boolean;
+    refusedReasoning: Set<string>;
+    rejectedReasoningOptions: Set<string>;
     strictToolsUnsupported: boolean;
 }
 
@@ -1962,9 +2281,14 @@ export interface UsageTokens {
     // (undocumented)
     input?: number;
     // (undocumented)
+    model?: string;
+    // (undocumented)
     output?: number;
+    provider?: ProviderName;
+    reportedUsd?: number;
     serviceTier?: string;
     webSearchRequests?: number;
+    webSearchUsd?: number;
 }
 
 // @public

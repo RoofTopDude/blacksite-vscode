@@ -12,7 +12,7 @@ import {
   defaultBedrockModel,
 } from "@blacksite-agent/llm";
 import type {
-  ApprovalDecision, ApprovalMode, ClaudeEffort, ExtendedSettings, HistorySession, IncomingMessage, KeyStatus, LogStats,
+  AntigravityState, ApprovalDecision, ApprovalMode, ClaudeEffort, ExtendedSettings, HistorySession, IncomingMessage, KeyStatus, LogStats,
   MemoryStats, ModelInfo, OpenRouterConfig, OutgoingMessage, ProviderName, QuestionAnswer, ReasoningEffort,
   ReferenceAttachmentInfo, ServiceTier, SubagentProfile, SubagentSettings, TranscriptDocumentData,
   RequestMode, SamplingKey, ProjectSetupState, AttentionItem, PlanRunCharterInput, PlanRunView, PreflightReport,
@@ -55,6 +55,7 @@ export interface ReadingPlace {
 
 export interface Store {
   chatgpt: ChatGptState;
+  antigravity: AntigravityState;
   /** The host has sent what this page starts from. Until then an empty chat may just be loading. */
   restored: boolean;
   /** Changes when the page takes over another page's state, so views start again from it. */
@@ -168,6 +169,7 @@ export const store: Store = {
   settings: defaultSettings,
   keyStatus: {},
   chatgpt: { status: "disconnected", limits: [] },
+  antigravity: { status: "unknown" },
   allModels: [],
   modelsLoading: false,
   modelsError: null,
@@ -753,6 +755,9 @@ function handleIncoming(msg: IncomingMessage): void {
     case "chatgpt_state":
       store.chatgpt = msg.state;
       break;
+    case "antigravity_state":
+      store.antigravity = msg.state;
+      break;
     case "settings_data":
       if (msg.settings) store.settings = msg.settings;
       store.keyStatus = msg.keyStatus || {};
@@ -1203,6 +1208,11 @@ export const actions = {
     bump();
     post({ type: "set_service_tier", provider, tier });
   },
+  setReasoningMode(provider: ProviderName, mode: "standard" | "pro"): void {
+    store.settings = { ...store.settings, providerSettings: { ...store.settings.providerSettings, [provider]: { ...curProvider(provider), reasoningMode: mode } } };
+    bump();
+    post({ type: "set_reasoning_mode", provider, mode });
+  },
   setBaseUrl(provider: ProviderName, baseUrl: string): void {
     const trimmed = baseUrl.trim();
     store.settings = { ...store.settings, providerSettings: { ...store.settings.providerSettings, [provider]: { ...curProvider(provider), baseUrl: trimmed || undefined } } };
@@ -1319,6 +1329,13 @@ export const actions = {
     post({ type: "set_openai_auth_mode", mode });
   },
   chatGptAccount(action: "login" | "logout" | "cancel" | "refresh"): void { post({ type: "chatgpt_account", action }); },
+  setGeminiAuthMode(mode: "apiKey" | "google"): void {
+    store.providerModelsFetchedAt.gemini = 0;
+    store.providerModelsLoading.gemini = false;
+    store.providerModels.gemini = [];
+    post({ type: "set_gemini_auth_mode", mode });
+  },
+  antigravityAccount(action: "login" | "logout" | "cancel" | "refresh" | "install"): void { post({ type: "antigravity_account", action }); },
   clearApiKey(provider: string): void { post({ type: "clear_api_key", provider }); },
   showLogs(): void { post({ type: "show_logs" }); },
   exportLogs(): void { post({ type: "export_logs" }); },
@@ -1335,7 +1352,7 @@ export const actions = {
   setOpenRouterConfig(cfg: OpenRouterConfig): void {
     store.settings = { ...store.settings, openrouterConfig: { ...store.settings.openrouterConfig, ...cfg } };
     bump();
-    post({ type: "set_openrouter_config", ...cfg });
+    post({ type: "set_openrouter_config", ...Object.fromEntries(Object.entries(cfg).map(([key, value]) => [key, value ?? null])) });
   },
 
   // ── Subagent settings ───────────────────────────────────────────────────────
@@ -1391,6 +1408,8 @@ function baseProviderSettings(provider: ProviderName) {
       return { model: "gpt-4o", temperature: 1, maxTokens: 8192, reasoningEffort: "medium" as const };
     case "bedrock":
       return { model: defaultBedrockModel(store.settings.bedrockApi, { latest: store.settings.bedrockLatestDefaultModel !== false }), temperature: 1, maxTokens: 8192, thinking: { enabled: false, budgetTokens: 10000, effort: "high" } };
+    case "gemini":
+      return { model: "gemini-helium", temperature: 1, maxTokens: 8192 };
   }
 }
 

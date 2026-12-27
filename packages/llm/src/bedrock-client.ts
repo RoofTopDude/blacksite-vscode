@@ -16,7 +16,7 @@ import type {
   BedrockToolDef,
 } from "./bedrock-types.js";
 import type { BedrockThinkingConfig } from "./bedrock-types.js";
-import { HttpError, parseRetryAfter, ProviderStreamError, STREAM_IDLE_TIMEOUT_MS, StreamIdleTimeoutError } from "./provider-retry.js";
+import { FLEX_STREAM_IDLE_TIMEOUT_MS, HttpError, parseRetryAfter, ProviderStreamError, STREAM_IDLE_TIMEOUT_MS, StreamIdleTimeoutError } from "./provider-retry.js";
 
 const ALGORITHM = "AWS4-HMAC-SHA256";
 
@@ -78,8 +78,11 @@ function canonicalizeQuery(searchParams: URLSearchParams): string {
     .join("&");
 }
 
-/** Sign a Bedrock request with AWS Signature Version 4. Returns the headers to send.
- *  Pass `service = "bedrock-mantle"` for the Mantle Messages endpoint. */
+/** The services a Bedrock API key opens. Any other AWS service needs a signed request. */
+const API_KEY_SERVICES = new Set(["bedrock", "bedrock-mantle"]);
+
+/** Authorize a request with AWS Signature Version 4, or with the Bedrock API key when there is one.
+ *  Returns the headers to send. Pass `service = "bedrock-mantle"` for the Mantle Messages endpoint. */
 export async function signBedrockRequest(
   creds: BedrockCredentials,
   method: string,
@@ -88,6 +91,9 @@ export async function signBedrockRequest(
   body: string,
   service = "bedrock",
 ): Promise<Record<string, string>> {
+  if (creds.apiKey && API_KEY_SERVICES.has(service)) return { ...headers, Authorization: `Bearer ${creds.apiKey}` };
+  if (!creds.accessKeyId || !creds.secretAccessKey) throw new Error("AWS credentials are incomplete: an access key ID and a secret access key are both needed.");
+
   const { amzDate, dateStamp } = getAmzDate();
   const parsed = new URL(url);
 
@@ -136,11 +142,13 @@ export interface ConverseOptions {
   /** Growing compressed-history summary — kept as a separate, uncached system block
    *  so mutations never bust the stable system-prompt cache entry. */
   compressedSummary?: string;
-  maxTokens?: number;
+  /** Null sends no limit: Nova 2 refuses one at its deepest reasoning. */
+  maxTokens?: number | null;
   /** Omitted entirely when undefined. The modern Claude generation (Opus 4.7+, Sonnet 5+, Fable)
    *  rejects `temperature` with a 400 even when thinking is off, so "no temperature" has to be
    *  expressible — a default would reintroduce the error it exists to avoid. */
   temperature?: number;
+  topP?: number;
   tools?: Array<BedrockToolDef | BedrockCachePoint>;
   thinking?: BedrockThinkingConfig;
   /** Effort rung for models that accept `output_config.effort` (Opus 4.5+, the 4.6 pair, and the
@@ -148,9 +156,12 @@ export interface ConverseOptions {
    *  model takes no effort parameter and the field is omitted entirely. Forwarded through
    *  `additionalModelRequestFields` exactly like `thinking`. */
   effort?: string;
+  /** The reasoning setting of a model that is not Claude (see bedrockReasoningFields). */
+  reasoningFields?: BedrockConverseRequest["additionalModelRequestFields"];
   /** "1h" asks for the one-hour cache TTL on the system cache point. The caller decides whether
    *  the model accepts it (see bedrockSupportsCacheTtl1h); absent keeps the 5-minute default. */
   cacheTtl?: "1h";
+  serviceTier?: "flex" | "priority";
 }
 
 /** Exported for direct unit testing of the request shape (mirrors readEventFrame/parseEventHeaders
@@ -162,9 +173,7 @@ export function buildRequestBody(opts: ConverseOptions): BedrockConverseRequest 
     messages: opts.cacheEnabled === false
       ? opts.messages.map((message) => ({ ...message, content: message.content.filter((block) => !("cachePoint" in block)) }))
       : opts.messages,
-    inferenceConfig: {
-      maxTokens: opts.maxTokens ?? 4096,
-    },
+    inferenceConfig: opts.maxTokens === null ? {} : { maxTokens: opts.maxTokens ?? 4096 },
   };
 
   // Temperature is resolved by the caller (planThinking): it comes back undefined when thinking is
@@ -173,6 +182,7 @@ export function buildRequestBody(opts: ConverseOptions): BedrockConverseRequest 
   if (opts.temperature !== undefined) {
     body.inferenceConfig!.temperature = opts.temperature;
   }
+  if (opts.topP !== undefined) body.inferenceConfig!.topP = opts.topP;
 
   // The CACHE_POINT sentinel — typed once here for reuse in system + messages.
   const CACHE_POINT: BedrockCachePoint = { cachePoint: { type: "default", ...(opts.cacheTtl ? { ttl: opts.cacheTtl } : {}) } };
@@ -200,7 +210,9 @@ export function buildRequestBody(opts: ConverseOptions): BedrockConverseRequest 
     if (tools.length) body.toolConfig = { tools };
   }
 
-  if (opts.thinking || opts.effort) {
+  if (opts.serviceTier) body.serviceTier = { type: opts.serviceTier };
+
+  if (opts.thinking || opts.effort || opts.reasoningFields) {
     // Real Bedrock Converse field: additionalModelRequestFields is forwarded verbatim to the
     // model, so this carries Anthropic's native `thinking` object. (`performanceConfig` is a real
     // Converse field too, but only for `{ latency }` — sending `thinking` under it doesn't enable
@@ -216,6 +228,7 @@ export function buildRequestBody(opts: ConverseOptions): BedrockConverseRequest 
     body.additionalModelRequestFields = {
       ...(opts.thinking ? { thinking: opts.thinking } : {}),
       ...(opts.effort ? { output_config: { effort: opts.effort } } : {}),
+      ...opts.reasoningFields,
     };
   }
 
@@ -311,7 +324,7 @@ export async function* streamBedrockConverse(
   if (!response.ok) throw await readBedrockHttpError(response);
   if (!response.body) throw new Error("No response body from Bedrock");
 
-  yield* parseEventStream(response.body);
+  yield* parseEventStream(response.body, opts.serviceTier === "flex" ? FLEX_STREAM_IDLE_TIMEOUT_MS : STREAM_IDLE_TIMEOUT_MS);
 }
 
 /** decode() without `{stream: true}` keeps no state between calls, so one decoder serves every frame. */
@@ -381,7 +394,7 @@ export function readEventFrame(buffer: Uint8Array): EventFrameStep {
  * `reader.read()` pending forever: the agent has no terminal event and the VS Code send button
  * remains disabled. Time out both the first and subsequent frames. The caller retries safely
  * before the first frame; after output has started it surfaces a normal, actionable error. */
-async function* parseEventStream(body: ReadableStream<Uint8Array>): AsyncGenerator<BedrockConverseStreamEvent> {
+async function* parseEventStream(body: ReadableStream<Uint8Array>, idleMs: number): AsyncGenerator<BedrockConverseStreamEvent> {
   const reader = body.getReader();
   let buffer = new Uint8Array(0);
 
@@ -394,8 +407,8 @@ async function* parseEventStream(body: ReadableStream<Uint8Array>): AsyncGenerat
       let timer: ReturnType<typeof setTimeout> | undefined;
       const idle = new Promise<never>((_resolve, reject) => {
         timer = setTimeout(
-          () => reject(new StreamIdleTimeoutError(`Bedrock stream produced no data for ${Math.round(STREAM_IDLE_TIMEOUT_MS / 1000)}s`)),
-          STREAM_IDLE_TIMEOUT_MS,
+          () => reject(new StreamIdleTimeoutError(`Bedrock stream produced no data for ${Math.round(idleMs / 1000)}s`)),
+          idleMs,
         );
       });
       let result: Awaited<ReturnType<typeof reader.read>>;

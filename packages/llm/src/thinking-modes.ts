@@ -55,12 +55,12 @@ interface ClaudeVersion {
  *   OpenRouter   `anthropic/claude-opus-4.8`  ← dots, not dashes
  */
 /**
- * Bedrock cross-Region inference-profile prefixes: geographic (us, eu, apac, jp, au, us-gov) and
+ * Bedrock cross-Region inference-profile prefixes: geographic (us, eu, apac, jp, au, ca, in, us-gov) and
  * global. The list used to stop at us/eu/apac/us-gov, so `global.anthropic.claude-sonnet-5` —
  * the id AWS's own samples use, and the cheaper routing — was not recognised as Claude at all:
  * thinking, effort, context limits and cache anchoring all silently switched off.
  */
-const BEDROCK_PROFILE_PREFIX = /^(?:global|us-gov|us|eu|apac|jp|au)\./;
+const BEDROCK_PROFILE_PREFIX = /^(?:global|us-gov|us|eu|apac|jp|au|ca|in)\./;
 
 /** Strip a Bedrock inference-profile prefix, leaving `anthropic.claude-…` or the bare id. */
 export function stripBedrockProfilePrefix(id: string): string {
@@ -141,6 +141,20 @@ export function resolveThinkingMode(modelId: string | null | undefined): Thinkin
 /** Whether the model supports extended thinking in any form (drives the UI toggle). */
 export function supportsThinking(modelId: string | null | undefined): boolean {
   return resolveThinkingMode(modelId) !== "none";
+}
+
+/**
+ * Whether the model ties each thinking block to everything that came before it ("preserved
+ * thinking"): Fable and Mythos from 5.1, and Opus, Sonnet and Haiku from 5.5.
+ *
+ * For these, a request whose system prompt, tools or earlier messages differ from what they were
+ * when the reasoning was produced is refused with a 400 or quietly loses that reasoning, on the
+ * Anthropic API and on Bedrock alike. A conversation with one has to be append-only.
+ */
+export function preservesThinking(modelId: string | null | undefined): boolean {
+  const v = parseClaudeVersion(modelId);
+  if (!v) return false;
+  return v.family === "fable" || v.family === "mythos" ? atLeast(v, 5, 1) : atLeast(v, 5, 5);
 }
 
 /**

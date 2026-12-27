@@ -80,6 +80,50 @@ describe("interface navigation and density", () => {
     await page.close();
   });
 
+  it("takes Gemini on a Google account from installing Antigravity to signed in, for the chat only", async () => {
+    const page = await open();
+    const posted = () => page.evaluate(() => (window as unknown as { messages: unknown[] }).messages);
+    const settings = (gemini: Record<string, unknown>) => page.evaluate((value) => window.postMessage({ type: "settings_data", settings: {
+      provider: "gemini", providerSettings: { gemini: { temperature: 1, maxTokens: 8192, ...value } }, maxIterations: 40, disabledTools: [],
+    }, models: [], keyStatus: { gemini: true } }, "*"), gemini);
+    const account = (state: Record<string, unknown>) => page.evaluate((value) => window.postMessage({ type: "antigravity_state", state: value }, "*"), state);
+    const shot = async (name: string): Promise<void> => { if (process.env["UI_SHOTS"]) await page.screenshot({ path: path.join(process.env["UI_SHOTS"], `${name}.png`) }); };
+
+    await settings({ model: "gemini-helium" });
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await page.getByText("Key set", { exact: true }).waitFor();
+    await shot("gemini-key");
+    await page.getByRole("button", { name: "Google account", exact: true }).click();
+    expect(await posted()).toContainEqual({ type: "set_gemini_auth_mode", mode: "google" });
+
+    await settings({ authMode: "google", model: "" });
+    await account({ status: "missing" });
+    await page.getByRole("button", { name: "Install Antigravity CLI" }).click();
+    await shot("gemini-missing");
+    await account({ status: "disconnected", version: "1.6.2" });
+    await page.getByRole("button", { name: "Sign in with Google" }).click();
+    await account({ status: "connecting", version: "1.6.2" });
+    await page.getByRole("button", { name: "Cancel sign-in" }).waitFor();
+    await account({ status: "connected", version: "1.6.2" });
+    await page.getByText("Signed in · Antigravity CLI 1.6.2").waitFor();
+    expect(await posted()).toEqual(expect.arrayContaining([{ type: "antigravity_account", action: "install" }, { type: "antigravity_account", action: "login" }]));
+    expect(await page.locator('[data-setting="endpoint"]').count()).toBe(0);
+    await settings({ authMode: "google", model: "gemini-pro" });
+    await page.evaluate(() => window.postMessage({ type: "models_data", provider: "gemini", source: "subscription", models: [{ id: "gemini-pro", name: "Gemini Pro", source: "api" }] }, "*"));
+    await page.getByText("Gemini Pro", { exact: true }).first().waitFor();
+    await shot("gemini-connected");
+
+    // Everywhere else that picks a provider says why this one will not do.
+    await page.getByRole("searchbox", { name: "Search settings" }).fill("subagent provider");
+    await page.getByRole("button", { name: /Subagent provider/i }).first().click();
+    await page.evaluate(() => window.postMessage({ type: "settings_data", settings: {
+      provider: "gemini", providerSettings: { gemini: { authMode: "google", model: "gemini-pro", temperature: 1, maxTokens: 8192 } }, subagent: { provider: "gemini" }, maxIterations: 40, disabledTools: [],
+    }, models: [], keyStatus: { gemini: true } }, "*"));
+    await page.getByText(/works in the chat only/).waitFor();
+    await shot("gemini-delegation");
+    await page.close();
+  });
+
   it("finds a spending control by budget, focuses it, and remembers its section", async () => {
     const page = await open();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -120,6 +164,66 @@ describe("interface navigation and density", () => {
     await page.getByRole("dialog", { name: "Generation settings" }).waitFor();
     await page.keyboard.press("Escape");
     expect(await page.getByRole("dialog", { name: "Generation settings" }).count()).toBe(0);
+    await page.close();
+  });
+
+  it("sets the effort beside the model, for whichever provider is in use", async () => {
+    const page = await open();
+    const posted = () => page.evaluate(() => (window as unknown as { messages: unknown[] }).messages);
+    const use = (provider: string, own: Record<string, unknown>, models: unknown[] = []) => page.evaluate(({ provider, own, models }) => window.postMessage({ type: "settings_data", settings: {
+      provider, providerSettings: { [provider]: { temperature: 1, maxTokens: 8192, ...own } }, maxIterations: 40, disabledTools: [],
+    }, models, keyStatus: { [provider]: true } }, "*"), { provider, own, models });
+    const shot = async (name: string): Promise<void> => { if (process.env["UI_SHOTS"]) await page.screenshot({ path: path.join(process.env["UI_SHOTS"], `${name}.png`) }); };
+    const effort = page.getByRole("button", { name: "Effort", exact: true });
+    const shows = (text: string) => page.waitForFunction((text) => (document.querySelector('.composer-controls [aria-label="Effort"], .composer-controls [aria-label="Thinking"]') as HTMLElement | null)?.innerText.trim() === text, text);
+
+    await use("anthropic", { model: "claude-opus-5", thinking: { enabled: false, budgetTokens: 10000, effort: "medium" } });
+    await shows("Medium");
+    await effort.click();
+    if (process.env["UI_SHOTS"]) await page.waitForTimeout(400);
+    await shot("effort-open");
+    await page.getByRole("option", { name: "Max", exact: true }).click();
+    await shows("Max");
+    expect(await posted()).toContainEqual({ type: "set_thinking", provider: "anthropic", enabled: true, budgetTokens: 10000, effort: "max" });
+    // Switching thinking off keeps the effort, less what the model has only while it thinks.
+    await page.getByRole("button", { name: "Generation settings", exact: true }).click();
+    await page.getByRole("radiogroup", { name: "Thinking" }).getByRole("radio", { name: "Off" }).click();
+    expect(await posted()).toContainEqual({ type: "set_thinking", provider: "anthropic", enabled: false, budgetTokens: 10000, effort: "max" });
+    await shot("effort-thinking");
+    await page.keyboard.press("Escape");
+    await shows("High");
+
+    await use("openai", { model: "gpt-6-codex", authMode: "chatgpt" }, [{ id: "gpt-6-codex", name: "GPT-6 Codex", source: "api", reasoningEfforts: ["low", "medium", "high"], defaultReasoningEffort: "medium" }]);
+    await shows("Medium");
+    await effort.focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await shows("High");
+    expect(await posted()).toContainEqual({ type: "set_reasoning_effort", provider: "openai", effort: "high" });
+
+    await use("anthropic", { model: "claude-haiku-4-5" });
+    await shows("Off");
+    expect(await page.getByRole("button", { name: "Thinking", exact: true }).count()).toBe(1);
+    await use("openai", { model: "gpt-4o" });
+    await effort.waitFor({ state: "detached" });
+
+    // Beside the widest of the other choices the model can still be read, on one line where there is
+    // room and two where there is not. A wide panel names the choice.
+    await use("anthropic", { model: "claude-opus-5", thinking: { enabled: true, budgetTokens: 10000, effort: "medium" } }, [{ id: "claude-opus-5", name: "Claude Opus 5", source: "api" }]);
+    await page.evaluate(() => window.postMessage({ type: "approval_mode", mode: "auto" }, "*"));
+    for (const [width, lines] of [[240, 2], [300, 2], [370, 2], [380, 1], [430, 1], [500, 1], [760, 1]] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await shows(width > 512 ? "Effort: Medium" : "Medium");
+      const row = await page.locator(".composer-controls").evaluate((element) => ({
+        over: element.scrollWidth - element.clientWidth,
+        model: element.querySelector(".composer-choice")!.getBoundingClientRect().width,
+        // By their middles, since the buttons differ in height by a pixel or two.
+        lines: [...element.querySelectorAll("button")].map((button) => { const box = button.getBoundingClientRect(); return (box.top + box.bottom) / 2; }).sort((a, b) => a - b).filter((middle, index, all) => index === 0 || middle - all[index - 1]! > 8).length,
+      }));
+      expect([width, row.lines, row.over <= 0, row.model > 60]).toEqual([width, lines, true, true]);
+      await shot(`effort-${width}`);
+    }
     await page.close();
   });
 

@@ -7,7 +7,7 @@ import type { ProviderTurnStreamEvent } from "../types.js";
 import { buildAnthropicSystemBlocks } from "../wire/anthropic.js";
 import { fetchWithRetry } from "../transport/fetch-retry.js";
 import { resolveCredential, type ModelRequest, type TransportContext } from "../transport/request.js";
-import { anthropicWireMessages, buildAnthropicWireTools, looksLikeStrictRejection, parseAnthropicSSE } from "./anthropic.js";
+import { anthropicWireMessages, buildAnthropicWireTools, parseAnthropicSSE, recoverMessagesRequest } from "./anthropic.js";
 
 export async function* streamBedrockMantle(ctx: TransportContext, req: ModelRequest): AsyncGenerator<ProviderTurnStreamEvent> {
   const credentials = await resolveCredential(ctx.config.bedrock);
@@ -51,21 +51,13 @@ export async function* streamBedrockMantle(ctx: TransportContext, req: ModelRequ
   const doFetch = (signal: AbortSignal | undefined): Promise<Response> =>
     fetch(url, { method: "POST", headers: request.signedHeaders, body: request.body, signal });
   let response = yield* fetchWithRetry(ctx, "Bedrock Mantle", doFetch);
-  if (!response.ok) {
+  while (!response.ok) {
     const text = await response.text().catch(() => "");
-    // Same strict-rejection fallback as the Anthropic-direct path — see _buildAnthropicWireTools.
-    if (!ctx.latches.strictToolsUnsupported && looksLikeStrictRejection(response.status, text)) {
-      ctx.latches.strictToolsUnsupported = true;
-      yield { type: "notice", level: "info", message: "Strict tool schemas were rejected by the endpoint — retrying this turn without them." };
-      request = await makeRequest();
-      response = yield* fetchWithRetry(ctx, "Bedrock Mantle", doFetch);
-      if (!response.ok) {
-        const retryText = await response.text().catch(() => "");
-        throw new Error(`Bedrock Mantle ${response.status}: ${retryText.slice(0, 400)}`);
-      }
-    } else {
-      throw new Error(`Bedrock Mantle ${response.status}: ${text.slice(0, 400)}`);
-    }
+    const recovered = recoverMessagesRequest(ctx, req, response.status, text);
+    if (!recovered) throw new Error(`Bedrock Mantle ${response.status}: ${text.slice(0, 400)}`);
+    yield { type: "notice", level: "info", message: recovered };
+    request = await makeRequest();
+    response = yield* fetchWithRetry(ctx, "Bedrock Mantle", doFetch);
   }
   if (!response.body) throw new Error("No response body from Bedrock Mantle");
 

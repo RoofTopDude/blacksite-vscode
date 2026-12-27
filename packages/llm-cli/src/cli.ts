@@ -13,7 +13,7 @@ import { resolveBedrockCredentialsFromEnvironment } from "@blacksite-agent/llm/n
 import { Conversation } from "./conversation.js";
 import { installFixtureEndpoint, runProbe, type ProbeCheck } from "./probe.js";
 import { demoTools } from "./tools.js";
-import { openTransport, PROVIDERS, UsageError, type CliProvider } from "./transport.js";
+import { KEY_VARIABLES, openTransport, PROVIDERS, UsageError, type CliProvider } from "./transport.js";
 
 const HELP = `blacksite-llm — talk to a model through @blacksite-agent/llm
 
@@ -24,13 +24,13 @@ Usage
   blacksite-llm models --provider <p>
 
 Providers   ${PROVIDERS.join(", ")}
-Credentials ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY. Bedrock uses the AWS chain
-            (AWS_* variables, then ~/.aws; AWS_PROFILE picks a profile). chatgpt runs Codex with
-            your existing \`codex login\` (--codex-path, --codex-home to override).
+Credentials ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, GEMINI_API_KEY.
+            Bedrock uses the AWS chain (AWS_* variables, then ~/.aws; AWS_PROFILE picks a profile).
+            chatgpt runs Codex with your existing \`codex login\` (--codex-path, --codex-home to override).
 
 Options
   --thinking         Ask for reasoning (Claude extended thinking, OpenRouter reasoning)
-  --effort <e>       OpenAI / ChatGPT reasoning effort (low, medium, high, ...)
+  --effort <e>       OpenAI / ChatGPT / Gemini reasoning effort (low, medium, high, ...)
   --responses        OpenAI reasoning models: use the Responses API
   --max-tokens <n>   Output budget per turn (default 4096)
   --cwd <dir>        Directory the chat tools (read_file, list_dir) may read (default: current)
@@ -84,7 +84,7 @@ function printer(): (event: ProviderTurnStreamEvent) => void {
       process.stdout.write(DIM(`\n[${event.level}] ${event.message}\n`));
     } else if (event.type === "turn_reset") {
       process.stdout.write(DIM(`\n[retrying: ${event.reason}]\n`));
-    } else if (event.type === "hosted_search") {
+    } else if (event.type === "hosted_search" && !event.pending) {
       process.stdout.write(DIM(`\n[searched: ${event.query}]\n`));
     }
   };
@@ -184,7 +184,7 @@ async function models(values: ReturnType<typeof parse>["values"]): Promise<void>
     const service = new ChatGptService(new CodexAppServer(values["codex-path"] ?? "codex", home), home, () => {}, async () => false);
     try { list = await service.models(); } finally { service.dispose(); }
   } else {
-    const key = process.env[{ anthropic: "ANTHROPIC_API_KEY", openai: "OPENAI_API_KEY", openrouter: "OPENROUTER_API_KEY" }[provider]];
+    const key = process.env[KEY_VARIABLES[provider]!];
     list = key ? await fetchModels(provider, key) : getFallbackModels(provider);
     if (!key) console.log(DIM("(no API key set: showing the built-in list)"));
   }

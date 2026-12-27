@@ -29,7 +29,16 @@ describe("supportedReasoningEfforts", () => {
     expect(supportedReasoningEfforts("gpt-5.1-codex-max")).toEqual(["none", "low", "medium", "high", "xhigh"]);
   });
 
-  it("gives gpt-5.6 and later none/low/medium/high/xhigh/max — no minimal", () => {
+  it("gives gpt-5.2 to 5.5 xhigh but not max", () => {
+    for (const model of ["gpt-5.2-codex", "gpt-5.4", "gpt-5.5"]) expect(supportedReasoningEfforts(model)).toEqual(["none", "low", "medium", "high", "xhigh"]);
+  });
+
+  it("gives gpt-6 and later no way to skip reasoning, except the models that have one", () => {
+    for (const model of ["gpt-6", "gpt-6-astra", "gpt-6.2-sol", "gpt-7"]) expect(supportedReasoningEfforts(model)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    for (const model of ["gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra"]) expect(supportedReasoningEfforts(model)[0]).toBe("none");
+  });
+
+  it("gives gpt-5.6 none/low/medium/high/xhigh/max — no minimal", () => {
     // Confirmed: minimal was dropped at 5.1 and never came back; 5.6 added "max" as the
     // new top rung above xhigh. "ultra" is a separate multi-agent orchestration mode, not
     // a reasoning_effort value, and must never appear here.
@@ -38,16 +47,13 @@ describe("supportedReasoningEfforts", () => {
     expect(supportedReasoningEfforts("gpt-5.6-terra")).toEqual(ladder);
     expect(supportedReasoningEfforts("gpt-5.6-luna")).toEqual(ladder);
     expect(supportedReasoningEfforts("gpt-5.6-sol")).toEqual(ladder);
-    expect(supportedReasoningEfforts("gpt-5.2-codex")).toEqual(ladder);
-    expect(supportedReasoningEfforts("gpt-6")).toEqual(ladder);
     expect(ladder).not.toContain("ultra");
     expect(ladder).not.toContain("minimal");
   });
 
-  it("webview mirror agrees with the host table", () => {
-    for (const model of ["o3-mini", "gpt-5", "gpt-5.1", "gpt-5.1-codex-max", "gpt-5.6", "gpt-6"]) {
-      expect(webviewSupportedEfforts(model)).toEqual(supportedReasoningEfforts(model));
-    }
+  it("shows the model's own list in settings, or the catalog's when it has one", () => {
+    expect(webviewSupportedEfforts("gpt-5.1")).toEqual(supportedReasoningEfforts("gpt-5.1"));
+    expect(webviewSupportedEfforts("gpt-5.1", { id: "gpt-5.1", reasoningEfforts: ["low", "high", "unheard-of"] } as never)).toEqual(["low", "high"]);
   });
 });
 
@@ -103,12 +109,23 @@ describe("toOpenRouterReasoningEffort (unified reasoning param vocabulary)", () 
     expect(toOpenRouterReasoningEffort("none")).toBeUndefined();
   });
 
-  it("webview display mirror agrees with the host mapping on every rung", () => {
+  it("sends any depth the model's catalog row lists, and the nearest one otherwise", () => {
+    expect(toOpenRouterReasoningEffort("xhigh", ["xhigh", "high", "none"])).toBe("xhigh");
+    expect(toOpenRouterReasoningEffort("none", ["xhigh", "high", "none"])).toBe("none");
+    expect(toOpenRouterReasoningEffort("none", ["high", "low"])).toBe("low");
+    expect(toOpenRouterReasoningEffort("max", ["high", "low"])).toBe("high");
+  });
+
+  it("shows in settings the depth that is sent", () => {
     const ladder: OpenAIReasoningEffort[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
     for (const effort of ladder) {
-      expect(effectiveOpenRouterEffort(effort)).toBe(toOpenRouterReasoningEffort(effort) ?? "none");
+      expect(effectiveOpenRouterEffort(effort, null)).toBe(toOpenRouterReasoningEffort(effort) ?? "none");
     }
-    expect(effectiveOpenRouterEffort(undefined)).toBe("none");
+    expect(effectiveOpenRouterEffort(undefined, null)).toBe("none");
+    // With nothing chosen, the model runs at its own depth, where the catalog says which that is.
+    const listed = { id: "x/y", reasoningEfforts: ["none", "low", "high"] };
+    expect(effectiveOpenRouterEffort(undefined, { ...listed, defaultReasoningEffort: "high" } as never)).toBe("high");
+    expect(effectiveOpenRouterEffort(undefined, listed as never)).toBe("");
   });
 });
 

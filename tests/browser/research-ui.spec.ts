@@ -100,6 +100,29 @@ describe("built Browser & Research webview", () => {
     await page.getByRole("button", { name: "Deny", exact: true }).click();
     await page.evaluate(policy => window.postMessage({ type: "research_state", state: { policy, configured: policy, keyConfigured: false, audits: [], pending: [] } }, "*"), policy);
   });
+  it("shows an answer's web sources and Google's own suggestions, which can run nothing", async () => {
+    const chips = `<style>.chip{color:rgb(1, 2, 3)}</style><div class="chip" onclick="window.__ran = 1"><a href="https://www.google.com/search?q=node">node lts</a><img src="x" onerror="window.__ran = 1"><script>window.__ran = 1</script></div>`;
+    const results = Array.from({ length: 8 }, (_, index) => ({ title: `Page ${index}`, url: `https://site${index}.example.com/page`, snippet: "About it" }));
+    await page.evaluate(({ chips, results }) => {
+      const post = (message: unknown) => window.postMessage(message, "*");
+      post({ type: "stream_start", id: "turn-search" });
+      post({ type: "stream_tool_call", id: "turn-search", toolCallId: "search-1", toolName: "web_search", input: { query: "node lts" } });
+      post({ type: "stream_tool_result", id: "turn-search", toolCallId: "search-1", toolName: "web_search", elapsedMs: 5, result: { ok: true, hosted: "Google", query: "node lts", results, suggestionsHtml: chips } });
+      post({ type: "stream_delta", id: "turn-search", text: "Node 24 is the LTS." });
+      post({ type: "stream_end", id: "turn-search", stopReason: "end_turn" });
+    }, { chips, results });
+    const sources = page.locator(".turn-sources");
+    await sources.getByText("Web sources").waitFor();
+    expect(await sources.getByRole("link", { name: /^site\d/ }).count()).toBe(6);
+    await sources.getByRole("button", { name: "2 more" }).click();
+    expect(await sources.getByRole("link", { name: /^site\d/ }).count()).toBe(8);
+    const suggestion = sources.getByRole("link", { name: "node lts" });
+    expect(await suggestion.getAttribute("href")).toBe("https://www.google.com/search?q=node");
+    // Their style applies to them, and to nothing outside their box.
+    expect(await page.locator(".search-suggestions .chip").evaluate((element) => getComputedStyle(element).color)).toBe("rgb(1, 2, 3)");
+    await page.locator(".search-suggestions .chip").click({ position: { x: 1, y: 1 } });
+    expect(await page.evaluate(() => (window as any).__ran)).toBeUndefined();
+  });
   it("exposes effective domain settings, provider credentials and explicit delegation controls", async () => {
     await page.evaluate(policy => window.postMessage({ type: "research_state", state: { policy, configured: policy, keyConfigured: false, audits: [], pending: [] } }, "*"), policy);
     await page.getByRole("button", { name: "Settings", exact: true }).click();

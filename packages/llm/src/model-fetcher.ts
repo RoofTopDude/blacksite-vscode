@@ -1,5 +1,5 @@
 import type { ProviderName } from "./types.js";
-import { resolveContextWindow, resolveOutputCeiling } from "./model-limits.js";
+import { GEMINI_MAX_OUTPUT_TOKENS, resolveContextWindow, resolveOutputCeiling, supportedGeminiThinkingLevels } from "./model-limits.js";
 import { parseClaudeVersion, stripBedrockProfilePrefix, supportsThinking } from "./thinking-modes.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -45,8 +45,8 @@ export interface ModelInfo {
    *  provider publishes no such list. */
   supportedParameters?: string[];
   /** Reasoning depths this model accepts, shallowest first, as its provider catalog reports them.
-   *  Only ChatGPT sign-in fills it: there the catalog, not a model-name pattern, is the authority
-   *  (Codex models start at "low" and never offer "none"). */
+   *  Filled for ChatGPT sign-in and OpenRouter: there the catalog, not a model-name pattern, is the
+   *  authority (Codex models start at "low" and never offer "none"). */
   reasoningEfforts?: string[];
   /** The depth the model runs at when the request names none. */
   defaultReasoningEffort?: string;
@@ -323,6 +323,68 @@ function openAIRates(rates: Omit<OpenAIModelMeta, "ctx">): ModelPricing {
   };
 }
 
+// ── Gemini pricing ────────────────────────────────────────────────────────────
+
+/** Google's published rates for one Gemini model, per million tokens, Standard tier. */
+interface GeminiRates { input: number; output: number; cacheRead: number }
+interface GeminiPriceEntry extends GeminiRates {
+  /** Rates for a request whose prompt is longer than `aboveTokens`. */
+  longContext?: GeminiRates & { aboveTokens: number };
+  /** Rates Google has announced, and when they start. */
+  from?: GeminiRates & { startsAt: number };
+}
+
+const GEMINI_FLASH_3: GeminiPriceEntry = {
+  input: 0.75, output: 3.75, cacheRead: 0.075,
+  from: { startsAt: Date.UTC(2027, 0, 1), input: 1.5, output: 7.5, cacheRead: 0.15 },
+};
+const GEMINI_PRICES: Readonly<Record<string, GeminiPriceEntry>> = {
+  "gemini-4-carbon":        { input: 4,    output: 20,   cacheRead: 0.2 },
+  "gemini-4-neon":          { input: 3,    output: 15,   cacheRead: 0.15 },
+  "gemini-helium":          { input: 1.5,  output: 7.5,  cacheRead: 0.075 },
+  "gemini-4-hydrogen":      { input: 1.5,  output: 7.5,  cacheRead: 0.075 },
+  "gemini-3.8-flash":       GEMINI_FLASH_3,
+  "gemini-3.6-flash":       GEMINI_FLASH_3,
+  "gemini-3.5-flash-lite":  { input: 0.3,  output: 2.5,  cacheRead: 0.03 },
+  "gemini-3.1-pro-preview": { input: 2,    output: 12,   cacheRead: 0.2, longContext: { aboveTokens: 200_000, input: 4, output: 18, cacheRead: 0.4 } },
+  "gemini-3.1-flash-lite":  { input: 0.25, output: 1.5,  cacheRead: 0.025 },
+  "gemini-3-flash-preview": { input: 0.5,  output: 3,    cacheRead: 0.05 },
+  "gemini-2.5-flash-lite":  { input: 0.1,  output: 0.4,  cacheRead: 0.01 },
+};
+
+/**
+ * What a Gemini model costs, or undefined for one Google's price list (or this build) does not have.
+ * Matched on the exact model: `gemini-3.5-flash` and `gemini-3.5-flash-lite` cost very different
+ * amounts. Google writes to its cache for free until January 12, 2027; from then a write on Gemini 4
+ * costs a quarter more than plain input, and since responses do not say how much was written, an
+ * estimate for one of those models will be slightly low.
+ */
+export function geminiPricing(modelId: string, now: number = Date.now()): ModelPricing | undefined {
+  const id = modelId.trim().toLowerCase().replace(/^(?:google|models)\//, "").replace(/-customtools$/, "");
+  const entry = GEMINI_PRICES[id];
+  if (!entry) return undefined;
+  const rates = entry.from && now >= entry.from.startsAt ? entry.from : entry;
+  return {
+    inputPricePerM: rates.input,
+    outputPricePerM: rates.output,
+    cacheReadPricePerM: rates.cacheRead,
+    ...(entry.longContext ? {
+      longContextPricing: {
+        aboveInputTokens: entry.longContext.aboveTokens,
+        inputPricePerM: entry.longContext.input,
+        outputPricePerM: entry.longContext.output,
+        cacheReadPricePerM: entry.longContext.cacheRead,
+      },
+    } : {}),
+  };
+}
+
+const GEMINI_CONTEXT = 1_048_576;
+const geminiRow = (id: string, name: string): ModelInfo => ({
+  id, name, contextLength: GEMINI_CONTEXT, maxOutputTokens: GEMINI_MAX_OUTPUT_TOKENS, ...geminiPricing(id),
+  supportsThinking: true, supportsVision: true, supportsAudio: true, supportsVideo: true, supportsTools: true, source: "fallback",
+});
+
 const FALLBACK_MODELS: Record<ProviderName, ModelInfo[]> = {
   // Prices come from CLAUDE_PRICES, the one table every route reads, so a row here can never
   // disagree with what a session on another route is billed.
@@ -380,6 +442,16 @@ const FALLBACK_MODELS: Record<ProviderName, ModelInfo[]> = {
     { id: "o3",            name: "o3",             contextLength: 200000, inputPricePerM: 2,    outputPricePerM: 8,   cacheReadPricePerM: 0.50,  cacheWritePricePerM: 0, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
     { id: "o4-mini",       name: "o4-mini",        contextLength: 200000, inputPricePerM: 1.1,  outputPricePerM: 4.4, cacheReadPricePerM: 0.275, cacheWritePricePerM: 0, supportsThinking: true,  supportsVision: true,  supportsTools: true, source: "fallback" },
     { id: "o3-mini",       name: "o3-mini",        contextLength: 200000, inputPricePerM: 1.1,  outputPricePerM: 4.4, cacheReadPricePerM: 0.55,  cacheWritePricePerM: 0, supportsThinking: true,  supportsVision: false, supportsTools: true, source: "fallback" },
+  ],
+  gemini: [
+    geminiRow("gemini-helium", "Gemini Helium"),
+    geminiRow("gemini-4-carbon", "Gemini Carbon"),
+    geminiRow("gemini-4-neon", "Gemini Neon"),
+    geminiRow("gemini-4-hydrogen", "Gemini Hydrogen"),
+    geminiRow("gemini-3.8-flash", "Gemini 3.8 Flash"),
+    geminiRow("gemini-3.1-pro-preview", "Gemini 3.1 Pro (preview)"),
+    geminiRow("gemini-3.6-flash", "Gemini 3.6 Flash"),
+    geminiRow("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
   ],
   // Best-effort offline fallback only — the live ListFoundationModels +
   // ListInferenceProfiles call (bedrock-models.ts) is authoritative and returns
@@ -645,6 +717,19 @@ export interface RawOpenRouterModelEntry {
   supported_parameters?: string[];
   pricing?: { prompt?: string; completion?: string; input_cache_read?: string; input_cache_write?: string };
   top_provider?: { max_completion_tokens?: number | null };
+  /** Which depths the model reasons at. `supported_efforts: null` means every one OpenRouter has;
+   *  no list at all means the depth cannot be chosen. */
+  reasoning?: { supported_efforts?: string[] | null; default_effort?: string | null; mandatory?: boolean };
+}
+
+const OPENROUTER_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** The depths to offer for an OpenRouter model, shallowest first, led by "none" when it can be off. */
+function openRouterEfforts(reasoning: RawOpenRouterModelEntry["reasoning"]): string[] | undefined {
+  if (!reasoning || reasoning.supported_efforts === undefined) return undefined;
+  const listed = reasoning.supported_efforts ?? OPENROUTER_EFFORTS;
+  const depths = OPENROUTER_EFFORTS.filter((effort) => listed.includes(effort));
+  return depths.length ? [...(reasoning.mandatory ? [] : ["none"]), ...depths] : undefined;
 }
 
 /** Map one live catalog row. OpenRouter exposes its output cap as
@@ -659,6 +744,7 @@ export function mapOpenRouterModelEntry(m: RawOpenRouterModelEntry): ModelInfo {
   };
   const modalities = Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities : undefined;
   const params = Array.isArray(m.supported_parameters) ? m.supported_parameters : undefined;
+  const efforts = openRouterEfforts(m.reasoning);
   return {
     id: m.id,
     name: m.name ?? m.id,
@@ -673,6 +759,8 @@ export function mapOpenRouterModelEntry(m: RawOpenRouterModelEntry): ModelInfo {
     supportsAudio: modalities ? modalities.includes("audio") : modelFamilyMedia(m.id).audio,
     supportsVideo: modalities ? modalities.includes("video") : modelFamilyMedia(m.id).video,
     supportsTools: params ? params.includes("tools") : true,
+    ...(efforts ? { reasoningEfforts: efforts } : {}),
+    ...(efforts && m.reasoning?.default_effort ? { defaultReasoningEffort: m.reasoning.default_effort } : {}),
     // Carried through verbatim: this is the only authority on which sampling controls the
     // routed model accepts, and models differ widely (a Kimi/DeepSeek/GLM row lists several
     // that a Claude row does not). Consumed by sampling-parameters.ts.
@@ -794,6 +882,62 @@ async function fetchOpenAI(apiKey: string): Promise<ModelInfo[]> {
     });
 }
 
+// ── Gemini ────────────────────────────────────────────────────────────────────
+
+export interface RawGeminiModelEntry {
+  name: string;
+  displayName?: string;
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
+  thinking?: boolean;
+}
+
+/** Google lists every model a key can call. These are the ones that hold a conversation in text. */
+const GEMINI_CHAT_MODEL = /^(?:gemini|gemma)-/;
+const GEMINI_OTHER_MODEL = /image|banana|tts|live|audio|embedding|robotics|transcribe|translate|omni|computer-use|decision|antigravity|deep-research/;
+
+export function mapGeminiModelEntry(m: RawGeminiModelEntry): ModelInfo {
+  const id = m.name.replace(/^models\//, "");
+  const gemini = id.startsWith("gemini-");
+  return {
+    id,
+    name: m.displayName || id,
+    contextLength: m.inputTokenLimit ?? (gemini ? GEMINI_CONTEXT : undefined),
+    // The listing may give what Google's long-decode mode can write; an ordinary request stops here.
+    maxOutputTokens: Math.min(m.outputTokenLimit || GEMINI_MAX_OUTPUT_TOKENS, GEMINI_MAX_OUTPUT_TOKENS),
+    ...geminiPricing(id),
+    supportsThinking: m.thinking ?? supportedGeminiThinkingLevels(id).length > 0,
+    supportsVision: true,
+    supportsAudio: gemini,
+    supportsVideo: gemini,
+    supportsTools: true,
+    source: "api",
+  };
+}
+
+async function fetchGemini(apiKey: string): Promise<ModelInfo[]> {
+  const listed: RawGeminiModelEntry[] = [];
+  let pageToken = "";
+  do {
+    const { status, body } = await get(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`, {
+      "x-goog-api-key": apiKey,
+      "User-Agent": "Blacksite-VSCode/1.0",
+    });
+    if (status !== 200) throw new Error(`Gemini /v1beta/models returned ${status}`);
+    const page = JSON.parse(body) as { models?: RawGeminiModelEntry[]; nextPageToken?: string };
+    listed.push(...(page.models ?? []));
+    pageToken = page.nextPageToken ?? "";
+  } while (pageToken && listed.length < 5000);
+
+  // Current models first, in the order this build knows them, then the rest by name.
+  const known = FALLBACK_MODELS["gemini"].map((model) => model.id);
+  const rank = (id: string): number => { const at = known.indexOf(id); return at < 0 ? known.length : at; };
+  return listed
+    .map(mapGeminiModelEntry)
+    .filter((model) => GEMINI_CHAT_MODEL.test(model.id) && !GEMINI_OTHER_MODEL.test(model.id))
+    .sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id));
+}
+
 // ── Public API ─────────────────────────────────────────────────────────────────
 
 export async function fetchModels(provider: ProviderName, apiKey: string): Promise<ModelInfo[]> {
@@ -801,6 +945,7 @@ export async function fetchModels(provider: ProviderName, apiKey: string): Promi
     case "anthropic":  return fetchAnthropic(apiKey);
     case "openrouter": return fetchOpenRouter(apiKey);
     case "openai":     return fetchOpenAI(apiKey);
+    case "gemini":     return fetchGemini(apiKey);
     default:           return FALLBACK_MODELS[provider] ?? [];
   }
 }
@@ -831,6 +976,8 @@ export function getMaxOutputTokens(provider: ProviderName, modelId: string): num
     back to this when nothing better is available — this mirrors getContextLength's own
     fallback-table-first strategy. */
 export function getModelPricing(provider: ProviderName, modelId: string): ModelPricing | undefined {
+  if (provider === "gemini") return geminiPricing(modelId);
+
   // Claude is priced from one table on every route that serves it. A Claude id the table does not
   // list is unknown, never billed at a sibling's rate by the fuzzy match below.
   if (provider !== "openai" && canonicalClaudeModelId(modelId)) return getClaudeModelPricing(modelId, provider);
@@ -894,23 +1041,38 @@ export interface UsageTokens {
   cacheWrite1h?: number;
   /** Searches the provider ran itself during the request, billed per search on top of tokens. */
   webSearchRequests?: number;
+  /** What one of those searches costs. See `hostedSearchUsd`; Anthropic's price when omitted. */
+  webSearchUsd?: number;
+  /** What the provider says the request cost in all (OpenRouter). Used in place of any estimate. */
+  reportedUsd?: number;
+  /** The provider and model that ran the request, for tiers priced differently from one to the next. */
+  provider?: ProviderName;
+  model?: string;
 }
 
 /** Anthropic's web search tool: $10 per 1,000 searches, on top of the tokens the results cost. */
 export const ANTHROPIC_WEB_SEARCH_USD_PER_SEARCH = 0.01;
 
+/** When Ultrafast on GPT-6.2 goes from its introductory 3x to the 6x every other model pays. */
+const ULTRAFAST_INTRO_ENDS = Date.UTC(2027, 2, 1, 8);
+
 /**
- * Per-tier multiplier applied to every billed token category. OpenAI prices flex at the Batch
- * API rate — half of standard — and Fast mode (the July 2026 rename of Priority Processing;
- * both spellings are accepted on the wire) at double it. "default"/"auto"/"scale" bill at the
- * quoted standard rate.
+ * What a processing tier multiplies every token rate by. Flex is half price everywhere. Fast (which
+ * OpenAI called Priority until July 2026, and Google and Amazon still do) is double, with a few
+ * models priced apart. A tier this does not know bills at the standard rate.
  */
-function serviceTierMultiplier(tier: string | undefined): number {
+export function serviceTierMultiplier(tier: string | undefined, model = "", provider?: ProviderName, now: number = Date.now()): number {
+  const id = model.toLowerCase();
   switch (tier) {
-    case "flex":     return 0.5;
+    case "flex": return 0.5;
+    case "ultrafast": return id.startsWith("gpt-6.2") && now < ULTRAFAST_INTRO_ENDS ? 3 : 6;
     case "priority":
-    case "fast":     return 2;
-    default:         return 1;
+    case "fast":
+      if (provider === "bedrock") return 1.75;
+      if (provider === "gemini") return 1.8;
+      if (/^gpt-5\.5(?:-|$)/.test(id)) return 2.5;
+      return /^gpt-4(?:\.1|o)/.test(id) ? 1.7 : 2;
+    default: return 1;
   }
 }
 
@@ -928,6 +1090,7 @@ export interface UsageCostEstimate {
     ({@link UsageTokens.serviceTier}). Returns undefined when the model has no known pricing at
     all, so callers can distinguish "$0 spent" from "cost unknown". */
 export function estimateUsageCostUsd(pricing: ModelPricing | undefined, tokens: UsageTokens): UsageCostEstimate | undefined {
+  if (tokens.reportedUsd != null && Number.isFinite(tokens.reportedUsd) && tokens.reportedUsd >= 0) return { costUsd: tokens.reportedUsd, partial: false };
   if (!pricing || (pricing.inputPricePerM == null && pricing.outputPricePerM == null)) return undefined;
   // A prompt-length tier (Haiku 5.5 above 100K tokens) prices the whole request, cached tokens
   // included, and the prompt it is measured on counts them too.
@@ -936,7 +1099,7 @@ export function estimateUsageCostUsd(pricing: ModelPricing | undefined, tokens: 
   const rates = long && promptTokens > long.aboveInputTokens ? long : pricing;
   let costUsd = 0;
   let partial = false;
-  const tierMultiplier = serviceTierMultiplier(tokens.serviceTier);
+  const tierMultiplier = serviceTierMultiplier(tokens.serviceTier, tokens.model, tokens.provider);
   const bill = (count: number | undefined, pricePerM: number | undefined): void => {
     if (!count) return;
     if (pricePerM == null) { partial = true; return; }
@@ -961,7 +1124,7 @@ export function estimateUsageCostUsd(pricing: ModelPricing | undefined, tokens: 
   bill(written1h, cacheWrite1hPricePerM);
   // A flat per-search fee: fast mode and the other token multipliers do not apply to it.
   if (tokens.webSearchRequests && tokens.webSearchRequests > 0) {
-    costUsd += tokens.webSearchRequests * ANTHROPIC_WEB_SEARCH_USD_PER_SEARCH;
+    costUsd += tokens.webSearchRequests * (tokens.webSearchUsd ?? ANTHROPIC_WEB_SEARCH_USD_PER_SEARCH);
   }
   return { costUsd, partial };
 }
@@ -997,6 +1160,7 @@ export function getContextLength(provider: ProviderName, modelId: string): numbe
 
   // Heuristic defaults for the remaining model families
   const id = modelId.toLowerCase();
+  if (provider === "gemini") return id.startsWith("gemini-") ? GEMINI_CONTEXT : 128_000;
   if (id.includes("gemini-2.5")) return 1_048_576;
   if (id.includes("gemini-2.0") || id.includes("gemini-1.5")) return 1_000_000;
   if (/^(openai\/)?o[134]/.test(id) || id.startsWith("o1") || id.startsWith("o3") || id.startsWith("o4")) return 200_000;

@@ -30,6 +30,19 @@ export function wrapAttachedContext(body: string): string {
   ].join("\n");
 }
 
+/** Envelope for the whole block on a route that keeps every copy it is sent (see AttachedCopies).
+ *  It must not claim to be refreshed on each request, because later requests carry only changes. */
+export function wrapHeldContext(body: string): string {
+  if (!body.trim()) return "";
+  return [
+    `<${ATTACHED_CONTEXT_TAG}>`,
+    `Attached automatically by Blacksite. The user did not write this and it is not part of their message: their message is everything before this block, and it is complete. It holds project state and repository guidance, not a request from the user. It replaces any earlier <${ATTACHED_CONTEXT_TAG}> block, and is sent whole only once: when a part of it changes, a later <${ATTACHED_CONTEXT_TAG}> block carries that part, and everything it does not mention still applies.`,
+    "",
+    body,
+    `</${ATTACHED_CONTEXT_TAG}>`,
+  ].join("\n");
+}
+
 /** Envelope for the stable part of the attached context, when stable caching sends it as a system
  *  block. It is not in anyone's turn, so it needs no "the user did not write this"; it does need to
  *  say how it relates to the live block on the newest turn. */

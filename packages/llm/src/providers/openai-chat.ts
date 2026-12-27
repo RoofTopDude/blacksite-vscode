@@ -2,9 +2,9 @@
   The OpenAI Chat Completions route, shared by OpenAI and OpenRouter.
 */
 import { openRouterCitations, openRouterServerToolCall, openRouterWebSearchTool } from "../hosted-search.js";
-import { normalizeForProvider } from "../history.js";
+import { dropReasoning, isBoundReasoningRejection, normalizeForProvider, reasoningKeys } from "../history.js";
 import { OPENAI_MEDIA, OPENROUTER_MEDIA } from "../media.js";
-import { isOpenAIReasoningModel, resolveReasoningEffort, toOpenRouterReasoningEffort } from "../model-limits.js";
+import { catalogReasoningEfforts, isOpenAIReasoningModel, resolveOpenAIServiceTier, resolveOpenRouterServiceTier, resolveReasoningEffort, supportsProReasoning, toOpenRouterReasoningEffort } from "../model-limits.js";
 import { FLEX_STREAM_IDLE_TIMEOUT_MS, ProviderStreamError, STREAM_IDLE_TIMEOUT_MS } from "../provider-retry.js";
 import { buildSamplingBody } from "../sampling-parameters.js";
 import { normalizeOpenAIStopReason, openAIStreamError } from "../stop-reasons.js";
@@ -28,6 +28,7 @@ import {
 import { fetchWithRetry } from "../transport/fetch-retry.js";
 import { PROVIDER_BASE_URLS, resolveCredential, type ModelRequest, type TransportContext } from "../transport/request.js";
 import { readResponseLines } from "../transport/sse.js";
+import { OpenRouterReasoning } from "../wire/openrouter.js";
 
 /**
  * The system string the OpenAI/OpenRouter wire body carries: the system prompt, plus the
@@ -43,6 +44,15 @@ export function openAIEffectiveSystem(system: string, summary: string, stableCon
     : base;
 }
 
+/** What OpenRouter charged, in US dollars. With the user's own provider key its `cost` is only its
+ *  fee, and the provider bills the rest directly. */
+function openRouterCostUsd(usage: Record<string, unknown>): number | undefined {
+  const cost = Number(usage["cost"] ?? NaN);
+  if (!Number.isFinite(cost) || cost < 0) return undefined;
+  const upstream = usage["is_byok"] ? Number((usage["cost_details"] as Record<string, unknown> | undefined)?.["upstream_inference_cost"] ?? 0) : 0;
+  return cost + (Number.isFinite(upstream) && upstream > 0 ? upstream : 0);
+}
+
 export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest): AsyncGenerator<ProviderTurnStreamEvent> {
   const apiKey = await resolveCredential(ctx.config.apiKey);
   const provider = ctx.config.provider;
@@ -53,20 +63,25 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
   // appendWorkspaceContextTail): a breakpoint on per-turn content re-writes the whole
   // conversation at the cache-write premium every request and never gets a read hit.
   // So: convert history → mark stable breakpoints → append the volatile tail last.
-  let msgs = toOpenAIMessages(normalizeForProvider(req.messages, provider === "openrouter" ? OPENROUTER_MEDIA : OPENAI_MEDIA), effectiveSystem);
+  const history = (): ReturnType<typeof toOpenAIMessages> => provider === "openrouter"
+    ? toOpenAIMessages(dropReasoning(normalizeForProvider(req.messages, OPENROUTER_MEDIA), ctx.latches.refusedReasoning), effectiveSystem, req.model)
+    : toOpenAIMessages(normalizeForProvider(req.messages, OPENAI_MEDIA), effectiveSystem);
+  let msgs = history();
   // Without the tool-result anchor, for the one-shot retry if OpenRouter rejects that anchor.
   let msgsWithoutToolAnchor: ReturnType<typeof toOpenAIMessages> | undefined;
   // Claude/Gemini models behind OpenRouter honour explicit cache breakpoints — mark the
   // static system prefix and the rolling tail so those runs get the same prompt-cache
   // economics as the direct Anthropic path.
-  if (provider === "openrouter" && openRouterSupportsCacheControl(req.model)) {
+  const markForOpenRouter = (unmarked: ReturnType<typeof toOpenAIMessages>): ReturnType<typeof toOpenAIMessages> => {
+    if (provider !== "openrouter" || !openRouterSupportsCacheControl(req.model)) return unmarked;
     const anchorToolTail = !ctx.latches.openRouterToolCacheRejected && openRouterAnchorsToolResults(req.model);
-    const marked = withOpenRouterCacheControl(msgs, ctx.config.cacheTtl, { anchorToolTail });
-    if (hasOpenRouterToolTailAnchor(marked)) {
-      msgsWithoutToolAnchor = appendOpenAIWorkspaceContextTail(withOpenRouterCacheControl(msgs, ctx.config.cacheTtl), req.contextTail);
-    }
-    msgs = marked;
-  }
+    const marked = withOpenRouterCacheControl(unmarked, ctx.config.cacheTtl, { anchorToolTail });
+    msgsWithoutToolAnchor = hasOpenRouterToolTailAnchor(marked)
+      ? appendOpenAIWorkspaceContextTail(withOpenRouterCacheControl(unmarked, ctx.config.cacheTtl), req.contextTail)
+      : undefined;
+    return marked;
+  };
+  msgs = markForOpenRouter(msgs);
   // GPT-5.6+ takes the same treatment in OpenAI's own dialect. Earlier OpenAI models have
   // no breakpoint concept at all and rely purely on implicit prefix caching.
   const explicitCache = provider === "openai" && openAISupportsExplicitPromptCache(req.model);
@@ -80,7 +95,7 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
   // request, and the sources come back as url_citation annotations.
   const hosted = provider === "openrouter" ? req.hostedSearch : undefined;
   const hostedHere = hosted?.provider === "openrouter";
-  if (hosted && hostedHere) tools.push(openRouterWebSearchTool(hosted));
+  if (hosted && hostedHere) tools.push(openRouterWebSearchTool(hosted, req.model));
 
   const extraHeaders: Record<string, string> = {};
   if (provider === "openrouter") {
@@ -119,9 +134,7 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
   // Explicit processing tier (direct OpenAI only). "auto"/unset sends nothing, leaving
   // the account default in charge; "flex" buys reduced rates on flagship models at the
   // cost of queued latency — the fallback below handles the capacity-miss case.
-  const serviceTier = provider === "openai" && ctx.config.serviceTier && ctx.config.serviceTier !== "auto"
-    ? ctx.config.serviceTier
-    : undefined;
+  const serviceTier = provider === "openai" ? resolveOpenAIServiceTier(req.model, ctx.config.serviceTier) : undefined;
   if (serviceTier) oaiBody["service_tier"] = serviceTier;
   if (reasoning) {
     oaiBody["max_completion_tokens"] = maxTok;
@@ -155,24 +168,30 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
   // toggle that drives Anthropic/Bedrock extended thinking works here too. Which sub-field to
   // send is decided by the routed model, not by us: a token budget on an adaptive-era Claude
   // becomes `thinking.budget_tokens` downstream and 400s, so those models get an effort rung
-  // instead. OpenRouter's effort vocabulary is low/medium/high, so the deeper Anthropic rungs
-  // (xhigh, max) collapse to "high".
+  // instead: the plan's own rung, or the nearest one the model's catalog row lists.
   if (provider === "openrouter") {
+    const listedEfforts = ctx.config.modelReasoningEfforts;
     if (plan.thinking.kind === "budget") {
       oaiBody["reasoning"] = { max_tokens: plan.thinking.budgetTokens };
     } else if (plan.thinking.kind === "adaptive") {
       const effort = plan.effort ?? DEFAULT_CLAUDE_EFFORT;
-      oaiBody["reasoning"] = { effort: effort === "low" || effort === "medium" ? effort : "high" };
+      const known = catalogReasoningEfforts(listedEfforts).some((rung) => rung !== "none");
+      oaiBody["reasoning"] = { effort: known ? toOpenRouterReasoningEffort(effort, listedEfforts) : effort };
     } else if (resolveThinkingMode(req.model) === "none" && ctx.config.reasoningEffort) {
       // Non-Claude routed models (Gemini thinking, DeepSeek R1, GPT-5 via OR, …): the Claude
       // thinking plan above can never produce a reasoning param for these, so the user's
       // reasoning-effort setting drives the unified param directly. (This used to be sent as
       // a top-level `reasoning_effort` no UI could set for this provider — dead code — while
-      // these models silently ran with reasoning at the routed model's default.) "none" maps
-      // to sending nothing at all, since the unified param *enables* reasoning when present.
-      const effort = toOpenRouterReasoningEffort(ctx.config.reasoningEffort);
+      // these models silently ran with reasoning at the routed model's default.)
+      const effort = toOpenRouterReasoningEffort(ctx.config.reasoningEffort, listedEfforts);
       if (effort) oaiBody["reasoning"] = { effort };
     }
+    if (ctx.config.reasoningMode === "pro" && /^~?openai\//i.test(req.model) && supportsProReasoning(req.model.replace(/^~?openai\//i, ""))) {
+      oaiBody["reasoning"] = { ...(oaiBody["reasoning"] as Record<string, unknown> | undefined), mode: "pro" };
+    }
+    // OpenRouter keeps each tier as its own endpoint and falls back to the standard one itself.
+    const tier = resolveOpenRouterServiceTier(req.model, ctx.config.serviceTier);
+    if (tier) oaiBody["service_tier"] = tier;
     // Thinking off on a Claude model: send no `reasoning` at all. OpenRouter's unified param
     // *enables* reasoning on the routed model, so emitting an effort here would switch back on
     // what the user turned off. (Effort-without-thinking is expressible on the Anthropic-native
@@ -192,6 +211,7 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
       if (routing.order?.length) providerField["order"] = routing.order;
       if (routing.allowFallbacks !== undefined) providerField["allow_fallbacks"] = routing.allowFallbacks;
       if (routing.dataCollection) providerField["data_collection"] = routing.dataCollection;
+      if (routing.zdr) providerField["zdr"] = true;
       if (routing.sort) providerField["sort"] = routing.sort;
       if (Object.keys(providerField).length > 0) oaiBody["provider"] = providerField;
     }
@@ -230,6 +250,11 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
       // cost a round trip, not the run: retry once with no cache parameters at all, which is
       // always valid and merely forfeits the caching gains for this turn.
       yield { type: "notice", level: "info", message: "This endpoint rejected the prompt-cache parameters — retrying this turn without them." };
+      response = yield* fetchWithRetry(ctx, provider, doFetch);
+    } else if (isBoundReasoningRejection(response.status, text) && reasoningKeys(req.messages).some((key) => !ctx.latches.refusedReasoning.has(key))) {
+      for (const key of reasoningKeys(req.messages)) ctx.latches.refusedReasoning.add(key);
+      yield { type: "notice", level: "info", message: "Earlier history changed, so the model cannot reread its saved reasoning. Continuing without it." };
+      oaiBody["messages"] = appendOpenAIWorkspaceContextTail(markForOpenRouter(history()), req.contextTail);
       response = yield* fetchWithRetry(ctx, provider, doFetch);
     } else if (msgsWithoutToolAnchor) {
       // The tool-result cache anchor needs array-form tool content, which is outside what
@@ -274,6 +299,8 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
   let oaiOutputTokens = 0;
   let oaiCachedTokens = 0;
   let oaiCacheWriteTokens = 0;
+  let costUsd: number | undefined;
+  const reasoningDetails = new OpenRouterReasoning();
   // Seeded from the body rather than the `serviceTier` const — the tier fallback above may
   // have dropped this request back to the account default, and costing it as flex would then
   // halve a bill that was charged in full. A backend that doesn't echo the field at all
@@ -322,6 +349,7 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
       // on they bill at 1.25x uncached input, so leaving this hardcoded to 0 — as it was —
       // hid a real and, on a long agent run, substantial charge from the cost estimate.
       oaiCacheWriteTokens = Number(details?.["cache_write_tokens"] ?? topUsage["cache_write_tokens"] ?? 0);
+      if (provider === "openrouter") costUsd = openRouterCostUsd(topUsage);
     }
 
     const choices = ev["choices"] as Array<Record<string, unknown>> | undefined;
@@ -344,6 +372,9 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
     const content = delta["content"];
     if (typeof content === "string" && content) yield { type: "text_delta", text: content };
 
+    if (provider === "openrouter" && Array.isArray(delta["reasoning_details"])) {
+      for (const detail of delta["reasoning_details"]) reasoningDetails.push(detail);
+    }
     if (hostedHere) {
       const annotations = delta["annotations"];
       if (Array.isArray(annotations)) citations = citations.concat(annotations);
@@ -364,6 +395,9 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
   }
 
   if (stopReason === undefined) throw new ProviderStreamError(`${provider} stream ended before a finish reason`, true);
+
+  const kept = reasoningDetails.block(req.model);
+  if (kept) yield { type: "provider_native_block", block: kept };
 
   // Emit reassembled tool calls. With OpenRouter's search on, a web_search call is the server
   // tool, already run — never ours to execute (our own web_search is off the list then).
@@ -400,6 +434,7 @@ export async function* streamOpenAIChat(ctx: TransportContext, req: ModelRequest
       outputTokens: oaiOutputTokens,
       cacheReadTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
+      ...(costUsd !== undefined ? { costUsd } : {}),
       serviceTier: oaiServedTier,
     };
   }

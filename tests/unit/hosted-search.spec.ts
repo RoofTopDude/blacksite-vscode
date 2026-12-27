@@ -7,6 +7,8 @@ import {
   codexSearchResults,
   codexWebSearchConfig,
   type HostedSearchPolicy,
+  type HostedSearchResult,
+  type HostedSearchRoute,
   isCodexSearchCell,
   openRouterCitations,
   openRouterServerToolCall,
@@ -18,7 +20,7 @@ import {
 import { ChatGptService, toCodexInputItems, type SubscriptionRequest } from "@blacksite-agent/llm/node";
 import type { CodexAppServer, CodexMessage } from "@blacksite-agent/llm/node";
 import { BrowserApprovalCoordinator } from "../../src/browser/approval-coordinator.js";
-import type { BrowserProposal } from "../../src/browser/approval-types.js";
+import type { BrowserProposal, HostedSearchSwitch, ResearchPolicy } from "../../src/browser/approval-types.js";
 import { DomainPolicy, normalizePolicy } from "../../src/browser/domain-policy.js";
 import { hostedSearchPurpose, ResearchService } from "../../src/browser/research-service.js";
 import { anthropicSseStream } from "@blacksite-agent/llm/testing";
@@ -383,57 +385,125 @@ describe("ChatGPT hosted search", () => {
 
 describe("turning hosted search on from web_search", () => {
   const anchor = { toolCallId: "call_1", toolName: "web_search" };
-  function service(decision: "session" | "global" | "deny", enabled = false) {
-    const policy = new DomainPolicy({ allowedDomains: [], deniedDomains: [], unknownDomainPolicy: "ask", searchProvider: "none" });
+  const CLAUDE: HostedSearchRoute = { provider: "anthropic", label: "Claude", filters: "allow-and-deny" };
+  const CHATGPT: HostedSearchRoute = { provider: "chatgpt", label: "ChatGPT", filters: "allow" };
+  const GOOGLE: HostedSearchRoute = { provider: "gemini", label: "Google", filters: "none" };
+  const AWS: HostedSearchRoute = { provider: "bedrock", label: "AWS", filters: "allow-and-deny", separate: true };
+  function service(decision: "session" | "global" | "deny", enabled = false, settings: Partial<ResearchPolicy> = {}) {
+    const policy = new DomainPolicy({ allowedDomains: [], deniedDomains: [], unknownDomainPolicy: "ask", searchProvider: "none", ...settings });
     const asked: BrowserProposal[] = [];
     const coordinator = new BrowserApprovalCoordinator(policy, { ask: async (p) => { asked.push(p); return { id: p.id, decision }; } });
-    const enable = vi.fn(async () => {});
-    let declined = false;
-    const hosted = { enabled: () => enabled, enable, declined: () => declined, decline: () => { declined = true; } };
+    const enable = vi.fn(async () => { enabled = true; });
+    const declined = new Set<string>();
+    const hosted: HostedSearchSwitch = {
+      enabled: () => enabled,
+      policy: () => {
+        const scope = policy.settings.searchScope ?? "any";
+        return enabled && (scope === "any" || policy.domains.length) ? { scope, allowedDomains: policy.domains, deniedDomains: policy.settings.deniedDomains } : undefined;
+      },
+      enable,
+      declined: (route) => declined.has(route.provider),
+      decline: (route) => { declined.add(route.provider); },
+    };
     return { asked, enable, research: new ResearchService(coordinator, async () => undefined, undefined, hosted) };
   }
 
   it("asks once on a route with a hosted search and turns it on for the chosen scope", async () => {
     const { asked, enable, research } = service("global");
-    const result = await research.dispatch("search", { query: "node lts" }, undefined, anchor, { hostedRoute: { provider: "anthropic", label: "Claude" } });
+    const result = await research.dispatch("search", { query: "node lts" }, undefined, anchor, { hostedRoute: CLAUDE });
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ kind: "search", title: "Claude", fields: [], anchor });
     expect(asked[0]!.purpose).toContain("$10 per 1,000 searches");
-    expect(enable).toHaveBeenCalledWith("global");
+    expect(enable).toHaveBeenCalledWith(CLAUDE, "global");
     expect(result).toMatchObject({ ok: true, enabled: "Claude" });
     expect(JSON.stringify(result)).toContain("Call web_search again");
   });
 
   it("enables nothing when the card is denied, says what to do instead, and does not ask again", async () => {
     const { asked, enable, research } = service("deny");
-    const route = { hostedRoute: { provider: "openrouter" as const, label: "OpenRouter" } };
+    const route = { hostedRoute: { provider: "openrouter" as const, label: "OpenRouter", filters: "allow-and-deny" as const } };
     const result = await research.dispatch("search", { query: "x" }, undefined, anchor, route);
     expect(result).toMatchObject({ ok: false, code: "denied" });
     expect(JSON.stringify(result)).toContain("Read sources you can name with web_read");
     expect(enable).not.toHaveBeenCalled();
     await research.dispatch("search", { query: "y" }, undefined, anchor, route);
     expect(asked).toHaveLength(1);
+    // The answer was about that provider. Another one is a different question.
+    await research.dispatch("search", { query: "z" }, undefined, anchor, { hostedRoute: CLAUDE });
+    expect(asked).toHaveLength(2);
+  });
+
+  it("does not ask to turn on a search that cannot be held to approved sites, when it must be", async () => {
+    const { asked, enable, research } = service("session", false, { searchScope: "approved", allowedDomains: ["nodejs.org"] });
+    const result = await research.dispatch("search", { query: "x" }, undefined, anchor, { hostedRoute: GOOGLE });
+    expect(result).toMatchObject({ ok: false, code: "denied" });
+    expect(JSON.stringify(result)).toContain("Google search cannot be");
+    expect(asked).toHaveLength(0);
+    expect(enable).not.toHaveBeenCalled();
+  });
+
+  describe("on a route whose search is a request of its own", () => {
+    const found: HostedSearchResult[] = [
+      { title: "Node releases", url: "https://nodejs.org/en/about?tab=lts", snippet: "v24 is LTS", age: "2026-12-01" },
+      { title: "Denied", url: "https://www.example.org/a", snippet: "no" },
+      { title: "Elsewhere", url: "https://nodesource.com/", snippet: "maybe" },
+    ];
+
+    it("runs the search that asked as soon as it is allowed, then without asking", async () => {
+      const { asked, research } = service("session", false, { deniedDomains: ["example.org"] });
+      const searchWeb = vi.fn(async (_query: string, _policy: HostedSearchPolicy, _signal?: AbortSignal) => found);
+      const result = await research.dispatch("search", { query: " node lts " }, undefined, anchor, { hostedRoute: AWS, searchWeb }) as Record<string, unknown>;
+      expect(asked).toHaveLength(1);
+      expect(searchWeb.mock.calls[0]!.slice(0, 2)).toEqual([" node lts ", { scope: "any", allowedDomains: [], deniedDomains: ["example.org"] }]);
+      expect(result).toMatchObject({ ok: true, hosted: "AWS", query: "node lts" });
+      expect(result["results"]).toEqual([found[0], found[2]]);
+      expect(result["evidence"]).toContain("link each source");
+      await research.dispatch("search", { query: "again" }, undefined, anchor, { hostedRoute: AWS, searchWeb });
+      expect(asked).toHaveLength(1);
+      expect(searchWeb).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps to approved sites, and asks for nothing while there are none", async () => {
+      const searchWeb = vi.fn(async () => found);
+      const none = service("session", false, { searchScope: "approved" });
+      expect(JSON.stringify(await none.research.dispatch("search", { query: "x" }, undefined, anchor, { hostedRoute: AWS, searchWeb }))).toContain("web_request_access");
+      expect(none.asked).toHaveLength(0);
+      expect(searchWeb).not.toHaveBeenCalled();
+      const some = service("session", false, { searchScope: "approved", allowedDomains: ["nodejs.org"] });
+      const result = await some.research.dispatch("search", { query: "x" }, undefined, anchor, { hostedRoute: AWS, searchWeb }) as Record<string, unknown>;
+      expect(result["results"]).toEqual([found[0]]);
+    });
+
+    it("sends nothing when it is declined, and passes on why a search failed", async () => {
+      const searchWeb = vi.fn(async () => { throw new Error("AWS Web Search 403: not authorized."); });
+      const denied = service("deny");
+      expect(await denied.research.dispatch("search", { query: "x" }, undefined, anchor, { hostedRoute: AWS, searchWeb })).toMatchObject({ ok: false, code: "denied" });
+      expect(searchWeb).not.toHaveBeenCalled();
+      const failing = service("session");
+      expect(await failing.research.dispatch("search", { query: "x" }, undefined, anchor, { hostedRoute: AWS, searchWeb })).toMatchObject({ ok: false, error: "AWS Web Search 403: not authorized." });
+    });
   });
 
   it("explains what to do on a route without hosted search instead of asking", async () => {
     const { asked, research } = service("session");
     const result = await research.dispatch("search", { query: "x" }, undefined, anchor, {});
     expect(asked).toHaveLength(0);
-    expect(JSON.stringify(result)).toContain("No web search is set up for this model provider");
+    expect(JSON.stringify(result)).toContain("have no built-in web search");
   });
 
   it("points at web_request_access when search is on but limited to approved sites with none approved", async () => {
     const { asked, research } = service("session", true);
-    const result = await research.dispatch("search", { query: "x" }, undefined, anchor, { hostedRoute: { provider: "chatgpt", label: "ChatGPT" } });
+    const result = await research.dispatch("search", { query: "x" }, undefined, anchor, { hostedRoute: CHATGPT });
     expect(asked).toHaveLength(0);
     expect(result).toMatchObject({ ok: false, code: "denied" });
     expect(JSON.stringify(result)).toContain("web_request_access");
   });
 
   it("says what each provider charges and where results may come from", () => {
-    expect(hostedSearchPurpose({ provider: "openrouter", label: "OpenRouter" }, "any")).toContain("except the ones you deny");
-    expect(hostedSearchPurpose({ provider: "chatgpt", label: "ChatGPT" }, "any")).toContain("cannot exclude sites");
-    expect(hostedSearchPurpose({ provider: "anthropic", label: "Claude" }, "approved")).toContain("limited to the sites you have approved");
+    expect(hostedSearchPurpose(AWS, "any")).toMatch(/\$7 per 1,000[^]*except the ones you deny/);
+    expect(hostedSearchPurpose(CHATGPT, "any")).toContain("ChatGPT search cannot exclude sites");
+    expect(hostedSearchPurpose(GOOGLE, "any")).toMatch(/\$14 per 1,000[^]*30 days[^]*Google search cannot exclude sites/);
+    expect(hostedSearchPurpose(CLAUDE, "approved")).toContain("limited to the sites you have approved");
   });
 });
 

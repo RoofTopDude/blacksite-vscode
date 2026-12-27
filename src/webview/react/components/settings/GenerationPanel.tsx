@@ -7,43 +7,26 @@ import { actions, useStore } from "@/lib/store";
 import type { ServiceTier } from "@/lib/protocol";
 import {
   acceptsSamplingParams,
+  openAIResponsesUse,
   recommendsRefusalFallback,
   resolveEffort,
   resolveThinkingMode,
   supportedEfforts,
-  supportedSamplingParameters,
+  supportedGeminiThinkingLevels,
   supportsFastMode,
   supportsTaskBudget,
 } from "@blacksite-agent/llm";
 import { Field, Note, Row, Section, Segmented } from "./common";
 import {
-  EFFORT_LABELS, OPENROUTER_EFFORTS, currentProviderSettings, effectiveOpenRouterEffort,
-  effectiveReasoningEffort, fmtK, isOpenRouterReasoningModel, isReasoningModel,
-  selectedModelInfo, subscriptionReasoningEffort, supportedReasoningEfforts,
+  EFFORT_LABELS, bedrockEffortChoice, currentProviderSettings, effectiveOpenRouterEffort, effectiveReasoningEffort, fmtK,
+  geminiThinkingLevel, isOpenRouterReasoningModel, isReasoningModel, offersProMode, openRouterEfforts, planFor,
+  samplingControls, selectedModelInfo, serviceTierChoice, subscriptionReasoningEffort, supportedReasoningEfforts,
+  takesTemperature,
 } from "./helpers";
 import type { ReasoningEffort } from "@/lib/protocol";
 
 const CLAUDE_EFFORT_LABELS: Record<string, string> = {
   low: "Low", medium: "Medium", high: "High", xhigh: "X-High", max: "Max",
-};
-
-// "priority" is OpenAI's pre-July-2026 name for Fast mode and is still accepted on the wire, so
-// it stays in the type for settings persisted before the rename — it just isn't offered here.
-const SERVICE_TIERS: Array<{ id: ServiceTier; label: string }> = [
-  { id: "auto", label: "Auto" },
-  { id: "default", label: "Standard" },
-  { id: "flex", label: "Flex" },
-  { id: "fast", label: "Fast" },
-];
-
-// Shown dynamically below the segmented control for whichever tier is currently selected —
-// one accurate, focused sentence instead of a static paragraph describing all four at once.
-const SERVICE_TIER_HINTS: Record<ServiceTier, string> = {
-  auto: "Sends no explicit tier — your account's default processing tier is used.",
-  default: "Standard OpenAI rates and latency, the normal always-available tier.",
-  flex: "Batch-API pricing (half of Standard) in exchange for slower, queued responses and occasional capacity misses. Beta, with limited model availability — a turn automatically retries at Standard, just for that turn, if Flex capacity is unavailable or the model doesn't support it. Cost is always reported at whichever tier actually served the turn.",
-  fast: "Up to 2.5x Standard speed at double the rates. A turn automatically retries at Standard, just for that turn, if Fast capacity is unavailable or the model doesn't support it.",
-  priority: "The former name for Fast mode; OpenAI now routes it there. Behaves identically to Fast — reselect Fast to update the stored setting.",
 };
 
 /**
@@ -69,8 +52,7 @@ function SamplingControls() {
 
   // A model that takes no sampling parameters at all (Claude 4.7+/Sonnet 5) has nothing to
   // show here — Temperature above already explains why for that family.
-  if (!acceptsSamplingParams(ps.model)) return null;
-  const available = supportedSamplingParameters(modelInfo?.supportedParameters);
+  const available = samplingControls(settings, modelInfo);
   if (!available.length) return null;
 
   return (
@@ -151,11 +133,20 @@ export function GenerationPanel() {
   const contextEditingProvider = messagesApiSurface;
   const compactionProvider = messagesApiSurface;
   const refusalFallbackEligible = provider === "anthropic" && recommendsRefusalFallback(ps.model);
-  // Responses API benefit (reasoning continuity) only applies to actual reasoning models —
-  // showing it for gpt-4o etc. would offer a toggle with no effect.
-  const responsesApiEligible = provider === "openai" && isReasoningModel(ps.model);
+  const geminiLevels: ReasoningEffort[] = provider === "gemini" ? supportedGeminiThinkingLevels(ps.model) : [];
+  // Offered only where there is a choice: newer models on OpenAI's own endpoint always use it, and
+  // models that do not reason never do.
+  const responses = provider === "openai" ? openAIResponsesUse(ps.model, ps.baseUrl, ps.useResponsesApi) : undefined;
+  const tiers = serviceTierChoice(settings);
+  const bedrockEffort = bedrockEffortChoice(settings);
 
-  if (provider === "openai" && ps.authMode === "chatgpt") {
+  const plan = planFor(settings, provider);
+  if (plan === "google") {
+    return <Section>
+      <Note>Antigravity sets these itself. Where a model comes in several thinking depths, each is its own entry in the model list, such as High or Low.</Note>
+    </Section>;
+  }
+  if (plan === "chatgpt") {
     // Depth and speed come from the Codex catalog; sampling, output limits and caching stay with
     // the model, because the subscription route does not accept them.
     const fast = modelInfo?.serviceTiers?.find((tier) => tier.id === "priority");
@@ -192,11 +183,11 @@ export function GenerationPanel() {
 
   return (
     <Section>
-      <Field
+      {takesTemperature(settings) && <><Field
         label="Temperature"
         hint={noSampling
           ? "This model doesn't accept temperature — Anthropic removed sampling parameters from Claude 4.7 / Sonnet 5 onward, so it is omitted from the request. Steer this model with prompting instead."
-          : (provider === "anthropic" || provider === "bedrock")
+          : (provider === "anthropic" || (provider === "bedrock" && thinkingMode !== "none"))
           ? "Anthropic models accept 0–1; higher values are clamped to 1.00 at request time."
           : undefined}
       >
@@ -212,7 +203,7 @@ export function GenerationPanel() {
         </div>
       </Field>
 
-      <SamplingControls />
+      <SamplingControls /></>}
 
       <Field
         label="Max Tokens"
@@ -266,17 +257,29 @@ export function GenerationPanel() {
 
       {/* Effort is its own control, not a sub-setting of the thinking toggle: it governs total token
           spend and how eagerly the model reaches for tools, so "thinking off + low effort" is a
-          legitimate cheap/fast configuration that Anthropic documents. OpenRouter is excluded — its
-          unified reasoning param can only carry an effort by *enabling* reasoning. */}
-      {efforts.length > 0 && (provider === "anthropic" || provider === "bedrock") && (
+          legitimate cheap/fast configuration that Anthropic documents. Through OpenRouter it comes with
+          thinking only: its reasoning parameter can carry an effort only by *enabling* reasoning. */}
+      {efforts.length > 0 && (provider === "anthropic" || provider === "bedrock" || (provider === "openrouter" && thinking.enabled && thinkingMode === "adaptive")) && (
         <Field
           label="Effort"
-          hint="How much work the model puts into a turn — thinking depth, token spend, and tool-calling eagerness. Applies whether or not thinking is on."
+          hint={provider === "openrouter"
+            ? "How much work the model puts into a turn: thinking depth, token spend and tool-calling eagerness."
+            : "How much work the model puts into a turn — thinking depth, token spend, and tool-calling eagerness. Applies whether or not thinking is on."}
         >
           <Segmented
             options={efforts.map((id) => ({ id, label: CLAUDE_EFFORT_LABELS[id] ?? id }))}
             value={resolveEffort(ps.model, thinking.effort) ?? "high"}
             onChange={(id) => actions.setThinking(provider, thinking.enabled, thinking.budgetTokens || 10000, id)}
+          />
+        </Field>
+      )}
+
+      {geminiLevels.length > 0 && (
+        <Field label="Thinking Level" hint={`How long the model thinks before it answers. Deeper thinking is slower and uses more output tokens.${geminiThinkingLevel(ps) ? "" : " None is chosen, so the model uses its own."}`}>
+          <Segmented
+            options={geminiLevels.map((id) => ({ id, label: EFFORT_LABELS[id].full }))}
+            value={geminiThinkingLevel(ps) as ReasoningEffort}
+            onChange={(id) => actions.setReasoningEffort(provider, id)}
           />
         </Field>
       )}
@@ -294,25 +297,43 @@ export function GenerationPanel() {
         </Field>
       )}
 
-      {orReasoning && (
+      {bedrockEffort && (
         <Field
           label="Reasoning Effort"
-          hint="Sent through OpenRouter's unified reasoning parameter to whatever the routed model natively supports (Gemini thinking, DeepSeek R1, GPT-5, …). Off sends nothing, leaving the routed model's default in charge."
+          hint={`How long the model reasons before it answers. Deeper reasoning is slower and uses more output tokens.${bedrockEffort.value ? "" : " None is chosen, so the model uses its own."}${bedrockEffort.unbounded ? " At High, this model accepts no temperature, Top P or token limit, so none is sent." : ""}`}
         >
           <Segmented
-            options={OPENROUTER_EFFORTS.map((id) => ({ id, label: id === "none" ? "Off" : EFFORT_LABELS[id].full }))}
-            value={effectiveOpenRouterEffort(ps.reasoningEffort)}
+            options={bedrockEffort.efforts.map((id) => ({ id: id as string, label: id === "none" ? "Off" : EFFORT_LABELS[id].full }))}
+            value={bedrockEffort.value}
             onChange={(id) => actions.setReasoningEffort(provider, id as ReasoningEffort)}
           />
         </Field>
       )}
 
-      {provider === "openai" && (
+      {orReasoning && (
         <Field
-          label="Service Tier"
-          hint={SERVICE_TIER_HINTS[ps.serviceTier || "auto"]}
+          label="Reasoning Effort"
+          hint="How long the model reasons before it answers. Deeper reasoning is slower and uses more output tokens."
         >
-          <Segmented options={SERVICE_TIERS} value={ps.serviceTier || "auto"} onChange={(id) => actions.setServiceTier(provider, id)} />
+          <Segmented
+            options={openRouterEfforts(modelInfo).map((id) => ({ id: id as string, label: id === "none" ? "Off" : EFFORT_LABELS[id].full }))}
+            value={effectiveOpenRouterEffort(ps.reasoningEffort, modelInfo)}
+            onChange={(id) => actions.setReasoningEffort(provider, id as ReasoningEffort)}
+          />
+        </Field>
+      )}
+
+      {offersProMode(settings) && (
+        <Field label="Pro Mode" hint="Does more work on each answer, for hard problems. Slower, and uses more tokens at the usual price.">
+          <Row label="Enable Pro mode">
+            <Switch checked={ps.reasoningMode === "pro"} onCheckedChange={(c) => actions.setReasoningMode(provider, c ? "pro" : "standard")} />
+          </Row>
+        </Field>
+      )}
+
+      {tiers && (
+        <Field label="Service Tier" hint={tiers.options.find((tier) => tier.id === tiers.value)?.hint}>
+          <Segmented options={tiers.options} value={tiers.value} onChange={(id) => actions.setServiceTier(provider, id)} />
         </Field>
       )}
 
@@ -402,13 +423,13 @@ export function GenerationPanel() {
         </Field>
       )}
 
-      {responsesApiEligible && (
+      {responses && !responses.fixed && (
         <Field
           label="Responses API"
-          hint="Uses OpenAI's Responses API instead of Chat Completions. Preserves this model's internal reasoning state across tool-call round trips, instead of re-reasoning from scratch every turn — most valuable for multi-step tool-heavy tasks. No effect on non-reasoning models."
+          hint="Keeps the model's reasoning from one tool call to the next, and is needed for OpenAI's web search. Turn it off for an endpoint that only has Chat Completions."
         >
           <Row label="Enable Responses API">
-            <Switch checked={!!ps.useResponsesApi} onCheckedChange={(c) => actions.setResponsesApi(provider, c)} />
+            <Switch checked={responses.on} onCheckedChange={(c) => actions.setResponsesApi(provider, c)} />
           </Row>
         </Field>
       )}

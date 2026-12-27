@@ -34,7 +34,7 @@ export class RejectedSetting {
 export type SettingUpdate = (msg: Message, context: SettingUpdateContext) => Partial<ProviderSettings> | RejectedSetting | undefined;
 
 const REASONING_EFFORTS: ReadonlySet<unknown> = new Set(["none", "minimal", "low", "medium", "high", "xhigh", "max"]);
-const SERVICE_TIERS: ReadonlySet<unknown> = new Set(["auto", "default", "flex", "priority", "fast"]);
+const SERVICE_TIERS: ReadonlySet<unknown> = new Set(["auto", "default", "flex", "priority", "fast", "ultrafast"]);
 
 /** A token count, where zero or nothing turns the feature off. */
 function tokenCount(value: unknown): number | undefined {
@@ -82,6 +82,8 @@ export const PROVIDER_SETTING_UPDATES: Readonly<Record<string, SettingUpdate>> =
     const effort = msg.effort as OpenAIReasoningEffort;
     return subscription ? { subscriptionReasoningEffort: effort } : { reasoningEffort: effort };
   },
+
+  set_reasoning_mode: (msg) => ({ reasoningMode: msg.mode === "pro" ? "pro" : "standard" }),
 
   set_service_tier: (msg) => (SERVICE_TIERS.has(msg.tier) ? { serviceTier: msg.tier as OpenAIServiceTier } : undefined),
 

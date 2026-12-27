@@ -1,7 +1,7 @@
 # @blacksite-agent/llm
 
-One streaming interface to Anthropic, OpenAI (Chat Completions and Responses), OpenRouter, AWS
-Bedrock (Converse and Mantle) and the ChatGPT subscription. You send a provider-neutral request,
+One streaming interface to Anthropic, OpenAI (Chat Completions and Responses), Google Gemini,
+OpenRouter, AWS Bedrock (Converse and Mantle) and the ChatGPT subscription. You send a provider-neutral request,
 and you get back one event stream with the same shape for every provider. This is the model layer
 of the Blacksite VS Code extension, packaged so other projects can use it.
 
@@ -92,7 +92,7 @@ messages.push(assistantMessageFromTurn(result));
 | `messages` | The conversation. Each route normalizes it for its wire format (orphaned tool results, empty turns, unsigned thinking) |
 | `tools.wire` / `tools.deferred` / `tools.references` | Tool schemas, names to defer (Anthropic tool search), and tool_search results to expand |
 | `thinking` | The output of `planThinking()`: max_tokens, thinking dialect and temperature, already reconciled with the model |
-| `hostedSearch` | The provider's own web search, when it's allowed |
+| `hostedSearch` | The provider's own web search, when it's allowed. `client.hostedSearchRoute(model)` says whether it has one; where that is `separate` (Bedrock), call `client.searchWeb()` instead |
 | `conversationId`, `turnIndex` | OpenAI's `prompt_cache_key`, and part of synthesized ids |
 | `anthropicBeta` | Fast mode, task budgets, context editing, server-side compaction, refusal fallback |
 
@@ -101,9 +101,10 @@ messages.push(assistantMessageFromTurn(result));
 | `provider` | Route | Credentials |
 | --- | --- | --- |
 | `anthropic` | Messages API | `apiKey` |
-| `openai` | Chat Completions; Responses for reasoning models when `useResponsesApi` is set | `apiKey` |
+| `openai` | Responses for reasoning models, Chat Completions for the rest. On another `baseUrl`, Responses only when `useResponsesApi` is set | `apiKey` |
 | `openrouter` | Chat Completions | `apiKey` |
-| `bedrock` | Converse (default) or Mantle (`bedrockApi: "mantle"`) | `bedrock: { region, accessKeyId, secretAccessKey, sessionToken? }` |
+| `gemini` | Interactions API, stateless (`store: false`) | `apiKey` |
+| `bedrock` | Converse (default) or Mantle (`bedrockApi: "mantle"`) | `bedrock: { region, accessKeyId, secretAccessKey, sessionToken? }`, or `{ region, apiKey }` |
 | ChatGPT subscription | Codex app-server, through `createChatGptTransport(service)` from `/node` | The user's Codex sign-in |
 
 `apiKey` and `bedrock` accept a value or a function that returns one (sync or async). A function
@@ -112,7 +113,7 @@ is called once per request attempt, so short-lived credentials can refresh. On N
 
 ## Your own transport
 
-`ModelTransport` is just `{ stream(request, signal), hostedSearchRoute? }`. Anything that
+`ModelTransport` is just `{ stream(request, signal) }`, with a few optional methods for what else a route can do. Anything that
 implements it can stand in for the built-in client: a gateway that holds the credentials, or a
 recorded transport in tests. `subscriptionTransport(stream)` adapts an app that takes the simpler
 `SubscriptionRequest` shape.

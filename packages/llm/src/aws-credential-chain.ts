@@ -64,8 +64,8 @@ export function resolveAwsProfile(
 /**
  * Resolve AWS credentials from environment variables — the shape every AWS SDK/CLI honors and
  * the highest-precedence fallback after an explicitly stored credential. Returns undefined
- * unless both the access key id and secret are present (a lone `AWS_REGION` isn't "credentials"
- * on its own, but is still picked up by the profile-file path below via {@link resolveAwsProfile}).
+ * unless both the access key id and secret are present: a lone `AWS_REGION` isn't "credentials".
+ * A caller that takes its keys from elsewhere reads the region from the environment itself.
  */
 export function resolveAwsEnvCredentials(env: Readonly<Record<string, string | undefined>>): ParsedAwsProfile | undefined {
   const accessKeyId = env["AWS_ACCESS_KEY_ID"];

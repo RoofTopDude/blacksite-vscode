@@ -16,7 +16,8 @@
  * Pure module (no vscode/node imports) — the webview reads it too.
  */
 
-import { parseClaudeVersion } from "./thinking-modes.js";
+import { parseClaudeVersion, stripBedrockProfilePrefix } from "./thinking-modes.js";
+import type { OpenAIServiceTier, ProviderName } from "./types.js";
 
 export interface ClaudeLimits {
   /** Total context window (input + output). */
@@ -128,11 +129,16 @@ export function resolveOutputCeiling(
   if (/^o1-mini(?:-|$)/.test(id)) return 65_536;
   if (/^o[134](?:-|$)/.test(id)) return 100_000;
 
-  // OpenRouter normally supplies the live cap. This covers its bundled offline Gemini model
-  // and remains conservative for the 2.5 family if the catalog cannot be reached.
-  if (/^(?:google\/)?gemini-2\.5(?:-|$)/.test((model ?? "").toLowerCase())) return 65_536;
+  // Every Gemini text model from 2.5 on. Gemini 4 can write more in one reply, but only through
+  // Google's separate long-decode mode.
+  if (GEMINI_TEXT_FAMILY.test(geminiId(model ?? ""))) return GEMINI_MAX_OUTPUT_TOKENS;
   return null;
 }
+
+/** What one ordinary Gemini request can write. */
+export const GEMINI_MAX_OUTPUT_TOKENS = 65_536;
+const GEMINI_TEXT_FAMILY = /^gemini-(?:2\.5|[3-9]|\d{2,}|helium|flash|pro)(?:[.-]|$)/;
+const geminiId = (model: string): string => model.trim().toLowerCase().replace(/^(?:google|models)\//, "");
 
 /**
  * OpenAI reasoning families that use max_completion_tokens and reject custom temperature.
@@ -149,6 +155,14 @@ export function isOpenAIReasoningModel(model: string): boolean {
   const m = /^gpt-(\d+)/.exec(id);
   return m !== null && Number(m[1]) >= 5;
 }
+
+/** The version in an OpenAI GPT id as a number ("gpt-6.2-sol" is 6.2), or undefined for any other
+ *  model. Minor versions are single digits, so ordinary comparison orders them. */
+export function openAIModelVersion(model: string): number | undefined {
+  const match = /^gpt-(\d+)(?:\.(\d))?(?!\d)/i.exec(model.trim());
+  return match ? Number(`${match[1]}.${match[2] ?? 0}`) : undefined;
+}
+
 /**
  * The full OpenAI reasoning-depth ladder, ordered shallowest → deepest. Which rungs a
  * given model accepts varies by family (see {@link supportedReasoningEfforts}); requests
@@ -186,9 +200,83 @@ export function supportedReasoningEfforts(model: string): OpenAIReasoningEffort[
       ? ["none", "low", "medium", "high", "xhigh"]
       : ["none", "low", "medium", "high"];
   }
-  // gpt-5.2+ (confirmed on 5.6) and future majors: none/low/medium/high/xhigh/max — no
-  // "minimal" (dropped at 5.1 and never reintroduced).
-  return ["none", "low", "medium", "high", "xhigh", "max"];
+  // "minimal" was dropped at 5.1 and never came back. "xhigh" arrived at 5.2, "max" at 5.6.
+  if (major === 5 && minor < 6) return ["none", "low", "medium", "high", "xhigh"];
+  // From GPT-6 on only the smaller models can be told not to reason; the rest answer "none" with a
+  // 400, and so may anything newer than this list.
+  const canSkip = major === 5 || /^gpt-(?:6-(?:sol|luna)|6\.1-terra)(?![a-z])/.test(id);
+  return [...(canSkip ? ["none" as const] : []), "low", "medium", "high", "xhigh", "max"];
+}
+
+/** OpenAI's own API, in any of its data regions, rather than a gateway that copies its format. */
+export function isOfficialOpenAIEndpoint(baseUrl: string | undefined): boolean {
+  return !baseUrl?.trim() || /^https:\/\/(?:[a-z]{2}\.)?api\.openai\.com\//i.test(baseUrl.trim());
+}
+
+/**
+ * Whether an OpenAI model is reached through the Responses API, and whether that is a choice at all.
+ *
+ * Unset, a reasoning model uses it on OpenAI's own endpoint: only there does a model keep its
+ * reasoning between tool calls and get web search. Another endpoint may offer Chat Completions
+ * only, so it has to be asked for. From GPT-5.4 on there is nothing to choose on OpenAI's endpoint,
+ * because Chat Completions refuses tool calls from a model that is reasoning.
+ */
+export function openAIResponsesUse(model: string, baseUrl?: string, preference?: boolean): { on: boolean; fixed: boolean } {
+  if (!isOpenAIReasoningModel(model)) return { on: false, fixed: true };
+  const official = isOfficialOpenAIEndpoint(baseUrl);
+  if (official && (openAIModelVersion(model) ?? 0) >= 5.4) return { on: true, fixed: true };
+  return { on: preference ?? official, fixed: false };
+}
+
+/** Whether OpenAI's Pro reasoning mode is offered for this model: more work per answer, billed as
+ *  ordinary tokens. GPT-6.3 Astra dropped it. */
+export function supportsProReasoning(model: string): boolean {
+  const version = openAIModelVersion(model) ?? 0;
+  return version >= 5.6 && version < 6.3;
+}
+
+const ULTRAFAST = /^gpt-6(?:\.2-(?:astra|sol)|-astra|\.1-sol)(?![a-z])/i;
+
+/** The processing tiers this model can run at, besides the account's default. */
+export function openAIServiceTiers(model: string): Array<"default" | "flex" | "fast" | "ultrafast"> {
+  const version = openAIModelVersion(model) ?? 0;
+  return ["default", ...(version < 6.2 ? ["flex" as const] : []), "fast", ...(ULTRAFAST.test(model.trim()) ? ["ultrafast" as const] : [])];
+}
+
+/** The tier to ask for: the chosen one if this model has it, otherwise none, which is the account's
+ *  default. A tier chosen for one model outlives a switch to another. */
+export function resolveOpenAIServiceTier<T extends string>(model: string, tier: T | undefined): T | undefined {
+  if (!tier || tier === "auto") return undefined;
+  const wanted = tier === "priority" ? "fast" : tier;
+  return openAIServiceTiers(model).some((offered) => offered === wanted) ? tier : undefined;
+}
+
+/**
+ * The processing tiers a route can be asked for, besides sending none; empty where it has none to
+ * choose. OpenAI's differ by model. Google and Amazon list theirs by model too, but only a
+ * request settles it, so theirs are the ones the route has.
+ */
+export function serviceTiersFor(route: { provider: ProviderName; bedrockApi?: "converse" | "mantle" }, model: string): Array<Exclude<OpenAIServiceTier, "auto">> {
+  switch (route.provider) {
+    case "openai": return openAIServiceTiers(model);
+    case "openrouter": return /^~?openai\//i.test(model) ? openAIServiceTiers(model.replace(/^~?openai\//i, "")) : ["default", "flex", "priority"];
+    case "gemini": return ["flex", "priority"];
+    case "bedrock": return route.bedrockApi === "mantle" ? [] : ["flex", "priority"];
+    case "anthropic": return [];
+  }
+}
+
+/** The chosen tier as OpenRouter takes it, or undefined where it lists none by that name for `model`. */
+export function resolveOpenRouterServiceTier(model: string, tier: OpenAIServiceTier | undefined): OpenAIServiceTier | undefined {
+  if (/^~?openai\//i.test(model)) return resolveOpenAIServiceTier(model.replace(/^~?openai\//i, ""), tier);
+  const wanted = tier === "fast" ? "priority" : tier;
+  return serviceTiersFor({ provider: "openrouter" }, model).find((offered) => offered === wanted);
+}
+
+/** The chosen tier as Google and Amazon name it, or undefined for their standard one. */
+export function resolvePriorityTier(tier: string | undefined): "flex" | "priority" | undefined {
+  if (tier === "flex") return "flex";
+  return tier === "priority" || tier === "fast" ? "priority" : undefined;
 }
 
 /**
@@ -202,18 +290,98 @@ export function resolveReasoningEffort(
   model: string,
   effort: OpenAIReasoningEffort | undefined,
 ): OpenAIReasoningEffort | undefined {
+  return nearestEffort(supportedReasoningEfforts(model), effort);
+}
+
+function nearestEffort<E extends OpenAIReasoningEffort>(supported: readonly E[], effort: OpenAIReasoningEffort | undefined): E | undefined {
   if (!effort) return undefined;
-  const supported = supportedReasoningEfforts(model);
-  if (supported.includes(effort)) return effort;
+  const find = (rung: OpenAIReasoningEffort | undefined): E | undefined => supported.find((candidate) => candidate === rung);
+  const exact = find(effort);
+  if (exact) return exact;
   const idx = REASONING_EFFORT_LADDER.indexOf(effort);
   if (idx < 0) return undefined;
   for (let step = 1; step < REASONING_EFFORT_LADDER.length; step++) {
-    const shallower = REASONING_EFFORT_LADDER[idx - step];
-    if (shallower && supported.includes(shallower)) return shallower;
-    const deeper = REASONING_EFFORT_LADDER[idx + step];
-    if (deeper && supported.includes(deeper)) return deeper;
+    const nearest = find(REASONING_EFFORT_LADDER[idx - step]) ?? find(REASONING_EFFORT_LADDER[idx + step]);
+    if (nearest) return nearest;
   }
   return undefined;
+}
+
+/** How a model on Bedrock is told how deeply to reason. */
+export interface BedrockReasoning {
+  /** Converse has no setting of its own for this, so each maker's models read a different field. */
+  field: "reasoningConfig" | "reasoning_effort" | "reasoning";
+  /** The depths the model takes, shallowest first. */
+  efforts: OpenAIReasoningEffort[];
+  /** The depth it runs at when told nothing, where Amazon says. */
+  fallback?: OpenAIReasoningEffort;
+}
+
+/**
+ * The reasoning setting of a model on Bedrock's Converse API, other than Claude's. Only models whose
+ * field is documented for Converse, or has been shown working on it, are listed. Others that reason
+ * (Grok, Nemotron, Kimi) are left at their own depth: Amazon gives no Converse field for the first
+ * two, and says not to set Kimi's there.
+ */
+export function bedrockReasoning(model: string): BedrockReasoning | undefined {
+  const id = stripBedrockProfilePrefix(model.trim().toLowerCase().replace(/^.*\//, ""));
+  if (/^amazon\.nova-2-lite(?![a-z])/.test(id)) return { field: "reasoningConfig", efforts: ["none", "low", "medium", "high"], fallback: "none" };
+  if (/^zai\.glm-5\.3(?!\d)/.test(id)) return { field: "reasoning_effort", efforts: ["low", "medium", "high", "xhigh", "max"], fallback: "max" };
+  if (/^zai\.glm-5\.4(?!\d)/.test(id)) return { field: "reasoning_effort", efforts: ["low", "high", "max"], fallback: "max" };
+  if (/^openai\.gpt-oss-/.test(id)) return { field: "reasoning_effort", efforts: ["low", "medium", "high"] };
+  const gpt = id.replace(/^openai\./, "");
+  const version = gpt === id ? undefined : openAIModelVersion(gpt);
+  if (version === undefined || version < 5.4) return undefined;
+  return { field: "reasoning", efforts: supportedReasoningEfforts(gpt), ...(version >= 6 ? { fallback: "medium" as const } : {}) };
+}
+
+/** Whether a model on Bedrock takes a temperature. OpenAI's reasoning models take none at any depth. */
+export function takesBedrockSampling(model: string): boolean {
+  return bedrockReasoning(model)?.field !== "reasoning";
+}
+
+/** Whether a model on Bedrock, at the depth it will run at, refuses a temperature, Top P and an output
+ *  limit. Nova 2 does at its deepest. */
+export function bedrockReasoningIsUnbounded(model: string, effort: OpenAIReasoningEffort | undefined): boolean {
+  return bedrockReasoning(model)?.field === "reasoningConfig" && resolveBedrockReasoningEffort(model, effort) === "high";
+}
+
+/** The depth to ask a model on Bedrock for: the nearest one it takes, or none to leave it be. */
+export function resolveBedrockReasoningEffort(model: string, effort: OpenAIReasoningEffort | undefined): OpenAIReasoningEffort | undefined {
+  return nearestEffort(bedrockReasoning(model)?.efforts ?? [], effort);
+}
+
+/** Gemini's `thinking_level`. A subset of the OpenAI ladder, so one stored setting serves both. */
+export type GeminiThinkingLevel = "minimal" | "low" | "medium" | "high" | "xhigh";
+
+/**
+ * The thinking levels each Gemini model accepts, from Google's thinking guide. Models it does not
+ * list get the three every listed model from 3.1 on shares, and a family with no documented levels
+ * (2.5 Pro, 2.5 Flash, Gemma) gets none: the request then leaves the model to its own setting.
+ */
+export function supportedGeminiThinkingLevels(model: string): GeminiThinkingLevel[] {
+  const id = geminiId(model);
+  if (!id.startsWith("gemini-")) return [];
+  if (/^gemini-2/.test(id)) return id.startsWith("gemini-2.5-flash-lite") ? ["low", "medium", "high"] : [];
+  if (/^gemini-helium/.test(id)) return ["minimal", "low", "medium", "high", "xhigh"];
+  if (/^gemini-4-(?:neon|hydrogen)/.test(id)) return ["low", "medium", "high", "xhigh"];
+  if (/^gemini-3-pro/.test(id)) return ["low", "high"];
+  if (/^gemini-3(?:-flash|\.1-flash-lite|\.5-flash-lite|\.6-flash)/.test(id)) return ["minimal", "low", "medium", "high"];
+  return ["low", "medium", "high"];
+}
+
+/** The level a Gemini model runs at when a request names none. Undefined where Google does not say. */
+export function defaultGeminiThinkingLevel(model: string): GeminiThinkingLevel | undefined {
+  const id = geminiId(model);
+  if (/^gemini-(?:helium|4-(?:neon|hydrogen)|3\.1-pro|3-pro|3-flash)/.test(id)) return "high";
+  if (/^gemini-(?:4-carbon|3\.8-flash|3\.6-flash)/.test(id)) return "medium";
+  if (/^gemini-3\.[15]-flash-lite/.test(id)) return "minimal";
+  return undefined;
+}
+
+/** The level to send for a chosen effort: the nearest one the model accepts, or none to leave it be. */
+export function resolveGeminiThinkingLevel(model: string, effort: OpenAIReasoningEffort | undefined): GeminiThinkingLevel | undefined {
+  return nearestEffort(supportedGeminiThinkingLevels(model), effort);
 }
 
 /**
@@ -226,15 +394,21 @@ export function shallowestReasoningEffort(model: string): OpenAIReasoningEffort 
   return supportedReasoningEfforts(model)[0] ?? "low";
 }
 
+/** The depths in a provider's catalog row that this build knows, shallowest first. */
+export function catalogReasoningEfforts(listed: readonly string[] | undefined): OpenAIReasoningEffort[] {
+  return REASONING_EFFORT_LADDER.filter((rung) => listed?.includes(rung));
+}
+
 /**
- * Collapse the full OpenAI effort ladder onto OpenRouter's unified-reasoning vocabulary
- * (low/medium/high). Returns undefined for "none" — the caller then sends no `reasoning`
- * field at all, because the unified param *enables* reasoning on the routed model, and an
- * explicit off-rung doesn't exist in OpenRouter's vocabulary.
+ * The effort to send in OpenRouter's `reasoning` parameter, or undefined to send none.
+ *
+ * With the model's catalog row this is the nearest depth the row lists, "none" included when the
+ * model can be told not to reason. Without one, only the three depths every reasoning model shares
+ * are safe to ask for, and "none" sends nothing: the parameter turns reasoning on by being there.
  */
-export function toOpenRouterReasoningEffort(effort: OpenAIReasoningEffort): "low" | "medium" | "high" | undefined {
+export function toOpenRouterReasoningEffort(effort: OpenAIReasoningEffort, listed?: readonly string[]): OpenAIReasoningEffort | undefined {
+  const known = catalogReasoningEfforts(listed);
+  if (known.length) return nearestEffort(known, effort);
   if (effort === "none") return undefined;
-  if (effort === "minimal" || effort === "low") return "low";
-  if (effort === "medium") return "medium";
-  return "high";
+  return nearestEffort(["low", "medium", "high"], effort);
 }

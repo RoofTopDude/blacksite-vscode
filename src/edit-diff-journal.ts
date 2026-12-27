@@ -52,6 +52,8 @@ const MAX_TOMBSTONES = 2_000;
 type BeforeState = "text" | "absent" | "unrestorable";
 
 interface FileSnapshot {
+  /** The file itself. With several folders open, the path it is listed under may fit more than one. */
+  uri: vscode.Uri;
   /** Content immediately before the call, or null when the file did not exist. */
   before: string | null;
   beforeState: BeforeState;
@@ -78,7 +80,8 @@ interface JournalEntry {
   /** Monotonic across the journal's life. A rewind point is the sequence number current when its
    *  turn began: every entry above it belongs to that turn or a later one. */
   seq: number;
-  /** Keyed by the workspace-relative path the snapshot was taken under. */
+  /** Keyed by the workspace-relative path the snapshot was taken under, or by the whole path when
+   *  the call also changes the same path in another folder. */
   files: Map<string, FileSnapshot>;
   bytes: number;
 }
@@ -89,7 +92,7 @@ export interface RestorePlan {
   /** Files that can be put back: their content before the point, or deletion for a file created
    *  after it. `modifiedSince` marks a file that no longer matches the last recorded change —
    *  something else (the user, a command) edited it since, and restoring discards that too. */
-  files: Array<{ path: string; action: "restore" | "delete"; content?: string; bytes?: Uint8Array; modifiedSince: boolean }>;
+  files: Array<{ path: string; uri?: vscode.Uri; action: "restore" | "delete"; content?: string; bytes?: Uint8Array; modifiedSince: boolean }>;
   /** Files changed after the point whose earlier content was never kept. */
   unrestorable: Array<{ path: string; reason: string }>;
 }
@@ -100,6 +103,27 @@ export interface RestoreOutcome {
   failed: Array<{ path: string; error: string }>;
 }
 
+/**
+ * What an open file holds: the buffer, unless the file has just changed on disk and the editor has
+ * yet to notice. A program that writes files itself is always that moment ahead of the editor. Null
+ * when it is gone from disk. The buffer is kept whenever the two say the same thing, because the
+ * editor knows the file's encoding and this does not.
+ */
+async function readOpenText(document: vscode.TextDocument): Promise<string | null> {
+  const text = document.getText();
+  if (document.isDirty !== false) return text;
+  let bytes: Uint8Array;
+  try {
+    bytes = await vscode.workspace.fs.readFile(document.uri);
+  } catch {
+    return await vscode.workspace.fs.stat(document.uri).then(() => text, () => null);
+  }
+  const disk = Buffer.from(bytes).toString("utf8");
+  if (bytes.byteLength > MAX_FILE_BYTES || !isDiffableText(disk) || !Buffer.from(disk, "utf8").equals(Buffer.from(bytes))) return text;
+  const comparable = (value: string): string => value.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  return comparable(disk) === comparable(text) ? text : disk.replace(/^\uFEFF/, "");
+}
+
 /** Reads the *editor's* view of a file when one is open, the disk otherwise.
  *  An open dirty buffer is the content an edit will actually be applied to, so
  *  snapshotting disk there would diff against text the user never had. */
@@ -107,7 +131,7 @@ async function readCurrentText(uri: vscode.Uri): Promise<string | null> {
   const open = vscode.workspace.textDocuments.find(
     (doc) => doc.uri.scheme === uri.scheme && doc.uri.fsPath === uri.fsPath,
   );
-  if (open) return open.getText();
+  if (open) return readOpenText(open);
   try {
     const bytes = await vscode.workspace.fs.readFile(uri);
     if (bytes.byteLength > MAX_FILE_BYTES) return null;
@@ -128,7 +152,10 @@ async function readSnapshotState(
   const open = vscode.workspace.textDocuments.find(
     (doc) => doc.uri.scheme === uri.scheme && doc.uri.fsPath === uri.fsPath,
   );
-  if (open) return { state: "text", text: open.getText() };
+  if (open) {
+    const text = await readOpenText(open);
+    return text === null ? { state: "absent" } : { state: "text", text };
+  }
   let bytes: Uint8Array;
   try {
     bytes = await vscode.workspace.fs.readFile(uri);
@@ -150,16 +177,17 @@ async function readSnapshotState(
 }
 
 /** Write restored content: through the editor when the file is open (so no buffer goes stale and
- *  the document keeps its encoding), straight to disk otherwise. */
+ *  the document keeps its encoding), straight to disk otherwise. Also straight to disk when the
+ *  editor has yet to see the file change there: it would refuse to save over it. */
 async function writeRestoredFile(uri: vscode.Uri, text: string, bytes: Uint8Array | undefined): Promise<void> {
   const open = vscode.workspace.textDocuments.find(
     (doc) => doc.uri.scheme === uri.scheme && doc.uri.fsPath === uri.fsPath,
   );
-  if (open) {
+  if (open && (await readOpenText(open)) === open.getText()) {
     const edit = new vscode.WorkspaceEdit();
     edit.replace(open.uri, new vscode.Range(open.positionAt(0), open.positionAt(open.getText().length)), text);
     if (!(await vscode.workspace.applyEdit(edit))) throw new Error("the editor refused the change");
-    await open.save();
+    if (!(await open.save()) && open.isDirty) throw new Error("the editor could not save it");
     return;
   }
   await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(uri.fsPath))).then(undefined, () => undefined);
@@ -236,7 +264,7 @@ export class EditDiffJournal implements vscode.Disposable {
         const resolved = this._resolve(target);
         if (!resolved) continue;
         const snapshot = await this._snapshotBefore(resolved.uri);
-        files.set(resolved.rel, snapshot);
+        files.set(keyFor(files, resolved), snapshot);
         bytes += snapshot.before?.length ?? 0;
       }
       if (!files.size) return;
@@ -257,13 +285,13 @@ export class EditDiffJournal implements vscode.Disposable {
       let entry = this._entries.get(toolCallId);
       for (const target of relPaths) {
         const resolved = this._resolve(target);
-        if (!resolved || entry?.files.has(resolved.rel) || (entry && this._match(entry, resolved.rel))) continue;
+        if (!resolved || (entry && [...entry.files.values()].some((file) => sameFile(file.uri, resolved.uri)))) continue;
         const snapshot = await this._snapshotBefore(resolved.uri);
         if (!entry) {
           entry = { toolCallId, toolName, at: Date.now(), seq: ++this._seq, files: new Map(), bytes: 0 };
           this._entries.set(toolCallId, entry);
         }
-        entry.files.set(resolved.rel, snapshot);
+        entry.files.set(keyFor(entry.files, resolved), snapshot);
         entry.bytes += snapshot.before?.length ?? 0;
         this._bytes += snapshot.before?.length ?? 0;
       }
@@ -273,9 +301,9 @@ export class EditDiffJournal implements vscode.Disposable {
 
   private async _snapshotBefore(uri: vscode.Uri): Promise<FileSnapshot> {
     const read = await readSnapshotState(uri);
-    if (read.state === "text") return { before: read.text, beforeState: "text", ...(read.bytes ? { beforeBytes: read.bytes } : {}) };
-    if (read.state === "absent") return { before: null, beforeState: "absent" };
-    return { before: null, beforeState: "unrestorable", unrestorableReason: read.reason, unrestorableFingerprint: read.fingerprint };
+    if (read.state === "text") return { uri, before: read.text, beforeState: "text", ...(read.bytes ? { beforeBytes: read.bytes } : {}) };
+    if (read.state === "absent") return { uri, before: null, beforeState: "absent" };
+    return { uri, before: null, beforeState: "unrestorable", unrestorableReason: read.reason, unrestorableFingerprint: read.fingerprint };
   }
 
   /**
@@ -291,9 +319,7 @@ export class EditDiffJournal implements vscode.Disposable {
       if (!entry) return [];
       const summaries: ToolDiffSummary[] = [];
       for (const [rel, snapshot] of entry.files) {
-        const resolved = this._resolve(rel);
-        if (!resolved) continue;
-        const after = await readCurrentText(resolved.uri);
+        const after = await readCurrentText(snapshot.uri);
         // Another lane's captureBefore can evict (or a retry can replace) this entry while the
         // read is in flight. Its bytes were already subtracted when it was dropped, so counting
         // this read would inflate the total for good — and an inflated total makes every later
@@ -304,7 +330,7 @@ export class EditDiffJournal implements vscode.Disposable {
         this._bytes += after?.length ?? 0;
         entry.bytes += after?.length ?? 0;
         if (snapshot.beforeState === "unrestorable") {
-          const now = await readSnapshotState(resolved.uri);
+          const now = await readSnapshotState(snapshot.uri);
           snapshot.unrestorableChanged = !(now.state === "unrestorable" && now.fingerprint === snapshot.unrestorableFingerprint);
           if (this._entries.get(toolCallId) !== entry) return [];
         }
@@ -374,7 +400,7 @@ export class EditDiffJournal implements vscode.Disposable {
     for (const entry of entries) {
       for (const [key, snapshot] of entry.files) {
         if (!snapshot.summary) continue;
-        const normal = normalizeKey(key);
+        const normal = normalizeKey(snapshot.uri.fsPath);
         if (!first.has(normal)) first.set(normal, { entry, snapshot, key });
         last.set(normal, { entry, snapshot, key });
       }
@@ -382,13 +408,11 @@ export class EditDiffJournal implements vscode.Disposable {
     const resources: Array<[vscode.Uri, vscode.Uri, vscode.Uri]> = [];
     for (const [normal, start] of first) {
       const end = last.get(normal)!;
-      const resolved = this._resolve(end.key);
-      if (!resolved) continue;
       const left = start.snapshot.before === null
         ? this._snapshotUri(start.entry.toolCallId, "empty", start.key)
         : this._snapshotUri(start.entry.toolCallId, "before", start.key);
-      const right = end.snapshot.after === null ? this._snapshotUri(end.entry.toolCallId, "empty", end.key) : resolved.uri;
-      resources.push([resolved.uri, left, right]);
+      const right = end.snapshot.after === null ? this._snapshotUri(end.entry.toolCallId, "empty", end.key) : end.snapshot.uri;
+      resources.push([end.snapshot.uri, left, right]);
     }
     if (resources.length === 0) return 0;
     try {
@@ -413,8 +437,6 @@ export class EditDiffJournal implements vscode.Disposable {
   }
 
   private async _show(entry: JournalEntry, snapshot: FileSnapshot, summary: ToolDiffSummary): Promise<boolean> {
-    const resolved = this._resolve(summary.path);
-    if (!resolved) return false;
     const base = path.basename(summary.path);
 
     const left = snapshot.before === null
@@ -427,9 +449,9 @@ export class EditDiffJournal implements vscode.Disposable {
       right = this._snapshotUri(entry.toolCallId, "empty", summary.path);
       rightLabel = "deleted";
     } else {
-      const current = await readCurrentText(resolved.uri);
+      const current = await readCurrentText(snapshot.uri);
       const live = current !== null && current === snapshot.after;
-      right = live ? resolved.uri : this._snapshotUri(entry.toolCallId, "after", summary.path);
+      right = live ? snapshot.uri : this._snapshotUri(entry.toolCallId, "after", summary.path);
       rightLabel = live ? "now" : "after (file has changed since)";
     }
 
@@ -523,7 +545,7 @@ export class EditDiffJournal implements vscode.Disposable {
     const last = new Map<string, FileSnapshot>();
     for (const entry of entries) {
       for (const [rel, snapshot] of entry.files) {
-        const key = normalizeKey(rel);
+        const key = normalizeKey(snapshot.uri.fsPath);
         if (!first.has(key)) first.set(key, { path: rel, snapshot });
         last.set(key, snapshot);
       }
@@ -533,24 +555,23 @@ export class EditDiffJournal implements vscode.Disposable {
       if (snapshot.beforeState === "unrestorable") {
         // A later call in the range may have changed it even if the first did not.
         const changed = entries.some((entry) => {
-          const later = entry.files.get(rel) ?? [...entry.files.entries()].find(([k]) => normalizeKey(k) === key)?.[1];
+          const later = [...entry.files.values()].find((file) => normalizeKey(file.uri.fsPath) === key);
           return later?.beforeState === "unrestorable" && later.unrestorableChanged !== false;
         });
         if (changed) plan.unrestorable.push({ path: rel, reason: snapshot.unrestorableReason ?? "its earlier content was not kept" });
         continue;
       }
-      const resolved = this._resolve(rel);
-      if (!resolved) continue;
-      const current = await readCurrentText(resolved.uri);
+      const { uri } = snapshot;
+      const current = await readCurrentText(uri);
       const target = snapshot.beforeState === "absent" ? null : snapshot.before;
       if (current === target) continue; // already as it was
       const lastAfter = last.get(key)?.after;
       const modifiedSince = lastAfter !== undefined && current !== lastAfter;
       plan.files.push(target === null
-        ? { path: rel, action: "delete", modifiedSince }
-        : { path: rel, action: "restore", content: target, ...(snapshot.beforeBytes ? { bytes: snapshot.beforeBytes } : {}), modifiedSince });
+        ? { path: rel, uri, action: "delete", modifiedSince }
+        : { path: rel, uri, action: "restore", content: target, ...(snapshot.beforeBytes ? { bytes: snapshot.beforeBytes } : {}), modifiedSince });
     }
-    const covered = new Set([...first.keys()]);
+    const covered = new Set([...first.values()].map((entry) => normalizeKey(entry.path)));
     for (const tomb of this._tombstones) {
       if (tomb.seq <= sinceSeq) continue;
       for (const rel of tomb.paths) {
@@ -574,7 +595,9 @@ export class EditDiffJournal implements vscode.Disposable {
     const files = new Map<string, FileSnapshot>();
     let bytes = 0;
     for (const item of plan.files) {
-      const resolved = this._resolve(item.path);
+      // Checked again: a folder on the way there may have become a link to somewhere else.
+      const place = item.uri ? this._identity.fromUri(item.uri) : this._identity.resolve(item.path);
+      const resolved = place.ok ? { uri: place.value.uri, rel: item.path } : null;
       if (!resolved) { outcome.failed.push({ path: item.path, error: "outside the workspace" }); continue; }
       try {
         const before = await readCurrentText(resolved.uri);
@@ -588,11 +611,11 @@ export class EditDiffJournal implements vscode.Disposable {
           await vscode.workspace.fs.delete(resolved.uri, { useTrash: true })
             .then(undefined, () => vscode.workspace.fs.delete(resolved.uri, { useTrash: false }));
           outcome.deleted.push(item.path);
-          files.set(resolved.rel, { before, beforeState: before === null ? "absent" : "text", after: null });
+          files.set(keyFor(files, resolved), { uri: resolved.uri, before, beforeState: before === null ? "absent" : "text", after: null });
         } else {
           await writeRestoredFile(resolved.uri, item.content ?? "", item.bytes);
           outcome.restored.push(item.path);
-          files.set(resolved.rel, { before, beforeState: before === null ? "absent" : "text", after: item.content ?? "" });
+          files.set(keyFor(files, resolved), { uri: resolved.uri, before, beforeState: before === null ? "absent" : "text", after: item.content ?? "" });
         }
         bytes += (before?.length ?? 0) + (item.content?.length ?? 0);
       } catch (error) {
@@ -607,6 +630,16 @@ export class EditDiffJournal implements vscode.Disposable {
     }
     return outcome;
   }
+}
+
+/** What a snapshot is listed under: its relative path, unless another folder's file has taken it. */
+function keyFor(files: ReadonlyMap<string, FileSnapshot>, file: { uri: vscode.Uri; rel: string }): string {
+  const taken = files.get(file.rel);
+  return taken && !sameFile(taken.uri, file.uri) ? file.uri.fsPath : file.rel;
+}
+
+function sameFile(a: vscode.Uri, b: vscode.Uri): boolean {
+  return normalizeKey(a.fsPath) === normalizeKey(b.fsPath);
 }
 
 function normalizeKey(value: string): string {

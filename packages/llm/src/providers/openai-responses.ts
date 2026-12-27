@@ -2,12 +2,13 @@
   The OpenAI Responses API route, for reasoning models: it replays encrypted reasoning items so a
   model keeps its reasoning across a tool-call round trip.
 */
-import { normalizeForProvider } from "../history.js";
-import { OPENAI_MEDIA } from "../media.js";
-import { resolveReasoningEffort } from "../model-limits.js";
+import { dropReasoning, dropSearches, isForeignReasoningRejection, normalizeForProvider, reasoningKeys } from "../history.js";
+import { OPENAI_MAX_TOOL_CALLS, openAISearchCall, openAIWebSearchTool } from "../hosted-search.js";
+import { OPENAI_RESPONSES_MEDIA } from "../media.js";
+import { resolveOpenAIServiceTier, resolveReasoningEffort, supportsProReasoning } from "../model-limits.js";
 import { FLEX_STREAM_IDLE_TIMEOUT_MS, ProviderStreamError, STREAM_IDLE_TIMEOUT_MS } from "../provider-retry.js";
 import { responsesStreamError } from "../stop-reasons.js";
-import type { ProviderTurnStreamEvent } from "../types.js";
+import type { AgentMessage, ContentBlock, ProviderTurnStreamEvent } from "../types.js";
 import {
   appendResponsesWorkspaceContextTail,
   openAISupportsExplicitPromptCache,
@@ -26,7 +27,7 @@ import { PROVIDER_BASE_URLS, resolveCredential, type ModelRequest, type Transpor
 import { readResponseLines } from "../transport/sse.js";
 
 /**
- * Opt-in alternative to `streamOpenAIChat` for OpenAI reasoning models. The Chat Completions
+ * The route for OpenAI's reasoning models (see `openAIResponsesUse`). The Chat Completions
  * API (used by `streamOpenAIChat`) has no way to replay a reasoning model's internal
  * reasoning state across a tool-call round trip — each call starts the model reasoning from
  * scratch about work it already reasoned through last turn. The Responses API's `reasoning`
@@ -36,9 +37,9 @@ import { readResponseLines } from "../transport/sse.js";
  * fallback, idle timeout, prompt caching, service tier) — see that method's comments for the
  * reasoning behind each of those pieces; only what genuinely differs is re-explained here.
  *
- * Scope: first-party OpenAI only (the Responses API is not an OpenRouter/Bedrock/Anthropic
- * surface), custom function tools only (no built-in web_search/computer_use/file_search —
- * this harness doesn't use OpenAI's hosted tools), text + image input (no PDF/file input).
+ * Of OpenAI's built-in tools only web search is declared, and only when the user has allowed it. The
+ * others (file search, computer use, hosted shells) would act outside Blacksite's own tools and
+ * approvals. Input is text, images and sound.
  */
 
 export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRequest): AsyncGenerator<ProviderTurnStreamEvent> {
@@ -60,12 +61,15 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
   const plan = req.thinking;
   const maxTok = plan.maxTokens;
   const reasoningEffort = resolveReasoningEffort(req.model, ctx.config.reasoningEffort);
-  const tools = toResponsesTools(req.tools.wire);
-  const serviceTier = ctx.config.serviceTier && ctx.config.serviceTier !== "auto" ? ctx.config.serviceTier : undefined;
+  let serviceTier = resolveOpenAIServiceTier(req.model, ctx.config.serviceTier);
 
   const makeBody = (): Record<string, unknown> => {
+    const searches = !ctx.latches.modelsWithoutSearch.has(req.model);
+    const hosted = searches && req.hostedSearch?.provider === "openai" ? req.hostedSearch : undefined;
+    const tools = [...toResponsesTools(req.tools.wire), ...(hosted ? [openAIWebSearchTool(hosted)] : [])];
+    const sendable = withoutRefusedReasoning(normalizeForProvider(req.messages, OPENAI_RESPONSES_MEDIA), ctx.latches.refusedReasoning);
     // Breakpoints go on before the volatile tail is appended — see withResponsesCacheBreakpoints.
-    const history = toResponsesInputItems(normalizeForProvider(req.messages, OPENAI_MEDIA));
+    const history = toResponsesInputItems(searches ? sendable : dropSearches(sendable, (block) => block.provider === "openai"));
     const items = inputInstructions && effectiveInstructions
       ? [{ type: "message", role: "developer", content: effectiveInstructions }, ...history]
       : history;
@@ -82,7 +86,8 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
       // this harness doesn't use. `include` is required to get encrypted_content back at
       // all when store is false.
       store: false,
-      include: ["reasoning.encrypted_content"],
+      include: ["reasoning.encrypted_content", ...(hosted ? ["web_search_call.action.sources"] : [])],
+      ...(hosted ? { max_tool_calls: OPENAI_MAX_TOOL_CALLS } : {}),
       max_output_tokens: maxTok,
       // Same rationale as the Chat Completions path: steers every request of this
       // conversation to the same cache shard for a materially higher hit rate.
@@ -93,11 +98,58 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
     // actually being placed: explicit with nothing anchored caches nothing at all, which is
     // worse than the implicit behaviour this replaces.
     applyOpenAICacheParams(body, req.model, hasResponsesCacheBreakpoint(anchored));
-    if (reasoningEffort) body["reasoning"] = { effort: reasoningEffort, summary: "auto" };
+    const rejected = ctx.latches.rejectedReasoningOptions;
+    const reasoning = {
+      // GPT-5 cannot search at its shallowest depth.
+      ...(reasoningEffort ? { effort: hosted && reasoningEffort === "minimal" ? "low" : reasoningEffort } : {}),
+      ...(rejected.has("summary") ? {} : { summary: "auto" }),
+      ...(ctx.config.reasoningMode === "pro" && supportsProReasoning(req.model) && !rejected.has("mode") ? { mode: "pro" } : {}),
+    };
+    if (Object.keys(reasoning).length) body["reasoning"] = reasoning;
     if (serviceTier) body["service_tier"] = serviceTier;
+    if (cacheRejected) stripOpenAICacheParams(body);
     return body;
   };
-  const body = makeBody();
+  let cacheRejected = false;
+  let body = makeBody();
+
+  /** What to send instead after a rejection, or undefined when it is the caller's to report. Each
+   *  answer removes the thing it is about, so none can be given twice. */
+  const recover = (status: number, text: string): { level: "info" | "warn"; message: string } | undefined => {
+    if (serviceTier && (status === 429 || (status === 400 && /\bservice[_ ]tier\b/i.test(text)))) {
+      const message = status === 429
+        ? `The "${serviceTier}" tier is unavailable right now — running this turn at the standard tier instead.`
+        : `This model doesn't support the "${serviceTier}" processing tier — running this turn at the standard tier instead.`;
+      serviceTier = undefined;
+      return { level: "warn", message };
+    }
+    if (looksLikePromptCacheRejection(status, text) && stripOpenAICacheParams(body)) {
+      cacheRejected = true;
+      return { level: "info", message: "This endpoint rejected the prompt-cache parameters — retrying this turn without them." };
+    }
+    if (isForeignReasoningRejection(status, text)) {
+      const keys = reasoningKeys(req.messages).filter((key) => !ctx.latches.refusedReasoning.has(key));
+      for (const key of keys) ctx.latches.refusedReasoning.add(key);
+      return keys.length ? { level: "info", message: "OpenAI could not read the reasoning saved earlier in this chat. It came from another account. Continuing without it." } : undefined;
+    }
+    // The model does not take the search tool, or OpenAI does not take a search in the history back.
+    // Reasoning that led to a search cannot be sent without it, so it goes too.
+    if ((status === 400 || status === 404) && /web_search|\bws_\w+/i.test(text) && !ctx.latches.modelsWithoutSearch.has(req.model)) {
+      ctx.latches.modelsWithoutSearch.add(req.model);
+      for (const key of reasoningKeys(req.messages)) ctx.latches.refusedReasoning.add(key);
+      return { level: "warn", message: `OpenAI did not accept web search in this request, so this chat continues without it. ${errorMessage(text)}`.trim() };
+    }
+    // OpenAI shows reasoning summaries to verified organizations only.
+    if (status === 400 && body["reasoning"] && /reasoning\.summary|reasoning summar/i.test(text) && !ctx.latches.rejectedReasoningOptions.has("summary")) {
+      ctx.latches.rejectedReasoningOptions.add("summary");
+      return { level: "info", message: "OpenAI did not allow reasoning summaries for this account, so the model's thinking will not be shown. Verifying the organization on OpenAI's platform turns them on." };
+    }
+    if (status === 400 && /reasoning\.mode|\bpro mode\b/i.test(text) && !ctx.latches.rejectedReasoningOptions.has("mode")) {
+      ctx.latches.rejectedReasoningOptions.add("mode");
+      return { level: "warn", message: "This model does not offer Pro mode. Continuing in standard mode." };
+    }
+    return undefined;
+  };
 
   const doFetch = (signal: AbortSignal | undefined): Promise<Response> => fetch(url, {
     method: "POST",
@@ -110,34 +162,43 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
   });
 
   let response = yield* fetchWithRetry(ctx, "OpenAI Responses", doFetch);
-  // Mirrors streamOpenAIChat's tier and prompt-cache fallbacks exactly — see that method.
-  if (!response.ok && response.status === 400) {
+  while (!response.ok) {
     const text = await response.text().catch(() => "");
-    if (serviceTier && /\bservice[_ ]tier\b/i.test(text)) {
-      yield { type: "notice", level: "warn", message: `This model doesn't support the "${serviceTier}" processing tier — running this turn at the standard tier instead.` };
-      delete (body as Record<string, unknown>)["service_tier"];
-      response = yield* fetchWithRetry(ctx, "OpenAI Responses", doFetch);
-    } else if (looksLikePromptCacheRejection(response.status, text) && stripOpenAICacheParams(body)) {
-      yield { type: "notice", level: "info", message: "This endpoint rejected the prompt-cache parameters — retrying this turn without them." };
-      response = yield* fetchWithRetry(ctx, "OpenAI Responses", doFetch);
-    } else {
-      throw new Error(`OpenAI Responses ${response.status}: ${text.slice(0, 400)}`);
-    }
-  } else if (!response.ok && response.status === 429 && serviceTier) {
-    await response.body?.cancel().catch(() => { /* releasing the socket is best-effort */ });
-    yield { type: "notice", level: "warn", message: `The "${serviceTier}" tier is unavailable right now — running this turn at the standard tier instead.` };
-    delete (body as Record<string, unknown>)["service_tier"];
+    const recovered = recover(response.status, text);
+    if (!recovered) throw new Error(`OpenAI Responses ${response.status}: ${text.slice(0, 400)}`);
+    yield { type: "notice", ...recovered };
+    body = makeBody();
     response = yield* fetchWithRetry(ctx, "OpenAI Responses", doFetch);
-  }
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(`OpenAI Responses ${response.status}: ${text.slice(0, 400)}`);
   }
   if (!response.body) throw new Error("No response body from OpenAI Responses");
 
   const idleMs = body["service_tier"] === "flex" ? FLEX_STREAM_IDLE_TIMEOUT_MS : STREAM_IDLE_TIMEOUT_MS;
-  yield* parseResponsesSSE(readResponseLines(response.body, { idleMs }));
+  yield* parseResponsesSSE(readResponseLines(response.body, { idleMs }), serviceTier);
+}
+
+/** What an error body says, without the JSON around it. */
+function errorMessage(text: string): string {
+  try {
+    const message = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;
+    return typeof message === "string" ? message.slice(0, 300) : "";
+  } catch { return ""; }
+}
+
+/** History without the reasoning this endpoint cannot read. A search keeps its place but not its id,
+ *  which would point back at the reasoning item that led to it. */
+function withoutRefusedReasoning(messages: AgentMessage[], refused: ReadonlySet<string>): AgentMessage[] {
+  const kept = dropReasoning(messages, refused);
+  return kept.map((message, index) => {
+    if (message === messages[index] || typeof message.content === "string") return message;
+    return {
+      ...message,
+      content: message.content.map((block): ContentBlock => {
+        if (block.type !== "provider_native" || block.provider !== "openai") return block;
+        const { id: _id, ...item } = block.block;
+        return { ...block, block: item };
+      }),
+    };
+  });
 }
 
 /**
@@ -155,9 +216,12 @@ export async function* streamOpenAIResponses(ctx: TransportContext, req: ModelRe
  * "queued"), and `response.completed`/`response.incomplete`/`response.cancelled` all resolve
  * the same way once a real terminal status arrives. This degrades gracefully if a specific
  * discriminant string this comment doesn't name turns out to differ from what's implemented.
+ *
+ * `requestedTier` is the tier the request asked for, reported when OpenAI does not name one.
  */
-export async function* parseResponsesSSE(lines: AsyncIterable<string>): AsyncGenerator<ProviderTurnStreamEvent> {
+export async function* parseResponsesSSE(lines: AsyncIterable<string>, requestedTier?: string): AsyncGenerator<ProviderTurnStreamEvent> {
   let finished = false;
+  let searches = 0;
   for await (const line of lines) {
     if (!line.startsWith("data:")) continue;
     const json = line.slice(5).trim();
@@ -167,7 +231,8 @@ export async function* parseResponsesSSE(lines: AsyncIterable<string>): AsyncGen
 
     const evType = String(ev["type"] ?? "");
 
-    if (evType === "response.output_text.delta") {
+    // A refusal is a message like any other: without its text the user would see an empty reply.
+    if (evType === "response.output_text.delta" || evType === "response.refusal.delta") {
       const text = String(ev["delta"] ?? "");
       if (text) yield { type: "text_delta", text };
     } else if (evType === "response.reasoning_summary_text.delta") {
@@ -179,6 +244,8 @@ export async function* parseResponsesSSE(lines: AsyncIterable<string>): AsyncGen
         yield { type: "provider_activity", phase: "tool_input", message: `openai is preparing ${String(item["name"] || "a tool call")}` };
       } else if (item?.["type"] === "reasoning") {
         yield { type: "provider_activity", phase: "thinking", message: "openai is reasoning" };
+      } else if (item?.["type"] === "web_search_call") {
+        yield { type: "provider_activity", phase: "thinking", message: "openai is searching the web" };
       }
     } else if (evType === "response.output_item.done") {
       const item = ev["item"] as Record<string, unknown> | undefined;
@@ -204,9 +271,17 @@ export async function* parseResponsesSSE(lines: AsyncIterable<string>): AsyncGen
         let input: Record<string, unknown> = {};
         try { input = JSON.parse(String(item["arguments"] ?? "{}")) as Record<string, unknown>; } catch { /* partial/invalid JSON → empty; handled by truncation recovery */ }
         if (callId && name) yield { type: "tool_use_block", block: { type: "tool_use", id: callId, name, input } };
+      } else if (itemType === "web_search_call") {
+        const call = openAISearchCall(item);
+        yield { type: "provider_native_block", block: { type: "provider_native", provider: "openai", block: item } };
+        if (call.search) {
+          if (!call.search.error) searches++;
+          yield { type: "hosted_search", id: call.id, ...call.search };
+        }
+      } else if (itemType === "message") {
+        // The text itself already streamed as deltas.
+        yield { type: "text_block_end", ...(typeof item["phase"] === "string" && item["phase"] ? { phase: item["phase"] } : {}) };
       }
-      // "message" items: text already streamed via response.output_text.delta and is
-      // accumulated by the caller from those events — nothing further needed here.
     } else if (evType === "error") {
       // A top-level stream error (not scoped to a specific response) — OpenAI's own
       // equivalent of Anthropic's mid-stream `{"type":"error",...}` event. Classified by
@@ -243,9 +318,10 @@ export async function* parseResponsesSSE(lines: AsyncIterable<string>): AsyncGen
           outputTokens: Number(usage["output_tokens"] ?? 0),
           cacheReadTokens: cacheRead,
           cacheWriteTokens: cacheWrite,
+          ...(searches ? { webSearchRequests: searches } : {}),
           // The tier that actually served the request, which OpenAI may downgrade from the
           // one asked for. Drives cost estimation — see the ProviderTurnStreamEvent docs.
-          serviceTier: typeof respObj["service_tier"] === "string" ? respObj["service_tier"] : undefined,
+          serviceTier: typeof respObj["service_tier"] === "string" ? respObj["service_tier"] : requestedTier,
         };
       }
     }

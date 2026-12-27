@@ -39,19 +39,28 @@ export const OPENROUTER_MEDIA: MediaFormats = {
   audio: new Set(["wav", "mp3", "aiff", "aac", "ogg", "flac", "m4a"]),
   video: new Set(["mp4", "mpeg", "mov", "webm"]),
 };
-/** OpenAI's own endpoints, and Codex, which forwards to them. Sound only. */
+/** OpenAI's Chat Completions, and Codex. Sound only. */
 export const OPENAI_MEDIA: MediaFormats = { audio: new Set(["wav", "mp3"]) };
+/** OpenAI's Responses API. */
+export const OPENAI_RESPONSES_MEDIA: MediaFormats = { audio: new Set(["wav", "mp3", "m4a", "webm", "ogg"]) };
+/** Google's own API. */
+export const GEMINI_MEDIA: MediaFormats = {
+  audio: new Set(["mp3", "wav", "aiff", "aac", "ogg", "flac", "m4a", "opus", "webm"]),
+  video: new Set(["mp4", "mpeg", "mov", "webm"]),
+};
 export const BEDROCK_MEDIA: MediaFormats = {
   audio: new Set(["mp3", "opus", "wav", "aac", "flac", "ogg", "m4a", "webm"]),
   video: new Set(["mp4", "mov", "mkv", "webm", "mpeg"]),
 };
 
 /** What a provider's route can carry. `bedrockApi` tells Converse from Mantle, which speaks
- *  Anthropic's format and so takes pictures only, like Anthropic itself. */
-export function mediaFormatsFor(provider: ProviderName, bedrockApi?: string): MediaFormats {
+ *  Anthropic's format and so takes pictures only, like Anthropic itself. `responses` is for a
+ *  model OpenAI serves on its Responses API, which takes more kinds of sound file. */
+export function mediaFormatsFor(provider: ProviderName, bedrockApi?: string, responses = false): MediaFormats {
   switch (provider) {
     case "openrouter": return OPENROUTER_MEDIA;
-    case "openai": return OPENAI_MEDIA;
+    case "openai": return responses ? OPENAI_RESPONSES_MEDIA : OPENAI_MEDIA;
+    case "gemini": return GEMINI_MEDIA;
     case "bedrock": return normalizeBedrockApi(bedrockApi) === "mantle" ? {} : BEDROCK_MEDIA;
     default: return {};
   }

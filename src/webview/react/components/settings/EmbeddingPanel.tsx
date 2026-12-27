@@ -12,13 +12,14 @@ import {
 const EMBED_PROVIDERS: Array<{ id: EmbeddingProviderId; label: string }> = [
   { id: "openai", label: "OpenAI" },
   { id: "openrouter", label: "OpenRouter" },
+  { id: "gemini", label: "Gemini" },
   { id: "bedrock", label: "Bedrock" },
   { id: "voyage", label: "Voyage AI" },
 ];
 
 function resolveEmbedProvider(embProvider: ProviderName | "voyage" | undefined, mainProvider: ProviderName): EmbeddingProviderId {
   const candidate = embProvider ?? mainProvider;
-  if (candidate === "bedrock" || candidate === "openrouter" || candidate === "voyage") return candidate;
+  if (candidate === "bedrock" || candidate === "openrouter" || candidate === "gemini" || candidate === "voyage") return candidate;
   return "openai";
 }
 
@@ -38,6 +39,8 @@ export function EmbeddingPanel() {
     ? !!store.keyStatus.bedrock
     : isVoyage
       ? !!store.keyStatus.voyage
+      : provider === "gemini"
+      ? !!store.keyStatus.gemini
       : !!store.keyStatus.openai || !!store.keyStatus.openrouter;
   const memTotal = store.memoryStats?.total ?? 0;
 
@@ -56,7 +59,7 @@ export function EmbeddingPanel() {
       <Field label="Embedding Model">
         <Note>
           Used for the agent memory index (semantic search over past actions &amp; compressed history) and the
-          Data workbench vectors. OpenAI &amp; OpenRouter embed with a bearer key; Bedrock embeds with your AWS
+          Data workbench vectors. OpenAI, OpenRouter &amp; Gemini embed with their API key; Bedrock embeds with your AWS
           credentials (Titan / Cohere); Voyage AI (Anthropic's recommended embeddings partner) embeds with its
           own bearer key. Without a usable key, a local sparse fallback is used.
         </Note>
@@ -70,6 +73,8 @@ export function EmbeddingPanel() {
               ? "No AWS credentials set — embeddings fall back to local sparse vectors. Add credentials in the Model tab."
               : isVoyage
                 ? "No Voyage AI key set — embeddings fall back to local sparse vectors. Add a key in Advanced → API Keys."
+                : provider === "gemini"
+                ? "No Gemini API key set — embeddings fall back to local sparse vectors. A Google account sign-in covers the chat only. Add a key in the Model tab."
                 : "No OpenAI/OpenRouter key set — embeddings fall back to local sparse vectors. Add a key in the Model tab."}
           </div>
         )}

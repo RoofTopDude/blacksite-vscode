@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { parseHTML } from "linkedom";
 import type { BrowserApprovalCoordinator } from "./approval-coordinator.js";
-import { BrowserPolicyError, cancelled, withSignals, type BrowserAnchor, type BrowserField } from "./approval-types.js";
+import { BrowserPolicyError, cancelled, withSignals, type BrowserAnchor, type BrowserField, type HostedSearchSwitch, type ResearchContext } from "./approval-types.js";
 import { type HostedSearchRoute, type SearchScope } from "@blacksite-agent/llm";
 import { matchesDomain, redactedUrl, researchUrl } from "./domain-policy.js";
 import { PinnedResearchTransport, type ResearchTransport } from "./research-transport.js";
@@ -10,33 +10,24 @@ import { PinnedResearchTransport, type ResearchTransport } from "./research-tran
  *  it arrived merged into a domain grant or on a card of its own. */
 const QUERY_PURPOSE = "Read this page and send these exact URL query values. Queries may search or trigger server-side effects; reading is a GET request, not a guarantee of no side effects.";
 
-/** Host-side switch for the model provider's own search; see ResearchHost. */
-export interface HostedSearchSwitch {
-  enabled(): boolean;
-  enable(scope: "session" | "global"): Promise<void>;
-  /** The user declined hosted search this session; asking again on every search would nag. */
-  declined(): boolean;
-  decline(): void;
-}
-/** Facts about the running session the agent cannot supply itself. Never read from the tool
- *  payload: the payload is model-written. */
-export interface ResearchContext {
-  hostedRoute?: HostedSearchRoute;
-}
+/** Where each provider's search runs and what it costs. */
+const SEARCH_TERMS: Record<HostedSearchRoute["provider"], string> = {
+  anthropic: "Claude can search the web from inside its reply. Searches run on Anthropic's servers and are billed to your Anthropic account: $10 per 1,000 searches, plus the result tokens.",
+  openai: "The model can search OpenAI's web index from inside its reply. Searches are billed to your OpenAI account: $10 per 1,000 searches, plus the result tokens. No page is fetched live.",
+  chatgpt: "The model can search OpenAI's cached web index from inside its reply. Searches count toward your ChatGPT plan's usage, and no page is fetched live.",
+  gemini: "Gemini can search Google from inside its reply. Google bills your Gemini API project $14 per 1,000 searches after the first 5,000 each month, and keeps what is sent and answered in this chat for 30 days while search is on.",
+  openrouter: "The model can search the web from inside its reply. OpenRouter runs the searches (the model's own search where it has one, otherwise Exa) and bills your OpenRouter credits, typically $0.005–$0.015 per search.",
+  bedrock: "The model can search the web with AWS Web Search, using the AWS credentials it already runs on. AWS bills your account about $7 per 1,000 searches, plus the result tokens.",
+};
 
 /** What turning hosted search on costs and sends, in the words the consent card uses. */
 export function hostedSearchPurpose(route: HostedSearchRoute, scope: SearchScope): string {
-  const where = route.provider === "anthropic"
-    ? "Claude can search the web from inside its reply. Searches run on Anthropic's servers and are billed to your Anthropic account: $10 per 1,000 searches, plus the result tokens."
-    : route.provider === "openrouter"
-    ? "The model can search the web from inside its reply. OpenRouter runs the searches (the model's own search where it has one, otherwise Exa) and bills your OpenRouter credits, typically $0.005–$0.015 per search."
-    : "The model can search OpenAI's cached web index from inside its reply. Searches count toward your ChatGPT plan's usage, and no page is fetched live.";
   const which = scope === "approved"
     ? "Results are limited to the sites you have approved."
-    : route.provider === "chatgpt"
-    ? "Results can come from any site. ChatGPT search cannot exclude sites, so ones you deny may still appear in its results."
-    : "Results can come from any site except the ones you deny.";
-  return `${where}\n${which} Reading a full page with web_read still asks per site.`;
+    : route.filters === "allow-and-deny"
+    ? "Results can come from any site except the ones you deny."
+    : `Results can come from any site. ${route.label} search cannot exclude sites, so ones you deny may still appear in its results.`;
+  return `${SEARCH_TERMS[route.provider]}\n${which} Reading a full page with web_read still asks per site.\n"Always allow" also covers the built-in search of any other provider you switch to.`;
 }
 
 export class ResearchService {
@@ -65,7 +56,7 @@ export class ResearchService {
       if (action === "search") {
         return this.approvals.policy.settings.searchProvider === "brave"
           ? await this.search(String(p.query ?? ""), signal, anchor)
-          : await this.hostedSearch(signal, anchor, context.hostedRoute);
+          : await this.hostedSearch(String(p.query ?? ""), signal, anchor, context);
       }
       throw new Error("Unknown research action.");
     } catch (e) { return { ok: false, code: e instanceof BrowserPolicyError ? e.code : signal?.aborted ? "cancelled" : "research_error", error: e instanceof Error ? e.message : "Research failed." }; }
@@ -142,34 +133,57 @@ export class ResearchService {
    * On a route that has hosted search this is the out-of-the-box path: one card asks whether the
    * provider may search, and an approval switches the provider's tool in from the next step. The
    * query itself is not sent anywhere from here; the model asks again and the provider runs it.
+   * Where the provider's search is a request of its own, this same call goes on to make it.
    */
-  private async hostedSearch(signal: AbortSignal | undefined, anchor: BrowserAnchor | undefined, route: HostedSearchRoute | undefined): Promise<unknown> {
-    const settings = this.approvals.policy.settings;
+  private async hostedSearch(query: string, signal: AbortSignal | undefined, anchor: BrowserAnchor | undefined, context: ResearchContext): Promise<unknown> {
+    const policy = this.approvals.policy;
+    const route = context.hostedRoute;
     if (!route || !this.hosted) {
-      throw new Error(settings.searchProvider === "hosted"
-        ? "This model provider has no built-in web search. It is available with Claude through the Anthropic API, with OpenRouter, and with ChatGPT sign-in. Read sources you can name with web_read, or set a Brave API key in Browser & Research settings."
-        : "No web search is set up for this model provider. Read sources you can name with web_read, or set up search in Browser & Research settings.");
+      throw new Error("This model and account have no built-in web search. It comes with Claude on the Anthropic API, OpenAI reasoning models, Gemini 3 and later on an API key, OpenRouter, ChatGPT sign-in, and Bedrock with an AWS access key in a region that has AWS Web Search. Read sources you can name with web_read, or set a Brave API key in Browser & Research settings.");
     }
-    if (this.hosted.enabled()) {
-      // On, but not offered this step: the scope is approved-only and nothing is approved yet.
-      throw new BrowserPolicyError("denied", "Web search is limited to approved sites and none are approved yet. Request access to likely sources with web_request_access first.");
+    const scope = policy.open ? "any" : policy.settings.searchScope ?? "any";
+    if (scope === "approved" && route.filters === "none") {
+      throw new BrowserPolicyError("denied", `Web search is limited to approved sites, and ${route.label} search cannot be. Read sources you can name with web_read. The user can let search cover any site, or set up Brave search, in Browser & Research settings.`);
     }
-    const declined = `The user declined ${route.label} web search for this session. Read sources you can name with web_read instead, and do not ask for search again.`;
-    if (this.hosted.declined()) throw new BrowserPolicyError("denied", declined);
-    const scope = settings.searchScope ?? "any";
-    let decision: "session" | "global";
-    try {
-      decision = await this.approvals.hostedSearch(route, hostedSearchPurpose(route, scope), signal, anchor);
-    } catch (error) {
-      if (!(error instanceof BrowserPolicyError) || error.code !== "denied") throw error;
-      this.hosted.decline();
-      throw new BrowserPolicyError("denied", declined);
+    const nothingApproved = "Web search is limited to approved sites and none are approved yet. Request access to likely sources with web_request_access first.";
+    // On, but not offered this step: the scope is approved-only and nothing is approved yet.
+    if (this.hosted.enabled(route) && (!route.separate || !this.hosted.policy(route))) throw new BrowserPolicyError("denied", nothingApproved);
+    if (route.separate && scope === "approved" && !policy.domains.length) throw new BrowserPolicyError("denied", nothingApproved);
+    let forSession = "";
+    if (!this.hosted.enabled(route)) {
+      const declined = `The user declined ${route.label} web search for this session. Read sources you can name with web_read instead, and do not ask for search again.`;
+      if (this.hosted.declined(route)) throw new BrowserPolicyError("denied", declined);
+      try {
+        const decision = await this.approvals.hostedSearch(route, hostedSearchPurpose(route, scope), signal, anchor);
+        await this.hosted.enable(route, decision);
+        if (decision === "session") forSession = " for this session";
+      } catch (error) {
+        if (!(error instanceof BrowserPolicyError) || error.code !== "denied") throw error;
+        this.hosted.decline(route);
+        throw new BrowserPolicyError("denied", declined);
+      }
     }
-    await this.hosted.enable(decision);
+    if (!route.separate) {
+      return {
+        ok: true,
+        enabled: route.label,
+        next: `${route.label} web search is on${forSession}. Call web_search again with your query: from your next step it runs on ${route.label}'s servers and returns cited results.`,
+      };
+    }
+    const limits = this.hosted.policy(route);
+    if (!limits || !context.searchWeb) throw new BrowserPolicyError("denied", nothingApproved);
+    const search = context.searchWeb;
+    const version = policy.version;
+    const found = await withSignals([this.approvals.revocationSignal, signal], combined => search(query, limits, combined));
+    cancelled(signal);
+    if (version !== policy.version) throw new BrowserPolicyError("denied", "Policy changed during search.");
+    const results = found.filter(({ url }) => {
+      if (!url) return true;
+      try { return limits.scope === "approved" ? policy.status(url) === "allow" : !policy.explicitlyDenied(url); } catch { return false; }
+    });
     return {
-      ok: true,
-      enabled: route.label,
-      next: `${route.label} web search is on${decision === "global" ? "" : " for this session"}. Call web_search again with your query: from your next step it runs on ${route.label}'s servers and returns cited results.`,
+      ok: true, hosted: route.label, query: query.trim(), retrievedAt: new Date().toISOString(), results,
+      evidence: "Excerpts, not whole pages. In your answer, link each source you use. Use web_read to read one in full.",
     };
   }
   private async search(query: string, signal?: AbortSignal, anchor?: BrowserAnchor): Promise<unknown> {

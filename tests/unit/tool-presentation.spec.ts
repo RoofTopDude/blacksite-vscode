@@ -8,6 +8,17 @@ import {
   formatDetailValue,
 } from "../../src/webview/react/lib/tool-presentation.js";
 
+/* ── A tool of an external agent ──────────────────────────────────────────── */
+
+describe("a tool of Antigravity's own", () => {
+  it("is shown by the title it gave", () => {
+    const input = { title: "Fetch https://nodejs.org", kind: "fetch" };
+    expect(toolInputPreview("antigravity_tool", input)).toContain("Fetch https://nodejs.org");
+    const shown = JSON.stringify(toolResultPresentation("antigravity_tool", { ok: true, title: input.title, content: "Node.js 26" }, input));
+    expect(shown).toContain("Node.js 26");
+  });
+});
+
 /* ── parseToolResult ──────────────────────────────────────────────────────── */
 
 describe("parseToolResult", () => {

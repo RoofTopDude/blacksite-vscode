@@ -1,6 +1,8 @@
 import type { BrowserDecision, BrowserDelegation, ResearchPolicy, ResearchUiState } from "../../../browser/approval-types";
 import type { RunProblem } from "../../../run-problem";
+import type { AntigravityState } from "../../../external-agent/antigravity-state";
 export type { RunProblem, RunProblemAction } from "../../../run-problem";
+export type { AntigravityState };
 /* Typed contract for the webview ↔ extension-host postMessage protocol.
    Mirrors the message types handled in src/chat-provider.ts. Keep in sync. */
 
@@ -19,7 +21,7 @@ export type { ClaudeEffort };
 export type { ActiveRequestMode, RequestMode };
 export type { SamplingKey };
 
-export type ProviderName = "anthropic" | "openrouter" | "openai" | "bedrock";
+export type ProviderName = "anthropic" | "openrouter" | "openai" | "bedrock" | "gemini";
 
 export interface ThinkingConfig {
   enabled: boolean;
@@ -37,10 +39,11 @@ export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "
 
 /** Mirrors the host's OpenAIServiceTier (agent-session.ts). "priority" is OpenAI's former name
  *  for "fast", still accepted on the wire and still possible in persisted settings. */
-export type ServiceTier = "auto" | "default" | "flex" | "priority" | "fast";
+export type ServiceTier = "auto" | "default" | "flex" | "priority" | "fast" | "ultrafast";
 
 export interface ProviderSettings {
-  authMode?: "apiKey" | "chatgpt";
+  /** "chatgpt" is OpenAI's, "google" is Gemini's. */
+  authMode?: "apiKey" | "chatgpt" | "google";
   model: string;
   temperature: number;
   maxTokens: number;
@@ -52,7 +55,7 @@ export interface ProviderSettings {
   reasoningEffort?: ReasoningEffort;
   /** The depth chosen under ChatGPT sign-in, kept apart from the API-key one. */
   subscriptionReasoningEffort?: ReasoningEffort;
-  /** OpenAI processing tier ("flex" = reduced rates, queued latency). */
+  /** Processing tier ("flex" = reduced rates, queued latency), on the routes that have one. */
   serviceTier?: ServiceTier;
   /** Full endpoint URL override (Azure OpenAI, proxy, local OpenAI-compatible server, …).
    *  Blank/undefined = the provider's canonical endpoint. Ignored by bedrock (region-derived). */
@@ -70,9 +73,11 @@ export interface ProviderSettings {
   /** Server-side compaction (beta) trigger, in input tokens. Undefined/0 disables it.
    *  Anthropic-direct and Bedrock Mantle only. */
   compactionTriggerTokens?: number;
-  /** Use the OpenAI Responses API instead of Chat Completions — reasoning continuity across
-   *  tool-call turns. Only takes effect for a reasoning model on the openai provider. */
+  /** Use the OpenAI Responses API instead of Chat Completions. Unset leaves it to the model and
+   *  endpoint: see openAIResponsesUse. */
   useResponsesApi?: boolean;
+  /** OpenAI's Pro mode: more work on each answer, on the models that have it. */
+  reasoningMode?: "standard" | "pro";
   /** Sampling controls beyond temperature. Only the subset the active model actually
    *  accepts is sent — see SAMPLING_PARAMETERS and ModelInfo.supportedParameters. */
   sampling?: SamplingSettings;
@@ -158,8 +163,10 @@ export interface OpenRouterConfig {
   providerOrder?: string[];
   /** When false, only the ordered providers are tried — no silent fallback to others. */
   allowFallbacks?: boolean;
-  /** "deny" restricts routing to providers with a zero-data-retention policy. */
+  /** "deny" leaves out providers that may store or train on prompts. */
   dataCollection?: "allow" | "deny";
+  /** Route only to endpoints that keep nothing at all. */
+  zdr?: boolean;
   sort?: "price" | "throughput" | "latency";
 }
 
@@ -481,6 +488,7 @@ export type IncomingMessage =
   | { type: "history_data"; sessions?: HistorySession[] }
   | { type: "key_status_update"; keyStatus?: KeyStatus }
   | { type: "chatgpt_state"; state: ChatGptState }
+  | { type: "antigravity_state"; state: AntigravityState }
   | { type: "files_data"; query?: string; files?: string[] }
   | { type: "attachments_added"; attachments?: ReferenceAttachmentInfo[] }
   | { type: "attach_error"; message?: string }
@@ -490,6 +498,8 @@ export type IncomingMessage =
 export type OutgoingMessage =
   | { type: "set_openai_auth_mode"; mode: "apiKey" | "chatgpt" }
   | { type: "chatgpt_account"; action: "login" | "logout" | "cancel" | "refresh" }
+  | { type: "set_gemini_auth_mode"; mode: "apiKey" | "google" }
+  | { type: "antigravity_account"; action: "login" | "logout" | "cancel" | "refresh" | "install" }
   | { type: "ready" }
   | { type: "page_state"; state: string }
   /** Render guard (lib/render-guard.ts): about to draw these, finished drawing these, draw this anyway. */
@@ -545,6 +555,7 @@ export type OutgoingMessage =
   | { type: "set_thinking"; provider: ProviderName; enabled: boolean; budgetTokens: number; effort?: ClaudeEffort }
   | { type: "set_reasoning_effort"; provider: ProviderName; effort: ReasoningEffort }
   | { type: "set_service_tier"; provider: ProviderName; tier: ServiceTier }
+  | { type: "set_reasoning_mode"; provider: ProviderName; mode: "standard" | "pro" }
   | { type: "set_base_url"; provider: ProviderName; baseUrl: string }
   | { type: "set_approval_mode"; mode: ApprovalMode }
   | { type: "rewind_request"; turnId: string }
@@ -577,14 +588,16 @@ export type OutgoingMessage =
   | { type: "set_api_key"; provider: string }
   | { type: "clear_api_key"; provider: string }
   | {
+      /** Null clears a field: the message channel drops one that is undefined. */
       type: "set_openrouter_config";
-      httpReferer?: string;
-      xTitle?: string;
-      fallbackModels?: string[];
-      providerOrder?: string[];
-      allowFallbacks?: boolean;
-      dataCollection?: "allow" | "deny";
-      sort?: "price" | "throughput" | "latency";
+      httpReferer?: string | null;
+      xTitle?: string | null;
+      fallbackModels?: string[] | null;
+      providerOrder?: string[] | null;
+      allowFallbacks?: boolean | null;
+      dataCollection?: "allow" | "deny" | null;
+      zdr?: boolean | null;
+      sort?: "price" | "throughput" | "latency" | null;
     }
   | { type: "set_bedrock_api"; api: "converse" | "mantle" }
   | { type: "set_subagent_provider"; provider?: ProviderName; model?: string }

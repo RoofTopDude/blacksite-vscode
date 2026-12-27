@@ -3,7 +3,7 @@
   "publisher": "blacksite",
   "displayName": "Blacksite",
   "description": "AI coding assistant with deep workspace integration",
-  "version": "2.2.0",
+  "version": "2.3.0-local.3",
   "icon": "media/extension-icon.png",
   "repository": {
     "type": "git",
@@ -490,6 +490,12 @@
           "default": false,
           "markdownDescription": "Use the largest context window a ChatGPT model allows: 872K tokens on GPT-6 and GPT-5.6 models, instead of the 272K default. Long conversations then send more tokens with every request, which uses more of your ChatGPT usage allowance. Models without a larger window are unchanged. Applies to the current conversation from its next message."
         },
+        "blacksite.gemini.antigravityPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Optional absolute path to Google's Antigravity CLI (agy), used when Gemini is signed in with a Google account. Otherwise Blacksite looks on PATH and in the CLI's default install folder. Takes effect the next time Antigravity starts."
+        },
         "blacksite.provider": {
           "type": "string",
           "default": "anthropic",
@@ -497,12 +503,14 @@
             "anthropic",
             "openrouter",
             "openai",
+            "gemini",
             "bedrock"
           ],
           "enumDescriptions": [
             "Anthropic Claude (direct)",
             "OpenRouter (access many models via one key)",
             "OpenAI",
+            "Google Gemini (API key, or a Google account through Antigravity)",
             "AWS Bedrock (SigV4-signed Converse API)"
           ],
           "description": "AI provider for chat, as chosen in the Blacksite sidebar Settings. The sidebar is the source of truth and mirrors its choice here; a user-level value is only used as the starting provider for a new install."

@@ -4,12 +4,16 @@
 import { anthropicSearchResults, anthropicWebSearchTool } from "../hosted-search.js";
 import {
   appendWorkspaceContextTail,
+  dropReasoning,
+  isBoundReasoningRejection,
   normalizeForProvider,
+  reasoningKeys,
   resolveAnthropicNativeBlocks,
   stripUnsignedThinking,
 } from "../history.js";
 import { STREAM_IDLE_TIMEOUT_MS } from "../provider-retry.js";
 import { anthropicStreamError, normalizeAnthropicStopReason } from "../stop-reasons.js";
+import { preservesThinking } from "../thinking-modes.js";
 import { applyAnthropicThinking, resolveAnthropicBetaExtras } from "../thinking-plan.js";
 import type { AgentMessage, HostedSearchPolicy, ProviderTurnStreamEvent } from "../types.js";
 import {
@@ -33,10 +37,17 @@ export interface AnthropicParseResult {
   wireBlocks: Array<Record<string, unknown>>;
 }
 
+/** Every message as a block list. A cache breakpoint turns a plain string into one and moves on by
+ *  the next request, which would send the same message in two shapes to a model that compares. */
+function asContentBlocks(messages: AgentMessage[]): AgentMessage[] {
+  return messages.map((message) => (typeof message.content === "string" ? { ...message, content: [{ type: "text", text: message.content }] } : message));
+}
+
 /** Anthropic-format history for the wire, with tool_search results expanded natively. */
 export function anthropicWireMessages(ctx: TransportContext, req: ModelRequest, sentToolNames: ReadonlySet<string>, expandNative = false): unknown[] {
+  const history = stripUnsignedThinking(dropReasoning(resolveAnthropicNativeBlocks(normalizeForProvider(req.messages), expandNative), ctx.latches.refusedReasoning));
   const messages = appendWorkspaceContextTail(
-    withRollingCacheBreakpoint(stripUnsignedThinking(resolveAnthropicNativeBlocks(normalizeForProvider(req.messages), expandNative)), ctx.config.cacheTtl),
+    withRollingCacheBreakpoint(preservesThinking(req.model) ? asContentBlocks(history) : history, ctx.config.cacheTtl),
     req.contextTail,
   );
   return req.nativeToolSearch && req.tools.references
@@ -73,6 +84,33 @@ export function buildAnthropicWireTools(ctx: TransportContext, plan: ModelToolPl
  *  round-trip whose real error still surfaces. */
 export function looksLikeStrictRejection(status: number, text: string): boolean {
   return status === 400 && /\bstrict\b|input_schema/i.test(text);
+}
+
+/**
+ * What to change after a 400 that a different request would not get, as the notice to show, or
+ * undefined when the error is a real one. The change is kept in the latches, so the caller only
+ * rebuilds the request and later turns start from it.
+ */
+export function recoverMessagesRequest(ctx: TransportContext, req: ModelRequest, status: number, text: string): string | undefined {
+  // Strict tool marking is an optimization, never worth failing a run over: an endpoint (or
+  // gateway) that rejects it gets one retry with the plain schemas, remembered for the rest of
+  // the session — the same live-probe pattern as the Bedrock cachePoint check.
+  if (!ctx.latches.strictToolsUnsupported && looksLikeStrictRejection(status, text)) {
+    ctx.latches.strictToolsUnsupported = true;
+    return "Strict tool schemas were rejected by the endpoint — retrying this turn without them.";
+  }
+  return forgetRefusedReasoning(ctx, req, status, text);
+}
+
+/** The history before some reasoning changed (it was compacted, or a tool was added), and this
+ *  model will not read such reasoning back. Everything sent so far is dropped; what the model
+ *  thinks from here on is kept. */
+export function forgetRefusedReasoning(ctx: TransportContext, req: ModelRequest, status: number, text: string): string | undefined {
+  if (!isBoundReasoningRejection(status, text)) return undefined;
+  const fresh = reasoningKeys(req.messages).filter((key) => !ctx.latches.refusedReasoning.has(key));
+  if (fresh.length === 0) return undefined;
+  for (const key of fresh) ctx.latches.refusedReasoning.add(key);
+  return "Earlier parts of the conversation changed, so the model's earlier reasoning no longer applies — retrying this turn without it.";
 }
 
 export async function* streamAnthropic(ctx: TransportContext, req: ModelRequest): AsyncGenerator<ProviderTurnStreamEvent> {
@@ -124,23 +162,14 @@ export async function* streamAnthropic(ctx: TransportContext, req: ModelRequest)
   });
   let response = yield* fetchWithRetry(ctx, "Anthropic", doFetch);
 
-  if (!response.ok) {
+  // Each recovery sets a latch it cannot set twice, so this ends.
+  while (!response.ok) {
     const text = await response.text().catch(() => "");
-    // Strict tool marking is an optimization, never worth failing a run over: an endpoint
-    // (or gateway) that rejects it gets one retry with the plain schemas, remembered for
-    // the rest of the session — the same live-probe pattern as the Bedrock cachePoint check.
-    if (!ctx.latches.strictToolsUnsupported && looksLikeStrictRejection(response.status, text)) {
-      ctx.latches.strictToolsUnsupported = true;
-      yield { type: "notice", level: "info", message: "Strict tool schemas were rejected by the endpoint — retrying this turn without them." };
-      body = makeBody();
-      response = yield* fetchWithRetry(ctx, "Anthropic", doFetch);
-      if (!response.ok) {
-        const retryText = await response.text().catch(() => "");
-        throw new Error(`Anthropic ${response.status}: ${retryText.slice(0, 400)}`);
-      }
-    } else {
-      throw new Error(`Anthropic ${response.status}: ${text.slice(0, 400)}`);
-    }
+    const recovered = recoverMessagesRequest(ctx, req, response.status, text);
+    if (!recovered) throw new Error(`Anthropic ${response.status}: ${text.slice(0, 400)}`);
+    yield { type: "notice", level: "info", message: recovered };
+    body = makeBody();
+    response = yield* fetchWithRetry(ctx, "Anthropic", doFetch);
   }
   if (!response.body) throw new Error("No response body from Anthropic");
 
@@ -318,7 +347,7 @@ export async function* parseAnthropicSSE(body: ReadableStream<Uint8Array>, label
       } else if (dType === "input_json_delta") {
         jsonAcc.set(idx, (jsonAcc.get(idx) ?? "") + String(delta["partial_json"] ?? ""));
       } else if (dType === "citations_delta") {
-        // Kept only for continuing a paused turn, which must resend the text as it came.
+        // Part of the text as the model wrote it, so they are replayed with it.
         if (delta["citation"]) citationAcc.set(idx, [...(citationAcc.get(idx) ?? []), delta["citation"]]);
       } else if (dType === "compaction_delta") {
         // Server-side compaction (beta compact-2026-01-12) is documented as non-incremental —
@@ -359,7 +388,10 @@ export async function* parseAnthropicSSE(body: ReadableStream<Uint8Array>, label
         // The API rejects an empty text block, so one that never received a delta is left out.
         const citations = citationAcc.get(idx);
         const blockText = textAcc.get(idx) ?? "";
-        if (blockText) wireBlocks.push({ type: "text", text: blockText, ...(citations?.length ? { citations } : {}) });
+        if (blockText) {
+          wireBlocks.push({ type: "text", text: blockText, ...(citations?.length ? { citations } : {}) });
+          yield { type: "text_block_end", ...(citations?.length ? { citations } : {}) };
+        }
       } else if (meta?.type === "server_tool_use") {
         let input: Record<string, unknown> = {};
         try { input = JSON.parse(jsonAcc.get(idx) || "{}") as Record<string, unknown>; } catch { /* keep {} */ }

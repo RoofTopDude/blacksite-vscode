@@ -4,8 +4,8 @@ Blacksite is a VS Code extension that puts an agentic coding assistant next to y
 that can read and edit files, run commands, query your language servers, and navigate a rendered
 map of your codebase.
 
-It is **bring-your-own-key**. You connect your own Anthropic, OpenAI, OpenRouter, or AWS Bedrock
-account, and that provider bills you for tokens directly. There is no Blacksite server in the
+It is **bring-your-own-key**. You connect your own Anthropic, OpenAI, Google Gemini, OpenRouter, or
+AWS Bedrock account, and that provider bills you for tokens directly. There is no Blacksite server in the
 path, and no telemetry.
 
 This page takes you from a fresh install to a first useful request in about five minutes.
@@ -19,7 +19,9 @@ each term is explained when it first matters.
 You need two things:
 
 - **VS Code 1.139 or newer.** Check with **Help → About**.
-- **An API key** for at least one of: Anthropic, OpenAI, OpenRouter, or AWS Bedrock credentials.
+- **An API key** for at least one of: Anthropic, OpenAI, Google Gemini, OpenRouter, or AWS Bedrock
+  credentials. A ChatGPT or Google account can stand in for a key; see
+  [Providers, Keys & Models](providers-and-models.html).
 
 If you have never obtained a model API key before, OpenRouter is the shortest path — one key gives
 you access to models from several vendors, so you can try a few without opening four accounts.

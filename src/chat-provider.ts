@@ -3,6 +3,7 @@ import { configuredHooks } from "./hook-settings.js";
 import { ResearchHost, type BrowserGateEvent } from "./browser/research-host.js";
 import * as vscode from "vscode";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import * as crypto from "crypto";
 import type { LocalRuntime, InstallHint } from "@blacksite/local-runtime";
@@ -19,6 +20,7 @@ import {
   compressHistory,
   defaultBedrockModel,
   estimateUsageCostUsd,
+  hostedSearchUsd,
   fetchModels,
   getContextLength,
   getFallbackModels,
@@ -76,6 +78,8 @@ import {
 import { reviewChatApproval, reviewChatApprovalGroups } from "./continuation/approval-review.js";
 import { describeRewind, RewindRegistry, rewindNote, untrackedEffect, type RewindScope } from "./rewind.js";
 import { EditDiffJournal } from "./edit-diff-journal.js";
+import { ANTIGRAVITY_DOCS, installCommand, locateAntigravity, spawnAntigravity } from "./external-agent/antigravity-cli.js";
+import { AntigravityService } from "./external-agent/antigravity-service.js";
 import type { ToolDiffSummary } from "./edit-diff-stats.js";
 import type { ChangeLog } from "./graph/change-log.js";
 import { ToolchainInventoryCache, environmentsInPlay, formatLocalToolchains, formatToolchainSummary, localToolchainsInPlay } from "./toolchains/inventory.js";
@@ -218,6 +222,10 @@ export {
 export type { HeadlessApprovalPolicy, LaneWatchdog, LaneWatchdogClock, ResolvedSubagentBudget };
 export { classifyAttachment };
 export type * from "./chat/settings-schema.js";
+
+/** Stands in for a credential where the chat runs on the user's Google account. Never sent. */
+const ANTIGRAVITY_ACCOUNT = "google-account";
+const ANTIGRAVITY_CHAT_ONLY = "Gemini with a Google account runs Google's own agent, Antigravity, which works in the chat only. Choose another provider for this, or switch Gemini to an API key in Settings > Model.";
 export { probePngDimensions } from "./chat/attachments.js";
 
 const SETTINGS_KEY = "blacksite.settings.v2";
@@ -292,9 +300,49 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _liveTurn: { session: AgentSession; done: Promise<void> } | undefined;
   private _chatgpt?: ChatGptService;
   private _chatGptPrimed = false;
+  private _antigravity?: AntigravityService;
+  private _antigravityPrimed = false;
 
   private _usesChatGpt(provider: ProviderName, settings = this._readSettings()): boolean {
     return provider === "openai" && settings.providerSettings.openai?.authMode === "chatgpt";
+  }
+
+  /** Gemini on the user's Google account, which is Google's own agent rather than a model to call. */
+  private _usesAntigravity(provider: ProviderName, settings?: ExtendedSettings): boolean {
+    return provider === "gemini" && (settings ?? this._readSettings()).providerSettings.gemini?.authMode === "google";
+  }
+
+  /** Signed in to a plan rather than using a key: the account has its own list of models, and
+   *  nothing is priced per token. */
+  private _usesPlan(provider: ProviderName, settings?: ExtendedSettings): boolean {
+    return this._usesChatGpt(provider, settings) || this._usesAntigravity(provider, settings);
+  }
+
+  private _antigravityService(): AntigravityService {
+    if (this._antigravity) return this._antigravity;
+    const service = new AntigravityService({
+      locate: () => locateAntigravity(vscode.workspace.getConfiguration("blacksite.gemini").get<string>("antigravityPath", ""), os.homedir()),
+      spawn: (executable) => spawnAntigravity(executable, this._workspaceRoot, { telemetry: vscode.env.isTelemetryEnabled }),
+      workspaceRoot: this._workspaceRoot,
+      workspaceRoots: () => this._workspaceRoots(),
+      clientVersion: String(this._context.extension?.packageJSON?.version ?? "0.0.0"),
+      onState: (state) => this._post({ type: "antigravity_state", state }),
+    });
+    this._antigravity = service;
+    this._context.subscriptions.push(service);
+    return service;
+  }
+
+  /** Google's installer, typed into a terminal and left for the user to run. */
+  private _installAntigravity(): void {
+    const { command, shell } = installCommand(process.platform);
+    const terminal = vscode.window.createTerminal({ name: "Install Antigravity CLI", ...(shell ? { shellPath: shell } : {}) });
+    terminal.show();
+    terminal.sendText(command, false);
+    void vscode.window.showInformationMessage(
+      "Press Enter in the terminal to run Google's installer for Antigravity CLI. When it finishes, choose Check again in Settings > Model.",
+      "About Antigravity CLI",
+    ).then((choice) => { if (choice) void vscode.env.openExternal(vscode.Uri.parse(ANTIGRAVITY_DOCS)); });
   }
 
   private _chatGptService(): ChatGptService {
@@ -339,11 +387,19 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   /** The marker is only used by existing session readiness checks. Every subscription
    * model call is routed to app-server before any HTTP/API-key transport is selected. */
   private async _modelCredential(provider: ProviderName, prompt = true): Promise<string | undefined> {
+    // Everything that asks for a credential means to call a model with it. The chat does not; it
+    // hands Antigravity the whole request, and goes through _chatCredential.
+    if (this._usesAntigravity(provider)) throw new Error(ANTIGRAVITY_CHAT_ONLY);
     if (this._usesChatGpt(provider)) {
       await this._chatGptService().requireAccount();
       return "chatgpt-subscription";
     }
     return prompt ? this._secrets.getOrPromptApiKey(provider) : this._secrets.getApiKey(provider);
+  }
+
+  /** What the chat session is opened with. Antigravity checks its own sign-in when a turn starts. */
+  private async _chatCredential(provider: ProviderName): Promise<string | undefined> {
+    return this._usesAntigravity(provider) ? ANTIGRAVITY_ACCOUNT : this._modelCredential(provider);
   }
   private _planContinuation?: PlanContinuationService;
   /** Wired after the loop supervisor is created; only parent sessions receive this provider. */
@@ -482,6 +538,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       postRunError: (message, where) => this._postRunError(message, where),
       postSessionState: () => this._postSessionRuntimeState(),
       modelCredential: (provider) => this._modelCredential(provider),
+      unavailable: () => (this._usesAntigravity(this._readSettings().provider) ? `Plan runs need Blacksite's own agent. ${ANTIGRAVITY_CHAT_ONLY}` : undefined),
       ensureSession: () => this._ensureSession(),
       startSession: (apiKey) => this._startSession(apiKey),
       restoreSession: (session, messages, state, sessionId) => this._restoreSessionFromState(session, messages, state, sessionId),
@@ -745,8 +802,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   /**
-   * Builds an EmbeddingService from the current embedding settings. OpenAI/OpenRouter
-   * embed via a bearer key; Bedrock embeds via SigV4-signed Titan/Cohere InvokeModel
+   * Builds an EmbeddingService from the current embedding settings. OpenAI, OpenRouter and
+   * Gemini embed via their API key; Bedrock embeds via SigV4-signed Titan/Cohere InvokeModel
    * calls using the stored AWS credentials; anthropic has no embeddings endpoint and
    * falls back to an openai/openrouter key or the local sparse vector. An explicit
    * embedding-provider override wins over the main chat provider.
@@ -980,7 +1037,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    * ran another one, and an unset subagent model (an empty string) priced nothing at all.
    */
   private _priceUsage(
-    usage: Pick<Extract<BaseAgentEvent, { type: "usage_update" }>, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "cacheWrite1hTokens" | "webSearchRequests" | "serviceTier" | "provider" | "model">,
+    usage: Pick<Extract<BaseAgentEvent, { type: "usage_update" }>, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "cacheWrite1hTokens" | "webSearchRequests" | "costUsd" | "serviceTier" | "provider" | "model">,
     fallback: "chat" | "subagent",
   ): ReturnType<typeof estimateUsageCostUsd> {
     const settings = this._readSettings();
@@ -999,6 +1056,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       // setting below is a guess: a request can mix TTLs, and Bedrock can fall back to 5 minutes.
       cacheWrite1h: usage.cacheWrite1hTokens,
       webSearchRequests: usage.webSearchRequests,
+      webSearchUsd: hostedSearchUsd(provider),
+      reportedUsd: usage.costUsd,
+      provider,
+      model,
       // The fallback for a route that reports no split: the session's own setting. Sessions are
       // rebuilt whenever a provider setting changes, so it cannot drift from what was requested.
       cacheTtl: this._billedCacheTtl(provider, model, providerSettings.cacheTtl, settings),
@@ -1171,12 +1232,18 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
     const settings = this._readSettings();
     const pSettings = this._providerSettings(settings.provider, settings);
-    const compressionProviderName = settings.compression?.provider ?? settings.provider;
-    const apiKey = await this._modelCredential(compressionProviderName);
+    if (this._usesAntigravity(settings.provider, settings)) {
+      void vscode.window.showInformationMessage("Antigravity manages its own context, so there is nothing to compact here.");
+      return;
+    }
+    const apiKey = await this._modelCredential(this._compressionProviderName(settings));
     if (!apiKey) return;
 
     if (!this._session) {
-      const session = await this._startSession(apiKey);
+      // The chat's own key: the one above may belong to another provider.
+      const chatKey = await this._chatCredential(settings.provider);
+      if (!chatKey) return;
+      const session = await this._startSession(chatKey);
       const restore = pickRestoreState(this._restoredSessionState, stored);
       if (restore) {
         this._restoreSessionFromState(session, restore.messages, restore, restore.sessionId);
@@ -1234,7 +1301,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       "Discard",
     );
     if (action === "Resume") {
-      const apiKey = await this._modelCredential(this._readSettings().provider);
+      const apiKey = await this._chatCredential(this._readSettings().provider);
       if (!apiKey) return;
       const session = await this._startSession(apiKey);
       this._restoreSessionFromState(session, cp.messages, cp.state, cp.sessionId);
@@ -1433,6 +1500,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       progressSignals: this._progressSignalsOption(),
       hookProvider: configuredHooks,
       subscriptionStream: this._subscriptionStream(settings.provider, settings),
+      ...(this._usesAntigravity(settings.provider, settings) ? { externalAgent: this._antigravityService() } : {}),
       apiKey,
       model: pSettings.model,
       systemPrompt,
@@ -1499,6 +1567,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       compactionTriggerTokens: pSettings.compactionTriggerTokens,
       refusalFallbackEnabled: pSettings.refusalFallbackEnabled,
       useResponsesApi: pSettings.useResponsesApi,
+      reasoningMode: pSettings.reasoningMode,
+      modelReasoningEfforts: this._cachedReasoningEfforts(settings.provider, pSettings.model),
       serviceKeyProvider: (svc) => this._secrets.getApiKey(svc),
       serviceEndpointProvider: (svc) => this._serviceEndpoint(svc),
       mcpServerProvider: (serverId) => this._resolveMcpServer(serverId),
@@ -1559,6 +1629,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    * of the session and every image it produced was withheld.
    */
   private _resolveSupportsVision(provider: ProviderName, modelId: string): boolean {
+    // Antigravity takes pictures, sound and video itself, whichever model it runs.
+    if (this._usesAntigravity(provider)) return true;
     const cached = this._lookupModelInfo(modelId, this._modelCache.get(provider));
     if (typeof cached?.supportsVision === "boolean") return cached.supportsVision;
     return getVisionSupport(provider, modelId) ?? false;
@@ -1566,6 +1638,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
   /** Whether the model takes sound and video, from the same sources in the same order. */
   private _resolveMediaSupport(provider: ProviderName, modelId: string): MediaSupport {
+    if (this._usesAntigravity(provider)) return { audio: true, video: true };
     const cached = this._lookupModelInfo(modelId, this._modelCache.get(provider));
     const known = getMediaSupport(provider, modelId);
     return { audio: cached?.supportsAudio ?? known.audio, video: cached?.supportsVideo ?? known.video };
@@ -2133,6 +2206,12 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** The provider that writes summaries: the one chosen for it, unless that one cannot. */
+  private _compressionProviderName(settings: ExtendedSettings): ProviderName {
+    const chosen = settings.compression?.provider;
+    return chosen && !this._usesAntigravity(chosen, settings) ? chosen : settings.provider;
+  }
+
   private _buildCompressionProvider(
     apiKey: string,
     settings: ExtendedSettings,
@@ -2140,9 +2219,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     options?: { forceEnabled?: boolean },
   ): CompressionProvider | undefined {
     if (!options?.forceEnabled && !settings.compression?.enabled) return undefined;
-    const cmp = settings.compression;
-    const provider = cmp?.provider ?? settings.provider;
-    const model = cmp?.model?.trim() || (provider === settings.provider
+    const provider = this._compressionProviderName(settings);
+    if (this._usesAntigravity(provider, settings)) return undefined;
+    const chosen = settings.compression;
+    const model = ((chosen?.provider ?? settings.provider) === provider && chosen?.model?.trim()) || (provider === settings.provider
       ? pSettings.model : this._providerSettings(provider, settings).model);
     const secrets  = this._secrets;
     return {
@@ -2361,7 +2441,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     policy?: HeadlessApprovalPolicy,
   ): AsyncGenerator<SubagentProviderMessage> {
     const settings = this._readSettings();
-    const apiKey = await this._modelCredential(settings.provider, false);
+    // Antigravity cannot carry a lane, but a lane can still run on the provider chosen for lanes.
+    const apiKey = this._usesAntigravity(settings.provider, settings) ? ANTIGRAVITY_ACCOUNT : await this._modelCredential(settings.provider, false);
     if (!apiKey) {
       // Surfaced in the shape the caller already handles rather than thrown: a loop that loses
       // its credentials should record a failed iteration, not crash its supervisor.
@@ -2733,6 +2814,14 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** The key of a provider that only the lanes use. Never the chat's in its place: that one belongs
+   *  to another provider, and the request would hand it over. */
+  private async _laneCredential(provider: ProviderName): Promise<string | undefined> {
+    const key = await this._modelCredential(provider, false);
+    // Bedrock signs with AWS credentials, which need not be stored here. This only says they exist.
+    return key ?? (provider === "bedrock" && await this._secrets.getBedrockConfig() ? "aws-credentials" : undefined);
+  }
+
   private async *_runDelegatedLane(
     apiKey: string,
     settings: ExtendedSettings,
@@ -2740,6 +2829,17 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     request: Parameters<SubagentProvider["spawn"]>[0],
     approvalPolicy?: HeadlessApprovalPolicy,
   ): AsyncGenerator<SubagentProviderMessage> {
+    if (this._usesAntigravity(settings.subagent?.provider ?? settings.provider, settings)) {
+      yield { type: "subagent_tool_result", result: laneUnavailableFailure("", ANTIGRAVITY_CHAT_ONLY) };
+      return;
+    }
+    // Resolve subagent provider/model — may differ from parent if configured
+    const subProvider = settings.subagent?.provider ?? settings.provider;
+    const subApiKey = subProvider === settings.provider ? apiKey : await this._laneCredential(subProvider);
+    if (!subApiKey) {
+      yield { type: "subagent_tool_result", result: laneUnavailableFailure("", `No API key for ${subProvider}, the provider chosen for subagents. Set it in Settings, or choose another there.`) };
+      return;
+    }
     const laneId = makeLaneId("lane");
     const subRequestId = makeLaneId("sub");
     const label = request.input.label?.trim() || "Delegated lane";
@@ -2768,11 +2868,6 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       ? findSubagentProfile(settings.subagent?.profiles, request.input.profileId)
       : null;
 
-    // Resolve subagent provider/model — may differ from parent if configured
-    const subProvider = settings.subagent?.provider ?? settings.provider;
-    const subApiKey = subProvider !== settings.provider
-      ? ((await this._modelCredential(subProvider, false)) ?? (apiKey === "chatgpt-subscription" ? "" : apiKey))
-      : apiKey;
     const subPSettings = subProvider !== settings.provider
       ? this._providerSettings(subProvider, settings)
       : pSettings;
@@ -2918,6 +3013,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         compactionTriggerTokens: subPSettings.compactionTriggerTokens,
         refusalFallbackEnabled: subPSettings.refusalFallbackEnabled,
         useResponsesApi: subPSettings.useResponsesApi,
+        reasoningMode: subPSettings.reasoningMode,
+        modelReasoningEfforts: this._cachedReasoningEfforts(subProvider, subPSettings.model),
         maxIterations: budget.maxIterations,
         disabledTools: Array.from(new Set([...(settings.disabledTools ?? []), ...DELEGATED_TOOL_NAMES])),
         configuredServices: new Set(),
@@ -3802,7 +3899,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     if (!this._isValidProvider(provider)) return;
     const settings = this._readSettings();
     const current = this._providerSettings(provider, settings);
-    const change = update(msg, { current, subscription: this._usesChatGpt(provider, settings) });
+    const change = update(msg, { current, subscription: this._usesPlan(provider, settings) });
     if (!change) return;
     if (change instanceof RejectedSetting) {
       // The webview has already shown the value as saved, so send back what is really stored.
@@ -3815,6 +3912,29 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._sessions.invalidate();
   }
 
+  /** Changes how a provider is paid for. False when nothing changed. */
+  private async _setAuthMode(provider: "openai" | "gemini", mode: "apiKey" | "chatgpt" | "google"): Promise<boolean> {
+    if (this._runner.busy) {
+      void vscode.window.showInformationMessage("Stop the active request before changing how you sign in.");
+      return false;
+    }
+    const settings = this._readSettings();
+    const previous = this._providerSettings(provider, settings);
+    if ((previous.authMode ?? "apiKey") === mode) return false;
+    // The two sign-in modes have separate catalogs, so the API-key model is set aside while a plan
+    // is active and restored on the way back — resetting it to the default could silently move
+    // someone onto a materially pricier model.
+    settings.providerSettings[provider] = mode === "apiKey"
+      ? { ...previous, authMode: mode, apiKeyModel: undefined, model: previous.apiKeyModel?.trim() || PROVIDER_DEFAULTS[provider].model }
+      : { ...previous, authMode: mode, apiKeyModel: previous.model, model: "" };
+    this._writeSettings(settings);
+    this._modelCache.delete(provider);
+    this._modelFetchInFlight.delete(provider);
+    this._sessions.invalidate();
+    await this._sendSettingsToWebview();
+    return true;
+  }
+
   /**
    * Credential and subagent-configuration messages: API keys per provider, the Bedrock and
    * OpenRouter connection settings, and the delegated-subagent provider/profile roster.
@@ -3824,28 +3944,31 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    */
   private async _onCredentialMessage(type: string, msg: Record<string, unknown>): Promise<boolean> {
     switch (type) {
-      case "set_openai_auth_mode": {
+      case "set_openai_auth_mode":
         if (msg.mode !== "apiKey" && msg.mode !== "chatgpt") return true;
-        if (this._runner.busy) {
-          void vscode.window.showInformationMessage("Stop the active request before changing OpenAI sign-in mode.");
-          return true;
+        if (await this._setAuthMode("openai", msg.mode) && msg.mode === "chatgpt") await this._chatGptService().refresh();
+        return true;
+      case "set_gemini_auth_mode":
+        if (msg.mode !== "apiKey" && msg.mode !== "google") return true;
+        if (await this._setAuthMode("gemini", msg.mode) && msg.mode === "google") await this._antigravityService().refresh();
+        return true;
+      case "antigravity_account": {
+        const service = this._antigravityService();
+        if (msg.action === "login") await service.signIn();
+        else if (msg.action === "cancel") service.cancelSignIn();
+        else if (msg.action === "refresh") await service.refresh();
+        else if (msg.action === "install") this._installAntigravity();
+        else if (msg.action === "logout") {
+          const choice = await vscode.window.showWarningMessage(
+            "Sign Antigravity out of your Google account?",
+            { modal: true, detail: "Blacksite uses Antigravity's own sign-in, so this also signs out Antigravity CLI on this computer." },
+            "Sign out",
+          );
+          if (choice !== "Sign out") return true;
+          if (service.busy) this._runner.cancel();
+          await service.signOut();
+          this._modelCache.delete("gemini");
         }
-        const settings = this._readSettings();
-        const previous = this._providerSettings("openai", settings);
-        if ((previous.authMode ?? "apiKey") === msg.mode) return true;
-        // The two sign-in modes have separate catalogs, so the API-key model is set aside while
-        // ChatGPT is active and restored on the way back — resetting it to the default could
-        // silently move someone onto a materially pricier model.
-        settings.providerSettings.openai = msg.mode === "chatgpt"
-          ? { ...previous, authMode: "chatgpt", apiKeyModel: previous.model, model: "" }
-          : { ...previous, authMode: "apiKey", apiKeyModel: undefined,
-              model: previous.apiKeyModel?.trim() || PROVIDER_DEFAULTS.openai.model };
-        this._writeSettings(settings);
-        this._modelCache.delete("openai");
-        this._modelFetchInFlight.delete("openai");
-        this._sessions.invalidate();
-        await this._sendSettingsToWebview();
-        if (msg.mode === "chatgpt") await this._chatGptService().refresh();
         return true;
       }
       case "chatgpt_account": {
@@ -3921,8 +4044,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         const VALID_SORTS: ReadonlySet<string> = new Set(["price", "throughput", "latency"]);
         const VALID_DATA_COLLECTION: ReadonlySet<string> = new Set(["allow", "deny"]);
         const next: OpenRouterConfig = { ...s.openrouterConfig };
-        if (msg.httpReferer != null) next.httpReferer = String(msg.httpReferer).trim() || undefined;
-        if (msg.xTitle != null) next.xTitle = String(msg.xTitle).trim() || undefined;
+        // Null clears a field. The message channel drops one that is undefined.
+        if (msg.httpReferer !== undefined) next.httpReferer = String(msg.httpReferer ?? "").trim() || undefined;
+        if (msg.xTitle !== undefined) next.xTitle = String(msg.xTitle ?? "").trim() || undefined;
         if (msg.fallbackModels !== undefined) next.fallbackModels = parseStringArray(msg.fallbackModels);
         if (msg.providerOrder !== undefined) next.providerOrder = parseStringArray(msg.providerOrder);
         if (msg.allowFallbacks !== undefined) next.allowFallbacks = Boolean(msg.allowFallbacks);
@@ -3930,6 +4054,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           next.dataCollection = typeof msg.dataCollection === "string" && VALID_DATA_COLLECTION.has(msg.dataCollection)
             ? (msg.dataCollection as "allow" | "deny") : undefined;
         }
+        if (msg.zdr !== undefined) next.zdr = msg.zdr === true || undefined;
         if (msg.sort !== undefined) {
           next.sort = typeof msg.sort === "string" && VALID_SORTS.has(msg.sort)
             ? (msg.sort as "price" | "throughput" | "latency") : undefined;
@@ -4039,7 +4164,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       // user has already replaced. Bounded: the last build is used as it is.
       for (let attempt = 0; attempt < 3 && (!session || this._sessions.stale); attempt++) {
         const settings = this._readSettings();
-        const apiKey = await this._modelCredential(settings.provider);
+        const apiKey = await this._chatCredential(settings.provider);
         if (!apiKey) {
           this._postRunError(`No API key for ${settings.provider}. Set it in Settings.`);
           return null;
@@ -4536,6 +4661,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   ): void {
     const laneMeta = lane ? { laneId: lane.laneId, parentToolCallId: lane.parentToolCallId } : {};
     if (event.type === "tool_call_start") this._rewind.recordUntracked(turnId, untrackedEffect(event.toolName, event.input));
+    if (event.type === "tool_call_result" && event.untracked) this._rewind.recordUntracked(turnId, event.untracked);
     if (event.type === "tool_call_result") this._flushToolOutput({ toolCallId: event.toolCallId, laneId: lane?.laneId });
     switch (event.type) {
       case "provider_activity":
@@ -4571,7 +4697,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         // Priced under the provider and model that made the call: a lane may run on a different
         // provider or model than the chat, and the parent's price table would bill it wrongly.
         const cost = this._priceUsage(event, lane ? "subagent" : "chat");
-        const subscription = this._usesChatGpt(event.provider ?? s.provider, s);
+        const chatGpt = this._usesChatGpt(event.provider ?? s.provider, s);
+        const subscription = this._usesPlan(event.provider ?? s.provider, s);
         this._post({
           type: "stream_usage", id: turnId, inputTokens: event.inputTokens, outputTokens: event.outputTokens,
           cacheReadTokens: event.cacheReadTokens, cacheWriteTokens: event.cacheWriteTokens, contextLength: ctxLen,
@@ -4581,7 +4708,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         // Post usage first: the webview accumulates this event, then the host runtime snapshot
         // confirms the same total. Reversing the order briefly double-counted the current call.
         this._recordSessionTokens(event);
-        if (subscription) this._recordChatGptUsage(estimateChatGptCredits(event.model ?? this._providerSettings("openai", s).model, event, event.serviceTier));
+        if (chatGpt) this._recordChatGptUsage(estimateChatGptCredits(event.model ?? this._providerSettings("openai", s).model, event, event.serviceTier));
         else this._recordSessionSpend(turnId, cost);
         break;
       }
@@ -4708,7 +4835,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const problem = describeRunProblem(message, {
       provider,
       model: where.laneId ? this._subagentModel(settings, provider) : this._providerSettings(provider, settings).model,
-      subscription: provider === "openai" && settings.providerSettings.openai?.authMode === "chatgpt",
+      subscription: this._usesPlan(provider, settings),
     });
     this._post({ type: "stream_error", ...where, message, problem });
   }
@@ -4821,7 +4948,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   private _defaultModelsForProvider(provider: ProviderName, s: ExtendedSettings): ModelInfo[] {
-    if (this._usesChatGpt(provider, s)) return [];
+    if (this._usesPlan(provider, s)) return [];
     if (provider !== "bedrock") return getFallbackModels(provider);
     return normalizeBedrockApi(s.bedrockApi) === "mantle"
       ? BEDROCK_MANTLE_MODELS
@@ -4831,7 +4958,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _providerSettings(provider: ProviderName, s: ExtendedSettings): ProviderSettings {
     const defaults = this._defaultProviderSettings(provider, s);
     const merged = { ...defaults, ...s.providerSettings[provider] };
-    if (!merged.model.trim()) merged.model = this._usesChatGpt(provider, s)
+    if (!merged.model.trim()) merged.model = this._usesPlan(provider, s)
       ? (this._modelCache.get(provider)?.[0]?.id ?? "") : defaults.model;
     return merged;
   }
@@ -4846,6 +4973,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     if (cfg.allowFallbacks !== undefined) prefs.allowFallbacks = cfg.allowFallbacks;
     if (cfg.dataCollection) prefs.dataCollection = cfg.dataCollection;
     if (cfg.sort) prefs.sort = cfg.sort;
+    if (cfg.zdr) prefs.zdr = true;
     return Object.keys(prefs).length > 0 ? prefs : undefined;
   }
 
@@ -4858,7 +4986,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     // The API's window is not the subscription's: gpt-5.6 is 1.05M on the API and 272K under
     // ChatGPT sign-in, so the static table would postpone compaction past the real limit. Until
     // the subscription catalog has loaded, the answer is "not known yet", not the API figure.
-    if (this._usesChatGpt(provider)) return cached?.contextLength;
+    if (this._usesPlan(provider)) return cached?.contextLength;
     return cached?.contextLength ?? getContextLength(provider, modelId);
   }
 
@@ -4876,10 +5004,15 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     return this._lookupModelInfo(modelId, this._modelCache.get(provider))?.supportedParameters;
   }
 
+  /** The reasoning depths the live catalog lists for the model, where it lists any. */
+  private _cachedReasoningEfforts(provider: ProviderName, modelId: string): string[] | undefined {
+    return this._usesPlan(provider) ? undefined : this._lookupModelInfo(modelId, this._modelCache.get(provider))?.reasoningEfforts;
+  }
+
   /** Pricing for a provider/model, preferring a live-fetched catalog entry (exact, e.g. OpenRouter's
       per-model pricing) over the hardcoded fallback table used when nothing has been fetched yet. */
   private _cachedPricing(provider: ProviderName, modelId: string): ModelPricing | undefined {
-    if (this._usesChatGpt(provider)) return undefined;
+    if (this._usesPlan(provider)) return undefined;
     const cached = this._lookupModelInfo(modelId, this._modelCache.get(provider));
     if (cached?.inputPricePerM != null || cached?.outputPricePerM != null) return cached;
     return getModelPricing(provider, modelId);
@@ -4895,10 +5028,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _fetchModelCatalog(provider: ProviderName, apiKey: string): Promise<ModelInfo[]> {
     const inFlight = this._modelFetchInFlight.get(provider);
     if (inFlight) return inFlight;
-    const subscription = this._usesChatGpt(provider);
-    const request = (subscription ? this._chatGptService().models() : fetchModels(provider, apiKey))
+    const plan = this._usesPlan(provider);
+    const request = (this._planModels(provider) ?? fetchModels(provider, apiKey))
       .then((models) => {
-        if (subscription === this._usesChatGpt(provider)) this._modelCache.set(provider, models);
+        if (plan === this._usesPlan(provider)) this._modelCache.set(provider, models);
         return models;
       })
       .finally(() => {
@@ -4908,14 +5041,20 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     return request;
   }
 
+  /** The signed-in account's models, for a provider used through a plan. */
+  private _planModels(provider: ProviderName): Promise<ModelInfo[]> | undefined {
+    if (this._usesChatGpt(provider)) return this._chatGptService().models();
+    return this._usesAntigravity(provider) ? this._antigravityService().models() : undefined;
+  }
+
   private async _resolveContextLength(
     provider: ProviderName,
     modelId: string,
     apiKey?: string,
   ): Promise<number | undefined> {
     const cached = this._cachedContextLength(provider, modelId);
-    if (cached) return cached;
-    if (!apiKey) return undefined;
+    // Antigravity reports its context as it goes; opening a chat need not wait to be told.
+    if (cached || !apiKey || this._usesAntigravity(provider)) return cached;
 
     try {
       const models = await this._fetchModelCatalog(provider, apiKey);
@@ -4935,7 +5074,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const fallback = getMaxOutputTokens(provider, modelId);
     // OpenAI and Bedrock listing responses do not expose output limits. Their family/platform
     // metadata is authoritative enough; avoid a network request that cannot improve it.
-    if (provider === "openai" || provider === "bedrock" || !apiKey) return fallback;
+    if (provider === "openai" || provider === "bedrock" || !apiKey || this._usesAntigravity(provider)) return fallback;
     // Anthropic's catalog genuinely can improve on the static table for a model id it doesn't
     // recognize yet (its /v1/models response exposes a real per-model ceiling) — but when the
     // table already has a confident answer for this exact id, a live fetch can't improve on
@@ -4984,8 +5123,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _readCfgProvider(): ProviderName {
     const cfg = vscode.workspace.getConfiguration("blacksite");
     const cp  = cfg.inspect<string>("provider")?.globalValue;
-    if (cp === "anthropic" || cp === "openrouter" || cp === "openai" || cp === "bedrock") return cp;
-    return "anthropic";
+    return this._isValidProvider(cp) ? cp : "anthropic";
   }
 
   /** The TTL the provider actually bills. Bedrock Converse sends the 1-hour TTL only to models AWS
@@ -5020,7 +5158,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   private _isValidProvider(p: unknown): p is ProviderName {
-    return p === "anthropic" || p === "openrouter" || p === "openai" || p === "bedrock";
+    return typeof p === "string" && Object.hasOwn(PROVIDER_DEFAULTS, p);
   }
 
   /** Mirrors GenerationPanel's `messagesApiSurface` — the only two stream paths that call
@@ -5079,20 +5217,27 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       // switcher treats the subscription as signed out until Settings > Model is opened.
       if (!this._chatGptPrimed) { this._chatGptPrimed = true; void service.refresh(); }
     }
+    if (this._usesAntigravity("gemini", settings)) {
+      const service = this._antigravityService();
+      this._post({ type: "antigravity_state", state: service.state });
+      // Asked once, and only when it is what the chat uses: it means starting Antigravity.
+      if (!this._antigravityPrimed && settings.provider === "gemini") { this._antigravityPrimed = true; void service.refresh(); }
+    }
   }
 
   private async _fetchAndSendModels(provider: ProviderName, knownKey?: string): Promise<void> {
     this._post({ type: "models_loading", provider });
-    const subscription = this._usesChatGpt(provider);
+    const plan = this._usesPlan(provider);
 
     try {
-      if (this._usesChatGpt(provider)) {
-        const models = await this._chatGptService().models();
-        if (!this._usesChatGpt(provider)) return;
+      const planModels = this._planModels(provider);
+      if (planModels) {
+        const models = await planModels;
+        if (!this._usesPlan(provider)) return;
         this._modelCache.set(provider, models);
         const settings = this._readSettings();
-        if (!settings.providerSettings.openai?.model && models[0]) {
-          settings.providerSettings.openai = { ...this._providerSettings("openai", settings), model: models[0].id };
+        if (!settings.providerSettings[provider]?.model && models[0]) {
+          settings.providerSettings[provider] = { ...this._providerSettings(provider, settings), model: models[0].id };
           this._writeSettings(settings);
           await this._sendSettingsToWebview();
         }
@@ -5116,12 +5261,12 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         return;
       }
       const models = await fetchModels(provider, apiKey);
-      if (subscription !== this._usesChatGpt(provider)) return;
+      if (plan !== this._usesPlan(provider)) return;
       this._modelCache.set(provider, models);
       this._post({ type: "models_data", provider, models, source: "api" });
     } catch (err) {
-      if (subscription !== this._usesChatGpt(provider)) return;
-      const fallback = this._usesChatGpt(provider) ? [] : getFallbackModels(provider);
+      if (plan !== this._usesPlan(provider)) return;
+      const fallback = plan ? [] : getFallbackModels(provider);
       this._post({ type: "models_data", provider, models: fallback, source: "fallback", error: err instanceof Error ? err.message : String(err) });
     }
   }

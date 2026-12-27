@@ -74,7 +74,7 @@ export function toolIconCategory(toolName: string): ToolIconCategory {
     case "context": return "page";
     case "tool_output_search": return "search";
     case "tool_search": return "search";
-    case "mcp_list_tools": case "mcp_call_tool": case "mcp_list_resources": case "mcp_read_resource": return "mcp";
+    case "mcp_list_tools": case "mcp_call_tool": case "mcp_list_resources": case "mcp_read_resource": case "antigravity_tool": return "mcp";
     case "question_card": return "question";
     // Both exist to make a question card's previews faithful, so they read as part of the same
     // family in the transcript rather than as unrelated utilities.

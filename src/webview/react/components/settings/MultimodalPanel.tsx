@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
 import type { ProviderName } from "@/lib/protocol";
 import { Field, Note, Row, Section, Segmented } from "./common";
-import { PROVIDER_TABS } from "./helpers";
+import { GOOGLE_CHAT_ONLY, PROVIDER_TABS, planFor, providerConnected } from "./helpers";
 import { ModelPickerList } from "./ModelPickerList";
 
 const TRANSCRIPTION_MODELS = [
@@ -29,7 +29,8 @@ export function MultimodalPanel() {
   // configuration that looks valid but fails only when the user sends an image.
   const visionModels = models.filter((model) => model.supportsVision);
   const loading = !!store.providerModelsLoading[provider];
-  const providerKeySet = !!store.keyStatus[provider];
+  const plan = planFor(store.settings, provider);
+  const providerKeySet = plan !== "google" && providerConnected(store, provider);
   const openAiKeySet = !!store.keyStatus.openai;
   const audioEnabled = audio.enabled !== false;
 
@@ -75,7 +76,8 @@ export function MultimodalPanel() {
           <Field label="Fallback provider">
             <Segmented options={PROVIDER_TABS} value={provider} onChange={setProvider} />
           </Field>
-          <Row label={provider === "bedrock" ? "AWS credentials" : "API key"}>
+          {plan === "google" && <Note>{GOOGLE_CHAT_ONLY}</Note>}
+          {!plan && <Row label={provider === "bedrock" ? "AWS credentials" : "API key"}>
             <div className="flex items-center gap-1.5">
               <span className={cn("mr-1 text-sm", providerKeySet ? "text-[color:var(--s-ok)]" : "text-muted-foreground")}>
                 {providerKeySet ? "Ready" : "Not set"}
@@ -84,7 +86,7 @@ export function MultimodalPanel() {
                 {providerKeySet ? "Change" : "Set"}
               </Button>
             </div>
-          </Row>
+          </Row>}
           <Field label="Vision-capable model" hint="Only models the catalog reports as vision-capable are shown.">
             <ModelPickerList
               models={visionModels}

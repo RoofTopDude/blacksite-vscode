@@ -289,10 +289,12 @@ export function buildDescription(
   args: string[],
   unrecognized = false,
   access: CommandAccess = {},
+  /** Shown as the command in place of `command` and `args`. */
+  shown?: string,
 ): string {
   const list = args.map((a) => String(a));
   const displayCommand = hasExecutablePath(command) ? String(command).trim() : normalizeCommandName(command);
-  const display = [displayCommand, ...list.map(quoteArg)].join(" ");
+  const display = shown ?? [displayCommand, ...list.map(quoteArg)].join(" ");
   const assessment = access.assessment ?? assessCommand(command, list);
   const { tier } = assessment;
   let effect = assessment.effect ?? "";
@@ -438,7 +440,9 @@ export function resolveShellConfirmation(
   });
   const { parts, tier, level } = assessment;
   const deniedList = normalizeList(policy?.deniedCommands);
-  const denied = [normalizeCommandName(command), ...parts.map((part) => part.base)].find((name) => deniedList.includes(name));
+  // The spellings name what the command goes through to get to a part: `npx`, `nohup`, a nested shell.
+  const denied = [normalizeCommandName(command), ...parts.flatMap((part) => [part.base, ...part.spellings.map(([program = ""]) => normalizeCommandName(program))])]
+    .find((name) => deniedList.includes(name));
   if (denied) {
     return {
       kind: "denied",

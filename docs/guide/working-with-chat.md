@@ -11,8 +11,9 @@ the controls in that order.
 
 The empty conversation offers **Plan a change**, **Fix an issue**, **Review code**, and
 **Trace a workflow** starter prompts. These fill the composer and select the corresponding mode;
-you can edit the prompt before sending. The composer keeps model and mode selection beside
-**Generation settings**, where temperature, thinking, and other supported controls are available.
+you can edit the prompt before sending. Below the message box you choose the model, its **effort**
+(how much it thinks before it answers), the mode, and how approvals work. **Generation settings** beside
+them holds temperature and the other controls your model has.
 
 ---
 

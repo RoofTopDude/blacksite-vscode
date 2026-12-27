@@ -212,7 +212,7 @@ const designTokens: ToolHandler = (host, { payload }) => {
 const research: ToolHandler = (host, call) => {
   const provider = host.opts.researchProvider;
   if (!provider) return runtime(host, call);
-  return provider.dispatch(operation(call), call.payload, host.signal, { toolCallId: call.tc.id, toolName: call.tc.name }, { hostedRoute: host.hostedSearchRoute() });
+  return provider.dispatch(operation(call), call.payload, host.signal, { toolCallId: call.tc.id, toolName: call.tc.name }, host.researchContext());
 };
 
 const browser: ToolHandler = (host, call) => {

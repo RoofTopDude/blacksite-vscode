@@ -3,24 +3,28 @@
 */
 import { streamBedrockConverse, type ConverseOptions } from "../bedrock-client.js";
 import type { BedrockConverseStreamEvent } from "../bedrock-types.js";
-import { normalizeForProvider } from "../history.js";
+import { dropReasoning, normalizeForProvider } from "../history.js";
 import { BEDROCK_MEDIA } from "../media.js";
-import { bedrockSupportsCacheTtl1h } from "../model-limits.js";
-import { ProviderStreamError } from "../provider-retry.js";
+import { bedrockReasoningIsUnbounded, bedrockSupportsCacheTtl1h, resolvePriorityTier, takesBedrockSampling } from "../model-limits.js";
+import { HttpError, ProviderStreamError } from "../provider-retry.js";
+import { normalizeSamplingValue } from "../sampling-parameters.js";
 import { parseClaudeVersion } from "../thinking-modes.js";
 import { toBedrockThinking } from "../thinking-plan.js";
 import type { ModelStopReason, ProviderTurnStreamEvent } from "../types.js";
 import {
   appendBedrockWorkspaceContextTail,
+  bedrockReasoningFields,
   bedrockStreamFrameError,
   isBedrockCacheValidationError,
   normalizeBedrockStopReason,
+  REDACTED_REASONING,
   toBedrockMessages,
   toBedrockTools,
   withBedrockRollingCacheBreakpoint,
   withBedrockToolsCacheBreakpoint,
 } from "../wire/bedrock.js";
 import { makeAbortError, resolveCredential, type ModelRequest, type TransportContext } from "../transport/request.js";
+import { forgetRefusedReasoning } from "./anthropic.js";
 
 export async function* streamBedrockConverseTurn(ctx: TransportContext, req: ModelRequest): AsyncGenerator<ProviderTurnStreamEvent> {
   const credentials = await resolveCredential(ctx.config.bedrock);
@@ -32,81 +36,105 @@ export async function* streamBedrockConverseTurn(ctx: TransportContext, req: Mod
   // Inject the live workspace block at the message tail, kept out of the systemPrompt field
   // so the Bedrock system/tools cache breakpoints stay stable. Critically, the block is
   // appended AFTER the rolling cache breakpoint (see appendBedrockWorkspaceContextTail).
-  const baseBedrockMessages = toBedrockMessages(normalizeForProvider(req.messages, BEDROCK_MEDIA));
-  const anchorPreviousTurn = parseClaudeVersion(req.model) !== null;
+  const wireMessages = () => toBedrockMessages(dropReasoning(normalizeForProvider(req.messages, BEDROCK_MEDIA), ctx.latches.refusedReasoning));
+  let baseBedrockMessages = wireMessages();
+  const isClaude = parseClaudeVersion(req.model) !== null;
   // The session's cache TTL used to stop at the Anthropic and Mantle paths: Converse sent bare
   // cache points, so a "1h" session (the default) quietly ran on 5-minute entries and paid to
   // rewrite the cache after any pause. Sent only where AWS lists support, and withdrawn for the
   // session on its own if Bedrock still rejects it, before caching as a whole is given up.
-  const cacheTtl = ctx.config.cacheTtl === "1h" && !ctx.latches.bedrockCacheTtlUnsupported && bedrockSupportsCacheTtl1h(req.model)
-    ? "1h" as const
-    : undefined;
-  const buildConverseOpts = (useCache: boolean, withTtl = true): ConverseOptions => {
-    const ttl = useCache && withTtl ? cacheTtl : undefined;
+  const wantsHourCache = ctx.config.cacheTtl === "1h" && bedrockSupportsCacheTtl1h(req.model);
+
+  // What the request that finally went through carried. The TTL decides what a cache write costs
+  // (2x input for an hour, 1.25x for five minutes), and only this function knows it: the session's
+  // setting still says "1h" after a fallback below.
+  let sentTtl: "1h" | undefined;
+  let serviceTier: "flex" | "priority" | undefined;
+  let reasoningFields: ConverseOptions["reasoningFields"];
+  const buildConverseOpts = (): ConverseOptions => {
+    const useCache = !ctx.latches.bedrockCacheUnsupported;
+    sentTtl = useCache && wantsHourCache && !ctx.latches.bedrockCacheTtlUnsupported ? "1h" : undefined;
+    serviceTier = ctx.latches.modelsWithoutTier.has(req.model) ? undefined : resolvePriorityTier(ctx.config.serviceTier);
+    reasoningFields = ctx.latches.modelsWithoutReasoningSetting.has(req.model) ? undefined : bedrockReasoningFields(req.model, ctx.config.reasoningEffort);
+    const unbounded = !!reasoningFields && bedrockReasoningIsUnbounded(req.model, ctx.config.reasoningEffort);
+    const samples = !unbounded && takesBedrockSampling(req.model);
     return {
       cacheEnabled: useCache,
-      cacheTtl: ttl,
+      cacheTtl: sentTtl,
       credentials,
       modelId: req.model,
       messages: appendBedrockWorkspaceContextTail(
-        useCache ? withBedrockRollingCacheBreakpoint(baseBedrockMessages, { anchorPreviousTurn, ttl }) : baseBedrockMessages,
+        useCache ? withBedrockRollingCacheBreakpoint(baseBedrockMessages, { anchorPreviousTurn: isClaude, ttl: sentTtl }) : baseBedrockMessages,
         req.contextTail,
       ),
       systemPrompt: req.system,
       stableContext: req.contextStable || undefined,
       compressedSummary: req.systemSummary || undefined,
-      maxTokens: plan.maxTokens,
-      temperature: plan.temperature,
+      maxTokens: unbounded ? null : plan.maxTokens,
+      temperature: samples ? plan.temperature : undefined,
+      // Not for Claude, whose newer models refuse a request that names both.
+      topP: samples && !isClaude ? normalizeSamplingValue("topP", ctx.config.sampling?.topP) : undefined,
       tools: useCache
-        ? withBedrockToolsCacheBreakpoint(toBedrockTools(req.tools.wire), ttl)
+        ? withBedrockToolsCacheBreakpoint(toBedrockTools(req.tools.wire), sentTtl)
         : toBedrockTools(req.tools.wire),
       thinking,
       effort: plan.effort,
+      reasoningFields,
+      serviceTier,
     };
   };
 
-  // Transient failures — including the in-band throttle/overload frames that are unique to
-  // Converse — are now retried uniformly by ProviderTurnRunner.run, which re-runs this whole
-  // generator from scratch. So the only thing left to handle here is the one case that layer
-  // cannot: the cache-breakpoint capability probe.
-  //
-  // Some model/region/quota combinations reject requests containing cachePoint blocks, and
-  // unlike the ARN context-length gap that can't be determined from the model id — so detect
-  // the rejection live. Issuing the first frame forces the request, and because nothing has
-  // been yielded to the caller yet, retrying without breakpoints is invisible. The result is
-  // remembered for the rest of the session so we don't pay a failed round-trip every turn.
-  if (ctx.signal?.aborted) throw makeAbortError();
-  let iterator: AsyncIterator<BedrockConverseStreamEvent>;
-  let firstResult: IteratorResult<BedrockConverseStreamEvent>;
-  // The TTL the request that finally went through carried on its cache points. It decides what a
-  // cache write costs (2x input for an hour, 1.25x for five minutes), and only this function
-  // knows it: the session's setting still says "1h" after either fallback below.
-  let sentTtl: "1h" | undefined = ctx.latches.bedrockCacheUnsupported ? undefined : cacheTtl;
-  try {
-    iterator = streamBedrockConverse(buildConverseOpts(!ctx.latches.bedrockCacheUnsupported), ctx.signal)[Symbol.asyncIterator]();
-    firstResult = await iterator.next();
-  } catch (err) {
-    if (ctx.latches.bedrockCacheUnsupported || !isBedrockCacheValidationError(err)) throw err;
-    let recovered = false;
-    sentTtl = undefined;
-    if (cacheTtl) {
+  /**
+   * What to leave out after a refusal, as the notice to show, or undefined when nothing here
+   * explains it. Each part is remembered for the rest of the session, so it is refused once and the
+   * retries below come to an end.
+   */
+  const recoverFrom = (err: unknown): Extract<ProviderTurnStreamEvent, { type: "notice" }> | undefined => {
+    const refused = err instanceof HttpError && err.status === 400 ? err.message : "";
+    if (serviceTier && /service[ _-]?tier|\b(?:flex|priority)\b/i.test(refused)) {
+      ctx.latches.modelsWithoutTier.add(req.model);
+      return { type: "notice", level: "warn", message: `${req.model} is not offered at the "${serviceTier}" tier. This chat runs at the standard tier.` };
+    }
+    const unread = err instanceof HttpError ? forgetRefusedReasoning(ctx, req, err.status, err.message) : undefined;
+    if (unread) {
+      baseBedrockMessages = wireMessages();
+      return { type: "notice", level: "info", message: unread };
+    }
+    if (isBedrockCacheValidationError(err) && !ctx.latches.bedrockCacheUnsupported) {
       // Try the 5-minute cache before no cache: the TTL is the newer, narrower feature, and a
       // model that takes cache points at all is far better off keeping them.
-      ctx.latches.bedrockCacheTtlUnsupported = true;
-      yield { type: "notice", level: "info", message: "This Bedrock model rejected the 1-hour cache duration. Retrying with the 5-minute cache." };
-      try {
-        iterator = streamBedrockConverse(buildConverseOpts(true, false), ctx.signal)[Symbol.asyncIterator]();
-        firstResult = await iterator.next();
-        recovered = true;
-      } catch (retryErr) {
-        if (!isBedrockCacheValidationError(retryErr)) throw retryErr;
+      if (sentTtl) {
+        ctx.latches.bedrockCacheTtlUnsupported = true;
+        return { type: "notice", level: "info", message: "This Bedrock model rejected the 1-hour cache duration. Retrying with the 5-minute cache." };
       }
-    }
-    if (!recovered) {
       ctx.latches.bedrockCacheUnsupported = true;
-      yield { type: "notice", level: "info", message: "This Bedrock model rejected prompt caching. Retrying without cache markers." };
-      iterator = streamBedrockConverse(buildConverseOpts(false), ctx.signal)[Symbol.asyncIterator]();
+      return { type: "notice", level: "info", message: "This Bedrock model rejected prompt caching. Retrying without cache markers." };
+    }
+    if (reasoningFields && /reasoning|additionalModelRequestFields/i.test(refused)) {
+      ctx.latches.modelsWithoutReasoningSetting.add(req.model);
+      return { type: "notice", level: "warn", message: `${req.model} did not accept the reasoning setting. This chat uses the model's own.` };
+    }
+    return undefined;
+  };
+
+  // Transient failures — including the in-band throttle/overload frames that are unique to
+  // Converse — are retried uniformly by ProviderTurnRunner.run, which re-runs this whole
+  // generator from scratch. What is left to handle here is what a model turns out not to take:
+  // some model/region/quota combinations reject cachePoint blocks, a tier or a setting, and that
+  // can't be determined from the model id. Issuing the first frame forces the request, and because
+  // nothing has been yielded to the caller yet, trying again without that part is invisible.
+  if (ctx.signal?.aborted) throw makeAbortError();
+  let iterator!: AsyncIterator<BedrockConverseStreamEvent>;
+  let firstResult!: IteratorResult<BedrockConverseStreamEvent>;
+  for (;;) {
+    try {
+      iterator = streamBedrockConverse(buildConverseOpts(), ctx.signal)[Symbol.asyncIterator]();
       firstResult = await iterator.next();
+      break;
+    } catch (err) {
+      const notice = recoverFrom(err);
+      if (!notice) throw err;
+      yield notice;
     }
   }
 
@@ -132,6 +160,7 @@ export async function* streamBedrockConverseTurn(ctx: TransportContext, req: Mod
   const thinkingAcc = new Map<number, { text: string; signature?: string; redacted?: string }>();
   const toolUseAcc = new Map<number, { id: string; name: string; input: string }>();
   let stopReason: ModelStopReason | undefined;
+  let servedTier: string | undefined;
   let usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cacheWrite1hTokens: number } | null = null;
 
   for await (const { eventType, data } of stream) {
@@ -168,7 +197,7 @@ export async function* streamBedrockConverseTurn(ctx: TransportContext, req: Mod
             signature: typeof rc["signature"] === "string" ? rc["signature"] : previous.signature,
             redacted: redactedDelta !== undefined ? (previous.redacted ?? "") + redactedDelta : previous.redacted,
           });
-          if (text) yield { type: "thinking_delta", text };
+          if (text && text !== REDACTED_REASONING) yield { type: "thinking_delta", text };
         } else if (delta?.["toolUse"]) {
           const toolUse = toolUseAcc.get(index);
           if (toolUse) toolUse.input += String((delta["toolUse"] as { input?: string }).input ?? "");
@@ -184,7 +213,7 @@ export async function* streamBedrockConverseTurn(ctx: TransportContext, req: Mod
         if (thinking) {
           if (thinking.redacted) {
             yield { type: "redacted_thinking_block", data: thinking.redacted };
-          } else if (thinking.text || thinking.signature) {
+          } else if (thinking.signature || (thinking.text && thinking.text !== REDACTED_REASONING)) {
             // Signature-without-text is emitted too: on Claude 4.7+ the default display is
             // "omitted", so reasoning arrives with an empty text field but still occupies a
             // structural slot the next request has to replay.
@@ -208,6 +237,8 @@ export async function* streamBedrockConverseTurn(ctx: TransportContext, req: Mod
         break;
       }
       case "metadata": {
+        const tier = ((data["metadata"] ?? data) as { serviceTier?: { type?: unknown } }).serviceTier?.type;
+        servedTier = typeof tier === "string" ? tier : serviceTier;
         type BedrockStreamUsage = {
           inputTokens?: number;
           outputTokens?: number;
@@ -258,6 +289,6 @@ export async function* streamBedrockConverseTurn(ctx: TransportContext, req: Mod
   }
   yield { type: "stop_reason", reason: stopReason };
   if (usage) {
-    yield { type: "usage_update", ...usage };
+    yield { type: "usage_update", ...usage, ...(servedTier ? { serviceTier: servedTier } : {}) };
   }
 }

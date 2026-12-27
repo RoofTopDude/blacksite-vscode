@@ -103,6 +103,8 @@ export interface RunControllerHost {
   postRunError(message: string, where?: { id?: string }): void;
   postSessionState(): void;
   modelCredential(provider: ProviderName): Promise<string | undefined>;
+  /** Why the chat's current provider cannot carry out a plan run, if it cannot. */
+  unavailable(): string | undefined;
   ensureSession(): Promise<AgentSession | null>;
   startSession(apiKey: string): Promise<AgentSession>;
   restoreSession(session: AgentSession, messages: SessionRestoreState["messages"], state?: PersistedSessionState, sessionId?: string): void;
@@ -342,6 +344,8 @@ export class PlanRunController {
     options: { origin: PlanRunTurnOrigin; userText: string; label: string },
   ): Promise<void> {
     try {
+      const unavailable = this._host.unavailable();
+      if (unavailable) throw new Error(unavailable);
       const run = this.service?.current;
       if (options.origin === "resume" && run && !(await this._restoreSession(run.sessionId, run.model))) {
         this.service?.pause();
@@ -600,6 +604,11 @@ export class PlanRunController {
   async start(planId: string, charter: unknown, isolation?: PlanRunIsolation): Promise<void> {
     const runs = this.service;
     if (!runs) return;
+    const unavailable = this._host.unavailable();
+    if (unavailable) {
+      this._host.post({ type: "plan_run_notice", level: "error", message: unavailable });
+      return;
+    }
     const record = charter && typeof charter === "object" && !Array.isArray(charter) ? charter as Record<string, unknown> : {};
     if (record.isolated === true && !isolation) {
       await this._startIsolated(planId, record);

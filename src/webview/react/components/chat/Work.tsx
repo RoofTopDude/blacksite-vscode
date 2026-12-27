@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { countLabel, formatDuration, toolStateText, type ToolChange, type ToolFileChange } from "@/lib/format";
 import { tokenizeJson, type JsonToken } from "@/lib/json-highlight";
 import { formatDetailValue } from "@/lib/tool-presentation";
-import { approvalRuleOf, isTerminalTool, toolCallLiveElapsedMs, toolDiffFor, toolStateClass, type ThinkingSegment, type ToolCall } from "@/lib/chat-model";
+import { approvalRuleOf, isTerminalTool, toolCallLiveElapsedMs, toolDiffFor, toolStateClass, type SearchFound, type ThinkingSegment, type ToolCall } from "@/lib/chat-model";
 import { callPhrase, callsIn, describeWork, thoughtOpening, type WorkStep } from "@/lib/activity";
 import { useBrowserGates } from "@/lib/research-store";
 import { actions, useStoreSelector } from "@/lib/store";
@@ -164,6 +164,20 @@ function PendingApproval({ call }: { call: ToolCall }) {
   );
 }
 
+/** A search's results as links, each with the passage the model was given when there is one. */
+function SearchResults({ found }: { found: SearchFound }) {
+  return (
+    <ul className="search-results">
+      {found.sources.map((source) => (
+        <li key={source.url}>
+          <a href={source.url} title={source.url}>{source.title || source.url}</a>
+          {source.snippet && <p className="line-clamp-2 text-xs text-muted-foreground">{source.snippet}</p>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function CallDetail({ call, elapsedMs, live }: { call: ToolCall; elapsedMs: number | null; live: boolean }) {
   const state = toolStateClass(call);
   const waiting = call.approvalState === "pending";
@@ -189,8 +203,9 @@ function CallDetail({ call, elapsedMs, live }: { call: ToolCall; elapsedMs: numb
           <img src={call.mediaDataUrl} alt={call.mediaLabel || call.label} className="max-h-44 max-w-full rounded-md border border-border object-contain" />
         </button>
       )}
+      {!!call.search?.sources.length && <SearchResults found={call.search} />}
       {shown && <TerminalPane output={call.output} input={call.input} elapsedMs={elapsedMs} live={live} />}
-      {shown || call.change
+      {shown || call.change || call.search?.sources.length
         ? <details className="tool-raw"><summary>Raw input and result</summary><div className="flex flex-col gap-2.5 pt-2">{raw}</div></details>
         : raw}
     </div>

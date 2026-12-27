@@ -35,6 +35,9 @@ describe("protected paths", () => {
     expect(runtimeEditTargets("file_write", { path: "a.ts" })).toEqual(["a.ts"]);
     expect(runtimeEditTargets("file_copy", { source: "a", destination: "b" })).toEqual(["b"]);
     expect(runtimeEditTargets("file_move", { source: "a", destination: "b" })).toEqual(["a", "b"]);
+    // Asked for by an external agent, which edits files itself.
+    expect(runtimeEditTargets("file_edit", { path: "a.ts" })).toEqual(["a.ts"]);
+    expect(runtimeEditTargets("file_edit_batch", { edits: [{ path: "a.ts" }, { path: ".vscode/tasks.json" }, {}] })).toEqual(["a.ts", ".vscode/tasks.json"]);
     expect(runtimeEditTargets("shell_run", { command: "x" })).toEqual([]);
   });
 });

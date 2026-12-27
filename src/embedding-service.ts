@@ -1,11 +1,13 @@
 import type { BedrockCredentials } from "@blacksite-agent/llm";
 import { invokeBedrockEmbedding } from "./bedrock-embedding.js";
-import { defaultEmbeddingForProvider, voyageSupportsOutputDimension, type EmbeddingModelSpec } from "./embedding-models.js";
+import { buildGeminiEmbeddingBody, defaultEmbeddingForProvider, voyageSupportsOutputDimension, type EmbeddingModelSpec, type EmbeddingPurpose } from "./embedding-models.js";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 // Local alias to avoid circular import with agent-session.ts
-type EmbedProvider = "anthropic" | "openrouter" | "openai" | "bedrock" | "voyage";
+type EmbedProvider = "anthropic" | "openrouter" | "openai" | "bedrock" | "gemini" | "voyage";
+/** Chat providers that have no embeddings. They use an OpenAI or OpenRouter key instead. */
+const WITHOUT_EMBEDDINGS: ReadonlySet<string> = new Set(["anthropic"]);
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 
@@ -55,9 +57,8 @@ export class EmbeddingService {
     spec?: Partial<EmbeddingModelSpec>,
     private readonly getBedrockConfig?: () => Promise<BedrockCredentials | undefined>,
   ) {
-    // Defaults are provider-aware: Bedrock seeds Titan, everyone else seeds OpenAI.
-    // anthropic has no embeddings endpoint and falls back to an openai/openrouter key.
-    const def = defaultEmbeddingForProvider(provider === "anthropic" ? "openai" : provider);
+    // Defaults are provider-aware; a provider without embeddings gets OpenAI's.
+    const def = defaultEmbeddingForProvider(WITHOUT_EMBEDDINGS.has(provider) ? "openai" : provider);
     this.model = spec?.model?.trim() || def.model;
     this.dims  = spec?.dims && spec.dims > 0 ? spec.dims : def.dims;
   }
@@ -68,14 +69,14 @@ export class EmbeddingService {
   /** The output dimensionality this service produces (API path). */
   get dimensions(): number { return this.dims; }
 
-  async embed(text: string): Promise<number[]> {
-    const key = cacheKey(text);
+  async embed(text: string, purpose?: EmbeddingPurpose): Promise<number[]> {
+    const key = `${purpose ?? ""}:${cacheKey(text)}`;
     const cached = this.cache.get(key);
     if (cached) return cached;
 
     let vec: number[];
     try {
-      vec = await this._apiEmbed(text);
+      vec = await this._apiEmbed(text, purpose);
     } catch {
       vec = sparseEmbed(text);
     }
@@ -94,15 +95,31 @@ export class EmbeddingService {
 
   get isApiAvailable(): boolean {
     // Optimistic — real check happens at embed time
-    return this.provider !== "anthropic";
+    return !WITHOUT_EMBEDDINGS.has(this.provider);
   }
 
-  private async _apiEmbed(text: string): Promise<number[]> {
+  private async _apiEmbed(text: string, purpose?: EmbeddingPurpose): Promise<number[]> {
     // Bedrock uses SigV4-signed InvokeModel with AWS credentials, not a bearer key.
     if (this.provider === "bedrock") {
       const creds = await this.getBedrockConfig?.();
       if (!creds) throw new Error("no Bedrock credentials available");
       return invokeBedrockEmbedding(creds, this.model, text, this.dims);
+    }
+
+    // The key goes in a header and never in the address, which proxies and logs keep.
+    if (this.provider === "gemini") {
+      const apiKey = await this.getKey("gemini");
+      if (!apiKey) throw new Error("no Gemini API key available");
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:embedContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": apiKey, "content-type": "application/json" },
+        body: JSON.stringify(buildGeminiEmbeddingBody(this.model, text, this.dims, purpose)),
+      });
+      if (!res.ok) throw new Error(`embedding ${res.status}: ${(await res.text().catch(() => "")).slice(0, 120)}`);
+      const data = await res.json() as { embedding?: { values?: number[] } };
+      const emb = data.embedding?.values;
+      if (!emb?.length) throw new Error("empty embedding response");
+      return emb;
     }
 
     // Voyage AI — Anthropic's recommended embeddings partner. Distinct wire shape from the
@@ -139,7 +156,7 @@ export class EmbeddingService {
       apiKey = await this.getKey("openrouter");
       url = "https://openrouter.ai/api/v1/embeddings";
     } else {
-      // Anthropic doesn't have an embedding endpoint — try openai key first, then openrouter
+      // One of WITHOUT_EMBEDDINGS — try openai key first, then openrouter
       const openaiKey = await this.getKey("openai");
       const openrouterKey = await this.getKey("openrouter");
       if (openaiKey) {

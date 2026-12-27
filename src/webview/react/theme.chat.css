@@ -232,6 +232,15 @@
   .turn-changes { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 6px; }
   .turn-changes .footprint-file { margin-inline: -6px; width: calc(100% + 12px); }
 
+  .turn-sources { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; color: var(--muted-foreground); font-size: var(--text-xs); }
+  .turn-sources a { color: color-mix(in srgb, var(--primary) 58%, var(--foreground)); max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .turn-sources a:hover { color: var(--foreground); text-decoration: underline; }
+  /* The chips bring their own styles, which must not reach past this box. */
+  .search-suggestions { contain: layout paint; max-width: 100%; overflow-x: auto; }
+  .search-results { display: flex; flex-direction: column; gap: 6px; font-size: var(--text-sm); }
+  .search-results a { color: color-mix(in srgb, var(--primary) 58%, var(--foreground)); overflow-wrap: anywhere; }
+  .search-results a:hover { color: var(--foreground); text-decoration: underline; }
+
   .lane-mark { width: 7px; height: 7px; flex: none; border-radius: 2px; background: var(--lane-color); }
   .lane-body { border-left-color: color-mix(in srgb, var(--lane-color) 45%, transparent); }
   .thought { color: var(--muted-foreground); }
@@ -347,7 +356,10 @@
     outline: none;
   }
   .composer-input::placeholder { color: color-mix(in srgb, var(--muted-foreground) 80%, transparent); }
-  .composer-controls { container-type: inline-size; display: flex; min-width: 0; align-items: center; gap: 2px; padding: 3px 5px 5px; }
+  .composer-controls { container-type: inline-size; display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px 5px 5px; }
+  /* As wide as its name, giving way before the row wraps. */
+  .composer-model { position: relative; min-width: 48px; max-width: max-content; flex: 1 1 0; }
+  .composer-break { display: none; width: 100%; }
   .composer-choice, .composer-controls .bls-select-trigger {
     display: flex;
     max-width: 100%;
@@ -392,10 +404,17 @@
 /* Bypass is the one choice that has to be noticed while it is on. */
 .composer-controls .bls-select.is-bypassed .bls-select-trigger, .composer-controls .bls-select.is-bypassed .bls-select-trigger:hover:not(:disabled) { color: var(--s-warn); }
 .composer-controls .bls-select-option { font-size: var(--text-sm); }
-/* In a narrow side bar the words go first to the model, then to the two modes. */
-@container (max-width: 320px) {
+/* As the side bar narrows, a choice loses its name, then its arrow. Below that the model and its
+   effort take a line of their own, so each choice can still be read. */
+@container (max-width: 480px) {
+  .composer-controls .bls-select-prefix { display: none; }
+}
+@container (max-width: 400px) {
   .composer-controls .bls-select-trigger, .composer-choice { padding-inline: 4px; }
   .composer-controls .bls-select-trigger > svg, .composer-choice > svg { display: none; }
+}
+@container (max-width: 340px) {
+  .composer-break { display: block; }
 }
 
 /* ── Welcome ───────────────────────────────────────────────────────────── */

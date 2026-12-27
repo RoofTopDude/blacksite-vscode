@@ -10,6 +10,7 @@ import type { ProgressThresholds } from "../orchestration/progress-monitor.js";
 import type { HookProvider } from "../hooks.js";
 import type { AgentMessage, BedrockCredentials, CacheTtl, HostedSearchPolicy, HostedSearchRoute, MediaBlock, MediaSupport, ModelPricing, ModelTransport, OpenAIReasoningEffort, OpenAIServiceTier, OpenRouterProviderPreferences, ProviderActivityEvent, ProviderName, RetryPolicy, SamplingKey, SubscriptionStream, ThinkingConfig } from "@blacksite-agent/llm";
 import type { LocalRuntime, McpServer } from "@blacksite/local-runtime";
+import type { ResearchContext } from "../browser/approval-types.js";
 import type { QCardQuestion, QuestionAnswer } from "../shared/questions.js";
 import type { PreviewProblem } from "../question-previews.js";
 import type { UiPreferenceRecord } from "./question-card.js";
@@ -38,6 +39,7 @@ import type { ReceiptSummary } from "../orchestration/work-receipt.js";
 import type { WorkContract } from "../orchestration/work-contract.js";
 import type { McpTypedTool } from "../mcp-tool-catalog.js";
 import type { ProviderTurnSession } from "../agent-loop-contract.js";
+import type { ExternalAgent } from "../external-agent/external-agent.js";
 
 // ── Provider config ────────────────────────────────────────────────────────────
 
@@ -60,7 +62,7 @@ export type BaseAgentEvent =
    *  `provider` and `model` name the session that made the call. Cost is priced from them, not
    *  from settings, because a delegated lane can run on a different provider or model than the
    *  one configured, and the settings can change while a call is in flight. */
-  | { type: "usage_update"; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cacheWrite1hTokens?: number; webSearchRequests?: number; serviceTier?: string; provider?: ProviderName; model?: string }
+  | { type: "usage_update"; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; cacheWrite1hTokens?: number; webSearchRequests?: number; costUsd?: number; serviceTier?: string; provider?: ProviderName; model?: string }
   /** Beta, opt-in (`AgentSessionOptions.pauMetricsEnabled`). Read-only context-utilization
    *  measurement for the turn that just produced `usage_update` — see pau-metrics.ts. Absent
    *  entirely when the flag is off; never affects what was already sent to the provider. */
@@ -75,7 +77,11 @@ export type BaseAgentEvent =
   /** `diffs` lists the files this call actually changed, each reopenable as a real diff from
    *  the transcript row. Present only when an editDiffJournal is wired and the call left bytes
    *  behind — absent is the normal state for every read-only tool. */
-  | { type: "tool_call_result"; toolCallId: string; toolName: string; ok: boolean; summary: string; result: unknown; elapsedMs: number; diffs?: ToolDiffSummary[] }
+  | {
+      type: "tool_call_result"; toolCallId: string; toolName: string; ok: boolean; summary: string; result: unknown; elapsedMs: number; diffs?: ToolDiffSummary[];
+      /** What it changed that no diff was kept of, so a rewind has to say it stays. */
+      untracked?: string;
+    }
   | ({ type: "approval_pending"; toolCallId: string; description: string; tier: string; unrecognizedCommand?: boolean } & ApprovalChoices)
   | { type: "approval_result"; toolCallId: string; granted: boolean; decision: ApprovalDecision; deferred?: boolean }
   /** The approval mode's decision on a gated call, before (or instead of) asking the user. "allowed"
@@ -359,6 +365,9 @@ export interface AgentSessionOptions {
   hookProvider?: HookProvider;
   /** Subscription-backed model calls; credentials never enter the API transports. */
   subscriptionStream?: SubscriptionStream;
+  /** Set: messages go to this agent, which runs its own loop with its own tools. The session shows
+   *  its work, gates what it asks permission for, and keeps the history. */
+  externalAgent?: ExternalAgent;
   apiKey: string;
   model: string;
   systemPrompt: string;
@@ -425,9 +434,9 @@ export interface AgentSessionOptions {
    */
   reasoningEffort?: OpenAIReasoningEffort;
   /**
-   * OpenAI processing tier (direct OpenAI provider only). "flex" runs supported flagship
-   * models at reduced rates with queued, capacity-dependent latency — the session
-   * automatically retries once at the standard tier if flex capacity is unavailable.
+   * Processing tier, on the routes that have one (see `serviceTiersFor`). "flex" runs at reduced
+   * rates with queued, capacity-dependent latency — the request falls back to the standard tier if
+   * there is no flex capacity.
    */
   serviceTier?: OpenAIServiceTier;
   /**
@@ -439,6 +448,10 @@ export interface AgentSessionOptions {
    * reasoning. See {@link isOpenAIReasoningModel}.
    */
   useResponsesApi?: boolean;
+  /** OpenAI's Pro mode, on the models that have it. */
+  reasoningMode?: "standard" | "pro";
+  /** Reasoning depths the provider's catalog lists for the model, where it lists them. */
+  modelReasoningEfforts?: string[];
   /** Tool names to suppress — these are not passed to the model. */
   disabledTools?: string[];
   /**
@@ -478,9 +491,11 @@ export interface AgentSessionOptions {
    *  runs, so an approval it raises is shown as that call's own gate in the transcript.
    *  `context` carries facts only the session knows (which provider route is running). */
   researchProvider?: {
-    dispatch(action: string, payload: Record<string, unknown>, signal?: AbortSignal, anchor?: { toolCallId: string; toolName: string }, context?: { hostedRoute?: HostedSearchRoute }): Promise<unknown>;
+    dispatch(action: string, payload: Record<string, unknown>, signal?: AbortSignal, anchor?: { toolCallId: string; toolName: string }, context?: ResearchContext): Promise<unknown>;
     /** The model provider's own web search, when it is on for this chat. */
-    hostedSearch?(): HostedSearchPolicy | undefined;
+    hostedSearch?(route: HostedSearchRoute): HostedSearchPolicy | undefined;
+    /** Whether searches go to Brave, whose queries stay out of the transcript. */
+    searchesWithBrave?(): boolean;
   };
   /** Retained execution-run coordinator backing the sequence_* tool family. */
   sequenceProvider?: SequenceToolProvider;

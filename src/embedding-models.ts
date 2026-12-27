@@ -3,7 +3,11 @@
    BOTH the extension host (embedding-service, bedrock-client) and the webview
    settings panel without dragging Node built-ins into the browser bundle. */
 
-export type EmbeddingProviderId = "openai" | "openrouter" | "bedrock" | "voyage";
+export type EmbeddingProviderId = "openai" | "openrouter" | "gemini" | "bedrock" | "voyage";
+
+/** What a text is embedded for. Some models place a question and its answer closer together when
+ *  they are told which one they are reading. */
+export type EmbeddingPurpose = "query" | "document";
 
 /** A concrete embedding model + the output dimensionality requested from it. */
 export interface EmbeddingModelSpec {
@@ -24,6 +28,14 @@ const OPENAI_MODELS: ReadonlyArray<EmbeddingModelSpec & { label: string }> = [
   { model: "text-embedding-3-small", dims: 1536, label: "3-small (1536d) — full quality" },
   { model: "text-embedding-3-large", dims: 1024, label: "3-large (1024d) — higher quality" },
   { model: "text-embedding-3-large", dims: 3072, label: "3-large (3072d) — max quality" },
+];
+
+/** Google's embedding model. Its older one is left out: it needs its shorter vectors rescaled, and
+ *  the two cannot be compared with each other. */
+const GEMINI_MODELS: ReadonlyArray<EmbeddingModelSpec & { label: string }> = [
+  { model: "gemini-embedding-2", dims: 768,  label: "Gemini Embedding 2 (768d) — default" },
+  { model: "gemini-embedding-2", dims: 1536, label: "Gemini Embedding 2 (1536d) — higher quality" },
+  { model: "gemini-embedding-2", dims: 3072, label: "Gemini Embedding 2 (3072d) — max quality" },
 ];
 
 /** Amazon Bedrock embedding models (Titan Text + Cohere Embed). */
@@ -50,17 +62,20 @@ const VOYAGE_MODELS: ReadonlyArray<EmbeddingModelSpec & { label: string }> = [
 export const EMBEDDING_MODELS: Record<EmbeddingProviderId, ReadonlyArray<EmbeddingModelOption>> = {
   openai:     OPENAI_MODELS.map((m) => ({ ...m, provider: "openai" as const })),
   openrouter: OPENAI_MODELS.map((m) => ({ ...m, provider: "openrouter" as const })),
+  gemini:     GEMINI_MODELS.map((m) => ({ ...m, provider: "gemini" as const })),
   bedrock:    BEDROCK_MODELS.map((m) => ({ ...m, provider: "bedrock" as const })),
   voyage:     VOYAGE_MODELS.map((m) => ({ ...m, provider: "voyage" as const })),
 };
 
 export const DEFAULT_EMBEDDING_SPEC: EmbeddingModelSpec = { model: "text-embedding-3-small", dims: 512 };
 const BEDROCK_DEFAULT_SPEC: EmbeddingModelSpec = { model: "amazon.titan-embed-text-v2:0", dims: 512 };
+const GEMINI_DEFAULT_SPEC: EmbeddingModelSpec = { model: "gemini-embedding-2", dims: 768 };
 const VOYAGE_DEFAULT_SPEC: EmbeddingModelSpec = { model: "voyage-3.5", dims: 1024 };
 
 /** Models offered for a given provider. Unknown/anthropic providers fall back to OpenAI. */
 export function embeddingModelsForProvider(provider: string): ReadonlyArray<EmbeddingModelOption> {
   if (provider === "bedrock") return EMBEDDING_MODELS.bedrock;
+  if (provider === "gemini") return EMBEDDING_MODELS.gemini;
   if (provider === "openrouter") return EMBEDDING_MODELS.openrouter;
   if (provider === "voyage") return EMBEDDING_MODELS.voyage;
   return EMBEDDING_MODELS.openai;
@@ -69,8 +84,16 @@ export function embeddingModelsForProvider(provider: string): ReadonlyArray<Embe
 /** The default model+dims to seed when a provider is first selected. */
 export function defaultEmbeddingForProvider(provider: string): EmbeddingModelSpec {
   if (provider === "bedrock") return { ...BEDROCK_DEFAULT_SPEC };
+  if (provider === "gemini") return { ...GEMINI_DEFAULT_SPEC };
   if (provider === "voyage") return { ...VOYAGE_DEFAULT_SPEC };
   return { ...DEFAULT_EMBEDDING_SPEC };
+}
+
+/** The body of a Gemini embedding request. This model takes its instruction as part of the text. */
+export function buildGeminiEmbeddingBody(modelId: string, text: string, dims: number, purpose?: EmbeddingPurpose): Record<string, unknown> {
+  const input = text.slice(0, 8_000);
+  const framed = purpose === "query" ? `task: search result | query: ${input}` : purpose === "document" ? `title: none | text: ${input}` : input;
+  return { model: `models/${modelId}`, content: { parts: [{ text: framed }] }, output_dimensionality: dims };
 }
 
 /** True for a Voyage model that accepts `output_dimension` on the request — the rest have a

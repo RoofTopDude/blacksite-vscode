@@ -408,6 +408,8 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
     }
     case "file_write":
       return { label: shortPath(result?.path, 48) || "File written", preview: joinParts([formatBytes(result?.bytesWritten), diagSuffix(result)]), state: "ok", ...none };
+    case "antigravity_tool":
+      return { label: shortText(result?.title, 60) || toolDisplayName(toolName), preview: shortText(result?.content || "", 90), state: "ok", ...none };
     case "file_edit":
       return { label: shortPath(result?.path, 48) || "File edited", preview: joinParts([result?.replacements != null ? countLabel(result.replacements, "replacement") : "Applied", gutterSuffix(result), diagSuffix(result)]), state: "ok", ...none };
     case "file_edit_batch": {
@@ -720,6 +722,8 @@ export function toolInputPreview(toolName: string, input: any): string {
     return joinParts([hostLabel(data.instanceUrl || ""), readStr(data.objectType || data.id || ""), shortText(data.soql || "", 60)]);
   }
   switch (toolName) {
+    case "antigravity_tool":
+      return shortText(data.title, 90);
     case "shell_run":
     case "process_start":
       return joinParts([readStr(data.command), Array.isArray(data.args) ? shortText(data.args.slice(0, 3).join(" "), 60) : "", shortPath(data.cwd, 36)]);

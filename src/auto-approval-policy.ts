@@ -35,7 +35,10 @@ export function runtimeEditTargets(toolName: string, input: Record<string, unkno
     case "file_write":
     case "file_delete":
     case "file_mkdir":
+    case "file_edit": // asked for by an external agent; Blacksite's own is gated where it is applied
       return text(input["path"]);
+    case "file_edit_batch":
+      return Array.isArray(input["edits"]) ? input["edits"].flatMap((edit: { path?: unknown } | undefined) => text(edit?.path)) : [];
     case "file_copy":
       return text(input["destination"]);
     case "file_move":

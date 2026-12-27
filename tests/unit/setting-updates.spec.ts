@@ -20,6 +20,12 @@ describe("provider setting updates", () => {
     expect(apply("set_reasoning_effort", { effort: "high" }, true)).toEqual({ subscriptionReasoningEffort: "high" });
   });
 
+  it("stores a tier and Pro mode as chosen", () => {
+    expect(apply("set_service_tier", { tier: "ultrafast" })).toEqual({ serviceTier: "ultrafast" });
+    expect(apply("set_reasoning_mode", { mode: "pro" })).toEqual({ reasoningMode: "pro" });
+    expect(apply("set_reasoning_mode", { mode: "anything" })).toEqual({ reasoningMode: "standard" });
+  });
+
   it("clears a sampling control on null, which is not the same as a neutral value", () => {
     const change = apply("set_sampling", { key: "topP", value: null }) as { sampling: Record<string, unknown> };
     expect("topP" in change.sampling).toBe(false);

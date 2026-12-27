@@ -6,8 +6,9 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { actions, useStore } from "@/lib/store";
 import { Field, Note, Row, Section, Segmented } from "./common";
-import { PROVIDER_TABS, currentProviderSettings } from "./helpers";
+import { PROVIDER_TABS, currentProviderSettings, planFor, providerConnected } from "./helpers";
 import { ModelPickerList } from "./ModelPickerList";
+import { AntigravityAccount } from "./AntigravityAccount";
 import { ChatGptAccount } from "./ChatGptAccount";
 
 /** Comma-separated draft text <-> the trimmed, non-empty string array the setting stores. */
@@ -20,6 +21,7 @@ const DEFAULT_ENDPOINTS: Record<string, string> = {
   anthropic: "https://api.anthropic.com/v1/messages",
   openai: "https://api.openai.com/v1/chat/completions",
   openrouter: "https://openrouter.ai/api/v1/chat/completions",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/interactions",
 };
 
 export function ModelPanel() {
@@ -36,15 +38,15 @@ export function ModelPanel() {
   // Keep the local draft in step when the provider tab changes (each provider has its own override).
   useEffect(() => { setBaseUrl(currentProviderSettings(settings).baseUrl ?? ""); }, [provider]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const subscription = provider === "openai" && ps.authMode === "chatgpt";
-  const keySet = subscription ? store.chatgpt.status === "connected" : !!store.keyStatus[provider];
+  const plan = planFor(settings, provider);
+  const keySet = providerConnected(store, provider);
 
   // The list is live data — refresh it whenever this panel opens or the provider
   // changes, so the user is never picking from a stale catalog. TTL-guarded in the
   // store; the cached list stays rendered while the refresh runs.
   useEffect(() => {
     if (keySet) actions.refreshModels(provider);
-  }, [provider, keySet, subscription]);
+  }, [provider, keySet, plan]);
 
   const isBedrock = provider === "bedrock";
   const bedrockApi = settings.bedrockApi ?? "converse";
@@ -52,8 +54,10 @@ export function ModelPanel() {
   const keyHint = keySet
     ? undefined
     : isBedrock
-      ? "Set your AWS region + access/secret keys, or leave this unset if you already have AWS credentials configured elsewhere (AWS_* environment variables, or a profile in ~/.aws/credentials) — Blacksite picks those up automatically."
-      : `Set your ${provider} key to start chatting and fetch live models.`;
+      ? "Set an AWS access key or a Bedrock API key. If AWS is already set up on this computer (AWS_* environment variables, or a profile in ~/.aws/credentials), leave this unset and Blacksite uses that. Web search needs an access key."
+      : provider === "gemini"
+        ? "Create a key in Google AI Studio (aistudio.google.com/apikey) and set it here. Google may use what you send on its free tier to improve its products."
+        : `Set your ${provider} key to start chatting and fetch live models.`;
 
   return (
     <Section>
@@ -72,10 +76,14 @@ export function ModelPanel() {
       )}
 
       {provider === "openai" && <Field label="Authentication">
-        <Segmented options={[{ id: "apiKey", label: "API key" }, { id: "chatgpt", label: "ChatGPT subscription" }]} value={ps.authMode ?? "apiKey"} onChange={actions.setOpenAIAuthMode} />
+        <Segmented options={[{ id: "apiKey", label: "API key" }, { id: "chatgpt", label: "ChatGPT subscription" }]} value={plan === "chatgpt" ? "chatgpt" : "apiKey"} onChange={actions.setOpenAIAuthMode} />
       </Field>}
 
-      {subscription ? <ChatGptAccount /> : <Field label={keyLabel} hint={keyHint}>
+      {provider === "gemini" && <Field label="Authentication">
+        <Segmented options={[{ id: "apiKey", label: "API key" }, { id: "google", label: "Google account" }]} value={plan === "google" ? "google" : "apiKey"} onChange={actions.setGeminiAuthMode} />
+      </Field>}
+
+      {plan === "chatgpt" ? <ChatGptAccount /> : plan === "google" ? <AntigravityAccount /> : <Field label={keyLabel} hint={keyHint}>
         <div className="flex items-center gap-2">
           <span className={cn("mr-1 text-sm", keySet ? "text-[color:var(--s-ok)]" : "text-muted-foreground")}>
             {keySet ? (isBedrock ? "Credentials set" : "Key set") : (isBedrock ? "No credentials" : "No key")}
@@ -100,7 +108,7 @@ export function ModelPanel() {
         />
       </Field>
 
-      {!isBedrock && !subscription && (
+      {!isBedrock && !plan && (
         <Field
           label="Endpoint"
           hint="Optional full URL override for the chat endpoint — an Azure OpenAI deployment, a corporate proxy, or a local OpenAI-compatible server (Ollama, LM Studio, vLLM). Blank uses the provider's official endpoint. Model listing still uses the official catalog; with an unreachable catalog the built-in model list applies."
@@ -184,11 +192,14 @@ export function ModelPanel() {
               <div className="flex flex-col gap-1">
                 <label className="text-xs text-muted-foreground">Data collection</label>
                 <Segmented
-                  options={[{ id: "unset", label: "Default" }, { id: "allow", label: "Allow" }, { id: "deny", label: "Deny (ZDR)" }]}
+                  options={[{ id: "unset", label: "Default" }, { id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }]}
                   value={orCfg.dataCollection ?? "unset"}
                   onChange={(id) => actions.setOpenRouterConfig({ dataCollection: id === "unset" ? undefined : id })}
                 />
               </div>
+              <Row label="Zero data retention only">
+                <Switch checked={!!orCfg.zdr} onCheckedChange={(c) => actions.setOpenRouterConfig({ zdr: c })} />
+              </Row>
               <div className="flex flex-col gap-1">
                 <label className="text-xs text-muted-foreground">Sort</label>
                 <Segmented

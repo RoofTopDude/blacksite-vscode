@@ -15,6 +15,7 @@ import { ResearchHost } from "../../src/browser/research-host.js";
 import { stripMediaForPersistence } from "../../src/agent-session.js";
 import type { BrowserGateEvent } from "../../src/browser/research-host.js";
 import type { ResearchUiState } from "../../src/browser/approval-types.js";
+import type { HostedSearchRoute } from "@blacksite-agent/llm";
 
 function setup(bypass?: () => boolean) {
   environment.config.clear();
@@ -36,7 +37,7 @@ const anchored = (over: Record<string, unknown> = {}) => ({
 });
 describe("with permissions bypassed", () => {
   const typed = { kind: "input" as const, operation: "fill", origin: "https://example.com", url: "https://example.com/f", title: "Form", document: "doc", purpose: "Fill", fields: [{ target: "q", label: "query", type: "text", mode: "replace" as const, value: "x" }] };
-  const route = { label: "Claude" } as never;
+  const route: HostedSearchRoute = { provider: "anthropic", label: "Claude", filters: "allow-and-deny" };
 
   it("asks for nothing, and leaves nothing approved once it is off", async () => {
     let on = true;
@@ -72,11 +73,11 @@ describe("with permissions bypassed", () => {
     const { host, state } = setup(() => on);
     try {
       expect(await host.dispatch("search", { query: "q" }, undefined, undefined, { hostedRoute: route })).toMatchObject({ ok: true, enabled: "Claude" });
-      expect(host.hostedSearch()).toBeDefined();
-      expect(state().hostedSession).toBe(true);
+      expect(host.hostedSearch(route)).toBeDefined();
+      expect(state().hostedSession).toEqual(["anthropic"]);
       expect(environment.config.has("research.searchProvider")).toBe(false);
       on = false;
-      expect(host.hostedSearch()).toBeUndefined();
+      expect(host.hostedSearch(route)).toBeUndefined();
     } finally { host.dispose(); }
   });
 
@@ -85,11 +86,11 @@ describe("with permissions bypassed", () => {
     const { host } = setup(() => on);
     try {
       await host.handle({ type: "research_save", policy: { allowedDomains: [], deniedDomains: ["blocked.org"], unknownDomainPolicy: "ask", searchProvider: "hosted", searchScope: "approved" } });
-      expect(host.hostedSearch()).toBeUndefined();
+      expect(host.hostedSearch(route)).toBeUndefined();
       on = true;
-      expect(host.hostedSearch()).toEqual({ scope: "any", allowedDomains: [], deniedDomains: ["blocked.org"] });
+      expect(host.hostedSearch(route)).toEqual({ scope: "any", allowedDomains: [], deniedDomains: ["blocked.org"] });
       await host.handle({ type: "research_save", policy: { allowedDomains: [], deniedDomains: [], unknownDomainPolicy: "deny", searchProvider: "hosted", searchScope: "approved" } });
-      expect(host.hostedSearch()).toBeUndefined();
+      expect(host.hostedSearch(route)).toBeUndefined();
     } finally { host.dispose(); }
   });
 

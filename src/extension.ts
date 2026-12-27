@@ -1261,6 +1261,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
           { label: "anthropic", value: "anthropic" },
           { label: "openrouter", value: "openrouter" },
           { label: "openai", value: "openai" },
+          { label: "gemini", value: "gemini", description: "Google Gemini API key" },
           { label: "bedrock", value: "bedrock", description: "AWS region + access/secret keys" },
           { label: "github", value: "github" },
           { label: "gitlab", value: "gitlab" },

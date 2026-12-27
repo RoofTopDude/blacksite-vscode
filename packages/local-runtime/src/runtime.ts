@@ -10,8 +10,8 @@ import { handleGitOp } from "./git.js";
 import { listMcpTools, callMcpTool, listMcpResources, readMcpResource } from "./mcp-client.js";
 import { isToolAllowed, unknownToolError } from "./mcp-protocol.js";
 import {
-  inspectCommand, resolveCommandForSpawn, resolveShellConfirmation, validateArgs,
-  type CommandAccess, type CommandPolicy,
+  buildDescription, inspectCommand, resolveCommandForSpawn, resolveShellConfirmation, validateArgs,
+  type CommandAccess, type CommandPolicy, type ShellConfirmationOutcome,
 } from "./security.js";
 import { computeToolchainRoots, type ToolchainRoots } from "./toolchain-roots.js";
 import { runTests, detectFramework } from "./test-harness.js";
@@ -19,6 +19,7 @@ import { handleWorktreeOp } from "./subagent-runner.js";
 import { SearchHost } from "./search-host.js";
 import { handleGithub, handleGitlab, handleJira, handleConfluence, handleSalesforce } from "./service-tools.js";
 import { PROJECT_ROUTINE_RULE } from "./command-effects.js";
+import { normalizeCommandName } from "./command-name.js";
 import type { ConfirmationRequired, McpServer, ShellPayload } from "./types.js";
 import { isWithinWorkspace, normalizeWorkspaceRoot, resolveWorkspacePath } from "./path-policy.js";
 
@@ -34,6 +35,17 @@ function describeMcpTarget(server: McpServer, action: string): string {
     return `Connect to the configured MCP server at ${origin} and ${action}`;
   }
   return `Launch the configured local MCP process \`${server.url}\` and ${action}`;
+}
+
+/** How much an outcome holds a command back, for picking the strictest of several readings. */
+function severity(outcome: ShellConfirmationOutcome): number {
+  if (outcome.kind === "denied") return 50;
+  const tier = ["read", "write", "network", "destructive"].indexOf(outcome.tier);
+  if (outcome.kind === "proceed") return tier;
+  if (outcome.level === "irreversible") return 40 + tier;
+  // What no saved rule covers, whatever the program is: inline code, and reaching outside the project.
+  if (/^inline:|:outside$/.test(outcome.family?.id ?? "")) return 30 + tier;
+  return (outcome.unrecognizedCommand ? 20 : 10) + tier;
 }
 
 function canonicalDirectory(candidate: string, label: string): string {
@@ -170,6 +182,38 @@ export class LocalRuntime {
     } catch {
       return undefined; // the call itself reports what is wrong with it
     }
+  }
+
+  /**
+   * What this project's command rules say about a line that another program is about to run in a
+   * shell of its own. Which shell that is is not known, so the line is read the way each of them
+   * would, and the strictest reading counts: a rule settles the line only when it does so in all,
+   * and an "allow similar" answer covers only lines that every shell reads as the same kinds of
+   * thing. A shell the project denies is refused where the line itself starts one, not for being
+   * what the line is read as.
+   */
+  shellLineOutcome(line: string, cwd?: string): ShellConfirmationOutcome {
+    const outcomes: ShellConfirmationOutcome[] = [];
+    for (const [shell, flag] of [["bash", "-c"], ["cmd", "/c"], ["powershell", "-Command"]] as const) {
+      const access = this.commandAccess(shell, [flag, line], cwd);
+      // A part's last spelling is the shell it is read in here; any before that are in the line.
+      const started = access.assessment!.parts.some((part) => part.spellings.slice(0, -1).some(([program = ""]) => normalizeCommandName(program) === shell));
+      const deniedCommands = (this.policy.deniedCommands ?? []).filter((name) => started || normalizeCommandName(name) !== shell);
+      const outcome = resolveShellConfirmation(shell, [flag, line], false, undefined, { ...this.policy, deniedCommands }, access);
+      if (outcome.kind === "confirm" && !outcome.family?.id.startsWith("inline:")) {
+        outcome.description = buildDescription(shell, [flag, line], outcome.unrecognizedCommand, access, line);
+      }
+      outcomes.push(outcome);
+    }
+    const strictest = outcomes.reduce((worst, outcome) => (severity(outcome) > severity(worst) ? outcome : worst));
+    if (strictest.kind !== "confirm" || !strictest.family) return strictest;
+    const asking = outcomes.filter((outcome) => outcome.kind === "confirm");
+    const families = [...new Set(asking.map((outcome) => outcome.family?.id))].sort();
+    const { rule, ...asked } = strictest;
+    return {
+      ...asked, family: { ...strictest.family, id: families.join("|") },
+      ...(rule && asking.every((outcome) => outcome.rule === rule) ? { rule } : {}),
+    };
   }
 
   private readAccess(payload: Record<string, unknown>): ReadAccess {

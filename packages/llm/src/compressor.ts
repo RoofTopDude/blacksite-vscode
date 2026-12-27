@@ -1,9 +1,11 @@
 import type { ProviderName } from "./types.js";
 import { converseBedrock, mantleMessage } from "./bedrock-client.js";
 import type { BedrockCredentials, BedrockThinkingConfig } from "./bedrock-types.js";
+import { bedrockReasoningOff } from "./wire/bedrock.js";
 import { HttpError, parseRetryAfter, retryAsync } from "./provider-retry.js";
 import { isOpenAIReasoningModel, shallowestReasoningEffort } from "./model-limits.js";
 import { resolveEffort, thinkingOffShape } from "./thinking-modes.js";
+import { completeGeminiText } from "./providers/gemini.js";
 import {
   anthropicCompletionUsage, converseCompletionUsage, openAICompletionUsage, reportCompletionUsage,
   type CompletionUsage,
@@ -326,6 +328,19 @@ async function callOpenAI(opts: CompressorOptions, transcript: string, signal: A
   return validateSummary(choice?.message?.content ?? "", choice?.finish_reason);
 }
 
+async function callGemini(opts: CompressorOptions, transcript: string, signal: AbortSignal): Promise<string> {
+  const reply = await completeGeminiText({
+    apiKey: opts.apiKey,
+    baseUrl: opts.baseUrl,
+    model: opts.model,
+    system: SYSTEM_PROMPT,
+    prompt: `Compress the following conversation transcript:\n\n${transcript}`,
+    maxTokens: 8192,
+  }, signal);
+  reportCompletionUsage(opts.onUsage, reply.usage);
+  return validateSummary(reply.text, reply.status === "incomplete" ? "max_tokens" : undefined);
+}
+
 async function callBedrock(opts: CompressorOptions, transcript: string, signal: AbortSignal): Promise<string> {
   if (!opts.bedrock) throw new Error("Bedrock compression requires AWS credentials.");
 
@@ -350,6 +365,7 @@ async function callBedrock(opts: CompressorOptions, transcript: string, signal: 
     maxTokens: 8192,
     thinking: claudeThinkingOff(opts.model),
     effort: claudeEffortOff(opts.model),
+    reasoningFields: bedrockReasoningOff(opts.model),
     messages: [{ role: "user", content: [{ text: `Compress the following conversation transcript:\n\n${transcript}` }] }],
   }, signal);
   reportCompletionUsage(opts.onUsage, converseCompletionUsage(response.usage));
@@ -439,6 +455,8 @@ async function summarizeOnce(opts: CompressorOptions, messages: StoredMessage[],
       ? callAnthropic(opts, transcript, signal)
       : opts.provider === "bedrock"
       ? callBedrock(opts, transcript, signal)
+      : opts.provider === "gemini"
+      ? callGemini(opts, transcript, signal)
       : callOpenAI(opts, transcript, signal),
     { policy: COMPRESSION_RETRY_POLICY, signal },
   );
