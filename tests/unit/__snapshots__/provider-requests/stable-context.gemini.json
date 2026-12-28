@@ -7,7 +7,7 @@
       "x-goog-api-client": "blacksite-vscode/1.0",
       "x-goog-api-key": "test-key"
     },
-    "bodySha256": "93bff0d79c20d7f4",
+    "bodySha256": "2dae5dff13f1c586",
     "body": {
       "model": "gemini-helium",
       "store": false,
@@ -56,6 +56,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -103,7 +104,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8ffec12ea40ee99b"
+        "sha256": "8b07dc1df767b7d5"
       },
       "generation_config": {
         "max_output_tokens": 32768,
@@ -120,7 +121,7 @@
       "x-goog-api-client": "blacksite-vscode/1.0",
       "x-goog-api-key": "test-key"
     },
-    "bodySha256": "b40cf33d4ae6297a",
+    "bodySha256": "c5ede6cadfed3c3a",
     "body": {
       "model": "gemini-helium",
       "store": false,
@@ -199,6 +200,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -246,7 +248,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8ffec12ea40ee99b"
+        "sha256": "8b07dc1df767b7d5"
       },
       "generation_config": {
         "max_output_tokens": 32768,

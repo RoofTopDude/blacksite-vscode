@@ -7,6 +7,8 @@ export const SETTINGS_INDEX: SettingResult[] = [
   { section: "model", label: "ChatGPT subscription", description: "Sign in with ChatGPT and view your Codex usage allowance and reset times.", anchor: "chatgpt-subscription", keywords: "openai authentication oauth login subscription limits quota usage sign out" },
   { section: "model", label: "Google account", description: "Chat with Gemini on your Google account through Google's Antigravity CLI. Install it, sign in and sign out.", anchor: "google-account", keywords: "gemini google antigravity agy authentication oauth login subscription plan ai pro ultra sign in sign out install" },
   { section: "generation", label: "Thinking Level", description: "How long a Gemini model thinks before it answers. Deeper thinking is slower and uses more output tokens.", anchor: "thinking-level", keywords: "gemini reasoning effort" },
+  { section: "agent", label: "How to take my messages", description: "Whether the agent does exactly what you write, goes by what you mean, or goes further. Plans are reviewed by the same measure.", anchor: "how-to-take-my-messages", keywords: "literal literally intent interpretation above and beyond communication plan review" },
+  { section: "agent", label: "How to write to me", description: "Whether replies are literal, natural, or explain what things mean for you.", anchor: "how-to-write-to-me", keywords: "literal tone style plain explain wording communication" },
   {"section": "model", "label": "Provider", "description": "", "anchor": "provider", "keywords": ""},
   {"section": "model", "label": "API", "description": "", "anchor": "api", "keywords": ""},
   {"section": "model", "label": "Model", "description": "", "anchor": "model", "keywords": ""},

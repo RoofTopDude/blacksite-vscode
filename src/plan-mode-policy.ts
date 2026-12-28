@@ -39,8 +39,14 @@ export function planModeWithholds(toolName: string): boolean {
   return PLAN_MODE_WITHHELD.has(toolName) || isMutatingServiceTool(toolName);
 }
 
+/** Said with every refusal. A model takes one for the user telling it to stop unless told what it is,
+ *  and one that is only told how plan mode ends takes that for the next step. */
 const PLAN_MODE_EXIT_HINT =
-  "Plan mode is read-only. Finish the plan and tell the user it is ready; they can switch the request mode to carry it out.";
+  "Plan mode only reads. This is a rule of the mode, not the user telling you to stop: carry on planning now. Find out what you need another way, or make this a step of the plan. Switching the mode to carry the plan out is for the user, once the plan is finished.";
+
+/** For a model that ended its turn right after a refusal, with the plan perhaps unfinished. */
+export const PLAN_MODE_CARRY_ON =
+  "Your last call was refused by a rule of plan mode, not by the user, and nothing has to be settled with them about it. If the plan is not finished, carry on with it now, another way or with that call as a step of the plan. If it is finished, say so in one line.";
 
 /** For an MCP tool its server marks destructive, whichever way the call was made. An approval used to
  *  be what stood in front of it, and with permissions bypassed there is none. */

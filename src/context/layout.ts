@@ -94,6 +94,8 @@ export interface AttachedContextPieces {
   runNotice: string;
   /** Phase 4.1: facts about the context itself. Empty unless awareness is on. */
   contextStatus?: string;
+  /** Calls and processes the agent left running. Empty unless there are any. */
+  background?: string;
   checklist: string;
 }
 
@@ -104,14 +106,14 @@ export function layoutAttachedContext(pieces: AttachedContextPieces, stableCachi
   if (!stableCaching) {
     return {
       stable: "",
-      live: join([pieces.requestProfile, pieces.skills, pieces.workspace.combined, pieces.runNotice, pieces.contextStatus ?? "", pieces.checklist]),
+      live: join([pieces.requestProfile, pieces.skills, pieces.workspace.combined, pieces.runNotice, pieces.contextStatus ?? "", pieces.background ?? "", pieces.checklist]),
     };
   }
   // The request profile and loaded skills change only when the user switches mode or the agent
   // loads a skill: both are stable. The run notice and the checklist can change every round.
   return {
     stable: join([pieces.requestProfile, pieces.skills, pieces.workspace.stable]),
-    live: join([pieces.workspace.live, pieces.runNotice, pieces.contextStatus ?? "", pieces.checklist]),
+    live: join([pieces.workspace.live, pieces.runNotice, pieces.contextStatus ?? "", pieces.background ?? "", pieces.checklist]),
   };
 }
 
@@ -123,6 +125,7 @@ export function attachedContextSections(pieces: AttachedContextPieces): ContextS
     ...(pieces.workspace.sections ?? [{ key: "workspace", text: pieces.workspace.combined }]),
     { key: "runNotice", text: pieces.runNotice },
     { key: "contextStatus", text: pieces.contextStatus ?? "" },
+    { key: "background", text: pieces.background ?? "" },
     { key: "checklist", text: pieces.checklist },
   ].filter((section) => section.text.trim());
 }

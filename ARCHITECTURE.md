@@ -67,6 +67,7 @@ Extracted from it, and the right place to look first:
 | `src/agent/contracts.ts` | The session's public types: its events, options and the providers the host hands it |
 | `src/agent/system-prompt.ts` | The cached half of the system prompt. It holds judgement and the facts of the environment; how to use a tool belongs in that tool's description |
 | `src/agent/tool-host.ts`, `tool-handlers.ts` | What a tool call may reach (`ToolHost`), and one handler per tool that the session runs itself |
+| `src/agent/background-jobs.ts` | Calls that go on while the agent works: starting, stopping, what the agent is told |
 | `src/agent/lanes.ts` | Subagent lanes, as the agent's tools see them |
 | `src/context/pressure.ts` | How full the context is between provider reports, and whether another compaction would help |
 | `src/agent/transcript-hygiene.ts` | The attached-context envelope, and the passes that shrink a transcript before it is persisted (image stubs, browser-payload redaction) |

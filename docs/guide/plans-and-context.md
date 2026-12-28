@@ -32,6 +32,25 @@ guessing. What comes back is a plan you can read and argue with before any code 
 
 Open the **Plans** view in the sidebar to see it: phases, current state, and what each one touches.
 
+### Ready for review
+
+When the agent thinks a plan is finished, it asks for it to be marked **Ready for review**. First, a
+separate reviewer reads the plan and its documents next to your messages and your answers to questions,
+and looks for anything you asked for, or would plainly expect, that is missing. If it finds something, the
+plan goes back to the agent. After two rounds the plan is marked ready either way, and whatever the
+reviewer still misses is listed under **Still open**. Ideas that go beyond the request are listed separately
+and are not added to the plan.
+
+The mark goes away when the plan changes. It approves nothing: work starts only when you choose
+**Approve execution** or **Run plan…**.
+
+- The reviewer is one extra call to your chat's model for each round. It reads the plan, not your code.
+- With Gemini on a Google account there is no model to call for this, so the agent checks its own plan.
+  The plan says which kind of check it had.
+- How far the reviewer reads into your words follows
+  [How to take my messages](settings-and-commands.html#how-literally-to-take-you).
+- To do without it, turn off `plan_ready` under **Tool Access**.
+
 ### Plan documents
 
 Phase summaries are one line. Real work needs more, so phases can carry attached **plan

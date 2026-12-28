@@ -68,6 +68,17 @@ API keys are **not** settings. They live in `SecretStorage` — see
 
 ---
 
+### How literally to take you
+
+Two choices in **Settings > Agent & delegation**. They apply to every request, with every provider.
+
+| Setting | Choices |
+| --- | --- |
+| **How to take my messages** | **Exactly**: does what you wrote and nothing more. **What I mean** (default): goes by what you are evidently after. **Go further**: also covers what you would expect but did not spell out, and says what it added. |
+| **How to write to me** | **Literally**: exactly what was done, found or not known. **Naturally** (default): leaves the wording to the model. **With meaning**: also says what it means for you and what it would do next. |
+
+Neither changes what the agent may do without asking.
+
 ## Permissions
 
 These control what the agent may execute and read. Most are scoped to the resource, so you can set

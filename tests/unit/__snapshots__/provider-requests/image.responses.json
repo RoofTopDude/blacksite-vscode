@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "ed9f0c4d0b7b5bcd",
+    "bodySha256": "caf54be05245defa",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -49,6 +49,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -96,7 +97,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8ffec12ea40ee99b"
+        "sha256": "8b07dc1df767b7d5"
       },
       "tool_choice": "auto",
       "stream": true,

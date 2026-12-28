@@ -47,7 +47,8 @@ import type { ExternalAgent } from "../external-agent/external-agent.js";
 // ── Public event types ─────────────────────────────────────────────────────────
 
 export type BaseAgentEvent =
-  | ProviderActivityEvent
+  /** `background`: the wait is for a call of the agent's own, not for the provider. */
+  | (ProviderActivityEvent & { background?: boolean })
   | { type: "iteration_start"; iteration: number }
   | { type: "text_delta"; text: string }
   | { type: "thinking_delta"; text: string }
@@ -82,6 +83,8 @@ export type BaseAgentEvent =
       /** What it changed that no diff was kept of, so a rewind has to say it stays. */
       untracked?: string;
     }
+  /** The call goes on while the agent does something else. Its `tool_call_result` still follows. */
+  | { type: "background_started"; toolCallId: string; purpose: string }
   | ({ type: "approval_pending"; toolCallId: string; description: string; tier: string; unrecognizedCommand?: boolean } & ApprovalChoices)
   | { type: "approval_result"; toolCallId: string; granted: boolean; decision: ApprovalDecision; deferred?: boolean }
   /** The approval mode's decision on a gated call, before (or instead of) asking the user. "allowed"
@@ -368,6 +371,8 @@ export interface AgentSessionOptions {
   /** Set: messages go to this agent, which runs its own loop with its own tools. The session shows
    *  its work, gates what it asks permission for, and keeps the history. */
   externalAgent?: ExternalAgent;
+  /** How the user wants their messages taken and the replies written. Read for every request. */
+  communicationPrompt?: () => string;
   apiKey: string;
   model: string;
   systemPrompt: string;
@@ -660,6 +665,8 @@ export interface AgentSessionOptions {
   refusalFallbackEnabled?: boolean;
   /** Maximum number of concurrent parallel subagent lanes per turn. Default: 4. */
   subagentMaxConcurrent?: number;
+  /** How long a background call is given to end or fail on the spot. Tests shorten it. */
+  backgroundGraceMs?: number;
   /** Spawns delegated child sessions that stream into nested transcript lanes. */
   subagentProvider?: SubagentProvider;
   /** Persist checkpoints for resume; disable for delegated child sessions. */
@@ -720,7 +727,7 @@ export interface MemoryProvider {
 
 /** Routes db_* tool calls to the embedded database surface. Writes are never executed. */
 export interface DataToolProvider {
-  dispatch(op: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  dispatch(op: string, payload: Record<string, unknown>, ctx?: { signal?: AbortSignal }): Promise<Record<string, unknown>>;
 }
 
 /** Routes reference_* tool calls to permanent per-conversation attachment storage, scoped by sessionId. */

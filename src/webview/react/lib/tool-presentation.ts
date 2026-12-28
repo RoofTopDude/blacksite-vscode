@@ -991,6 +991,7 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "mcp_list_tools": return { verb: "Listing", target: hostLabel(data.server?.url) };
     case "mcp_list_resources": return { verb: "Listing resources", target: readStr(data.serverId) };
     case "mcp_read_resource": return { verb: "Reading", target: shortText(data.uri, 40) };
+    case "background_jobs": return { verb: ({ wait: "Waiting for", look: "Looking at", stop: "Stopping" }[readStr(data.op)] ?? "Listing"), target: Array.isArray(data.jobs) && data.jobs.length === 1 ? "a background call" : "background calls" };
     case "tool_output_page": return { verb: "Continuing", target: "output" };
     case "tool_output_search": return { verb: "Searching", target: shortText(data.pattern, 32) };
     case "context": return { verb: data.action === "set_aside" ? "Setting aside" : data.action === "carry_forward" ? "Noting" : "Reviewing", target: "context" };

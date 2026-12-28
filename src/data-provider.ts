@@ -1,9 +1,11 @@
 import { bindWorkspaceUi } from "./workspace-ui-host.js";
+import * as path from "node:path";
 import * as vscode from "vscode";
 import { DatabaseManager, SqlDriverUnavailableError } from "./data/database-manager.js";
 import { resolveStorageLocations } from "./data/database-paths.js";
 import { ExactLocalVectorProvider } from "./data/exact-local-vector-provider.js";
 import { DataSurfaceProvider } from "./data/data-surface-provider.js";
+import { readElsewhere } from "./data/read-query-host.js";
 import {
   applyImportRecords,
   collectLegacyRecords,
@@ -77,7 +79,7 @@ export function createDataWorkbench(
     manager = new DatabaseManager(locations.databaseFile);
     const migration = manager.open();
     const vectors = new ExactLocalVectorProvider(manager);
-    surface = new DataSurfaceProvider(manager, vectors);
+    surface = new DataSurfaceProvider(manager, vectors, readElsewhere(path.join(context.extensionPath, "out", "read-query-process.js"), locations.databaseFile));
     status = { available: true, engine: manager.engine, schemaVersion: migration.toVersion };
 
     // Staged cutover: import legacy `.blacksite/*` artifacts once. Best-effort — a

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { actions, useStore } from "@/lib/store";
 import type { AntigravityState } from "@/lib/protocol";
+import { limitName, percentShown } from "@/lib/antigravity-usage";
 import { Field, Note } from "./common";
 
 function statusText(account: AntigravityState): string {
@@ -18,9 +19,9 @@ export function AntigravityAccount() {
   const { antigravity: account } = useStore();
   const { status, refreshing } = account;
   useEffect(() => {
-    if (status === "unknown" && !refreshing) actions.antigravityAccount("refresh");
+    if ((status === "unknown" || status === "connected") && !refreshing) actions.antigravityAccount("refresh");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, when the panel opens
-  return <Field label="Google account" hint="Chat with Gemini on your Google account, free or paid, through Google's own agent. Antigravity does the work with its own tools; Blacksite shows it and asks you before it edits files or runs commands.">
+  return <Field label="Google account" hint="Chat with Gemini on your Google account, free or paid, through Google's own agent. Antigravity reads, edits and runs commands with its own tools, and plans, asks and does the rest with Blacksite's. Blacksite shows it all and asks you before it edits files or runs commands.">
     <div className="flex flex-col gap-3" aria-live="polite">
       <Note>{statusText(account)}</Note>
       <div className="flex flex-wrap gap-2">
@@ -31,6 +32,19 @@ export function AntigravityAccount() {
         {status !== "connecting" && <Button size="xs" variant="ghost" onClick={() => actions.antigravityAccount("refresh")} disabled={refreshing}>{refreshing ? "Checking…" : "Check again"}</Button>}
       </div>
       {account.error && <p role="alert" className="text-sm text-destructive">{account.error}</p>}
+      {status === "connected" && account.limits?.map((group) => <div key={group.name} className="flex flex-col gap-2">
+        <Note>{group.name}</Note>
+        {group.limits.map((limit) => {
+          const label = `${limitName(limit)} limit`;
+          const left = percentShown(limit);
+          return <div key={limit.window} className="flex flex-col gap-1">
+            <div className="flex justify-between gap-2 text-sm"><span className="first-letter:uppercase">{label}</span><span>{left}% remaining</span></div>
+            <meter className="w-full" min={0} max={100} value={left} aria-label={`${group.name}, ${label} remaining`}>{left}%</meter>
+            {limit.resetsAt && <Note>Resets {new Date(limit.resetsAt).toLocaleString()}</Note>}
+          </div>;
+        })}
+      </div>)}
+      {status === "connected" && account.limitsAt && <Note>Last updated {new Date(account.limitsAt).toLocaleTimeString()}. Shared with everything else that uses Antigravity on this account.</Note>}
       <Note>Works in the chat only. Plan runs, subagents and ticket loops need a provider with an API key. Hooks, MCP servers and permission rules set in Antigravity itself also apply.</Note>
     </div>
   </Field>;

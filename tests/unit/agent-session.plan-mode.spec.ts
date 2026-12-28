@@ -157,3 +157,31 @@ describe("AgentSession in plan mode", () => {
     expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ requestMode: "plan" }));
   });
 });
+
+describe("a model that stops at a refusal in plan mode", () => {
+  const edit: ToolUseBlock = { type: "tool_use", id: "t1", name: "file_write", input: { path: "a.ts", content: "x" } };
+  function stopping(replies: Array<{ text: string } | { toolCalls: ToolUseBlock[] }>) {
+    let request = 0;
+    const scripted = new ScriptedProviderSession(() => {
+      const reply = replies[Math.min(request++, replies.length - 1)]!;
+      return "text" in reply ? { ...reply, stopReason: "end_turn", usage } : { ...reply, stopReason: "tool_use", usage };
+    });
+    const { session: s } = session([], { providerTurnSessionFactory: () => scripted });
+    return { s, requests: () => request };
+  }
+
+  it("is told to carry on, once", async () => {
+    const { s, requests } = stopping([{ toolCalls: [edit] }, { text: "I could not do that." }, { text: "Here is the plan." }]);
+    const events = await drain(s.send("Plan it", { requestMode: "plan" }));
+    expect(resultFor(events, "t1")!.summary).toContain("carry on planning now");
+    expect(requests()).toBe(3);
+    expect(events.at(-1)).toMatchObject({ type: "turn_complete", stopReason: "end_turn" });
+  });
+
+  it("is not, when it carried on by itself, or was never refused", async () => {
+    const read: ToolUseBlock = { type: "tool_use", id: "t2", name: "file_read", input: { path: "a.ts" } };
+    const carried = stopping([{ toolCalls: [edit] }, { toolCalls: [read] }, { text: "The plan." }]);
+    await drain(carried.s.send("Plan it", { requestMode: "plan" }));
+    expect(carried.requests()).toBe(3);
+  });
+});

@@ -78,6 +78,9 @@ export interface ToolHost {
   searchMemory(payload: Payload): Promise<unknown>;
   refreshWorkspace(): Promise<unknown>;
   contextTool(payload: Payload): unknown;
+  backgroundTool(payload: Payload): AsyncGenerator<AgentEvent, unknown>;
+  /** Set for a call running in the background: keeps its output for a look at it meanwhile. */
+  keepOutput?(text: string): void;
   /** A set-aside result was read back, which the context report counts. */
   noteRecovery(payload: Payload): void;
   loadedSkills(): readonly string[];

@@ -563,6 +563,10 @@ export class PlanRunService {
             });
           }
           this._publishSoon();
+        } else if (event.background === true) {
+          // Said again every minute while the agent waits for a build or a subagent of its own.
+          this._noteProgress(now);
+          if (run.status === "waiting_provider") this._leaveProviderWait(now);
         } else if (event.phase === "retrying") {
           this._event({ type: "provider_retry", at: now });
         } else if (run.status === "waiting_provider" && event.phase !== "idle") {

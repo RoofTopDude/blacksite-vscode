@@ -55,7 +55,7 @@ const workGraph = provided("workGraphProvider", "The work graph is off. Turn on 
 const graph = provided("graphProvider", "The Codebase Map is not available in this context.",
   (provider, call, host) => provider.dispatch(operation(call), call.payload, { sessionId: host.sessionId }));
 const data = provided("dataProvider", "The local database is not available in this context.",
-  (provider, call) => provider.dispatch(operation(call), call.payload));
+  (provider, call, host) => provider.dispatch(operation(call), call.payload, { signal: host.signal }));
 const reference = provided("referenceProvider", "Reference files are not available in this context.",
   (provider, call, host) => provider.dispatch(operation(call), call.payload, { sessionId: host.sessionId, signal: host.signal }));
 const loops = provided("loopProvider", "Ticket Loops are not available in this workspace.",
@@ -280,8 +280,13 @@ async function* service(host: ToolHost, call: ToolCall): AsyncGenerator<AgentEve
 async function* runtime(host: ToolHost, call: ToolCall): AsyncGenerator<AgentEvent, unknown> {
   const { tc, runtimeType, payload, mcpDestructive, batch } = call;
   const onToolOutput = host.opts.onToolOutput;
-  const outputHooks = onToolOutput && LIVE_OUTPUT_TYPES.has(runtimeType)
-    ? { onOutput: (stream: "stdout" | "stderr", chunk: string) => onToolOutput({ toolCallId: tc.id, toolName: tc.name, stream, text: chunk }) }
+  const outputHooks = (onToolOutput || host.keepOutput) && LIVE_OUTPUT_TYPES.has(runtimeType)
+    ? {
+        onOutput: (stream: "stdout" | "stderr", chunk: string) => {
+          host.keepOutput?.(chunk);
+          onToolOutput?.({ toolCallId: tc.id, toolName: tc.name, stream, text: chunk });
+        },
+      }
     : undefined;
   const run = async (body: Payload) =>
     runtimeResultOrError(await host.opts.runtime.handleMessage({ type: runtimeType, payload: body }, host.signal, outputHooks), tc.name, host.advertisedToolNames);
@@ -337,6 +342,7 @@ const OPERATIONS: Readonly<Record<string, ToolHandler>> = {
   "session.tool_output_page": (host, { payload }) => { host.noteRecovery(payload); return host.toolOutput.page(payload); },
   "session.tool_output_search": (host, { payload }) => { host.noteRecovery(payload); return host.toolOutput.search(payload); },
   "session.context": (host, { payload }) => host.contextTool(payload),
+  "session.background": (host, { payload }) => host.backgroundTool(payload),
   "subagent.spawn": spawnLane,
   "subagent.followup": followUpLane,
 };

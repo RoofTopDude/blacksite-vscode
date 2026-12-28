@@ -44,7 +44,13 @@ export interface RunQueryOptions {
   /** Allow non-read statements to execute. Defaults to false. */
   confirmed?: boolean;
   params?: SqlValue[];
+  /** Given by a caller that should not hold up the editor: a read runs in a process of its own, and
+   *  ends when this aborts. */
+  signal?: AbortSignal;
 }
+
+/** Runs a read somewhere else and returns at most `limit` rows, or undefined when it cannot. */
+export type ReadRunner = (request: { sql: string; params?: SqlValue[]; limit: number }, signal: AbortSignal) => Promise<Array<Record<string, SqlValue>> | undefined>;
 
 export interface SavedQuery {
   id: string;
@@ -75,7 +81,7 @@ function columnsOf(rows: Array<Record<string, SqlValue>>): string[] {
 }
 
 export class QueryService {
-  constructor(private readonly db: DatabaseManager) {}
+  constructor(private readonly db: DatabaseManager, private readonly readElsewhere?: ReadRunner) {}
 
   /**
    * Run arbitrary SQL with the safety guard applied. Read statements return rows;
@@ -99,7 +105,8 @@ export class QueryService {
 
     if (classification.readOnly) {
       const maxRows = Math.min(Math.max(1, options.maxRows ?? 500), 10_000);
-      const rows = this.db.allReadOnly<Record<string, SqlValue>>(sql, options.params);
+      const elsewhere = options.signal && await this.readElsewhere?.({ sql, params: options.params, limit: maxRows + 1 }, options.signal);
+      const rows = elsewhere || this.db.allReadOnly<Record<string, SqlValue>>(sql, options.params);
       const truncated = rows.length > maxRows;
       const limited = truncated ? rows.slice(0, maxRows) : rows;
       return {

@@ -49,6 +49,7 @@ This profile governs the current user request and its tool-call continuations. T
 - Create or update a durable plan with sequenced phases. Each phase needs a concrete outcome, dependencies, implementation surfaces, validation, acceptance criteria, and meaningful risks. Record rationale on decisions whose alternatives would materially change the implementation.
 - Use plan_doc_write for substantive artifacts instead of overloading phase summaries: attach research/constraints at plan level and a specification, decision record, or implementation note to every consequential phase that needs more detail. Do not manufacture ceremonial documents for trivial phases.
 - Prefer evidence-backed completeness over premature breadth. If later phases depend on unresolved research, fully author the next executable phases and preserve the remaining outline and open gates explicitly.
+- When the plan is built out as far as the request calls for, call plan_ready. It has the plan held against the user's own words and marks it ready for their review; put right what comes back, and do not present a plan as finished before that.
 - Finish with a concise synthesis: recommended path, phase order, critical risks, unanswered decisions, and whether the plan is ready for execution. Do not imply that planned work was implemented.`;
   }
 

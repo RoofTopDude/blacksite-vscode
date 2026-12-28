@@ -537,9 +537,9 @@ export interface ToolGroupDef {
 
 export const TOOL_GROUPS: ToolGroupDef[] = [
   { label: "Files", tools: ["file_list", "file_read", "file_edit", "file_edit_batch", "json_edit", "file_write", "file_delete", "file_mkdir", "file_move", "file_copy", "file_glob", "file_search"] },
-  { label: "Shell", tools: ["shell_run", "process_start", "process_status", "process_read_output", "process_send_input", "process_stop"] },
+  { label: "Shell", tools: ["shell_run", "process_start", "process_status", "process_read_output", "process_send_input", "process_stop", "background_jobs"] },
   { label: "Git", tools: ["git_op", "worktree_op"] },
-  { label: "Planning", tools: ["plan_create", "plan_update", "plan_list", "plan_doc_write", "plan_doc_read", "plan_doc_list", "todo_create", "todo_update", "todo_status", "todo_list"] },
+  { label: "Planning", tools: ["plan_create", "plan_update", "plan_list", "plan_ready", "plan_doc_write", "plan_doc_read", "plan_doc_list", "todo_create", "todo_update", "todo_status", "todo_list"] },
   { label: "Tickets", tools: ["ticket_file", "ticket_update", "ticket_list", "ticket_get", "ticket_comment", "ticket_next", "ticket_promote", "ticket_sweep"] },
   { label: "Delegation", tools: ["subagent_spawn", "subagent_followup"] },
   { label: "Code Intel", tools: ["code_insert", "code_replace", "code_replace_batch", "code_symbols", "code_navigate", "code_hierarchy", "code_hover", "code_diagnostics", "code_rename", "code_actions", "code_format", "code_inlay_hints"] },
@@ -601,6 +601,7 @@ export const TOOL_LABELS: Record<string, string> = {
   plan_create: "Create Plan",
   plan_update: "Update Plan",
   plan_list: "List Plans",
+  plan_ready: "Review Plan",
   plan_doc_write: "Write Plan Doc",
   plan_doc_read: "Read Plan Doc",
   plan_doc_list: "List Plan Docs",
@@ -637,6 +638,7 @@ export const TOOL_LABELS: Record<string, string> = {
   skill_read: "Load Skill",
   skill_list: "List Skills",
   skill_write: "Save Skill",
+  background_jobs: "Background Work",
   tool_output_page: "Continue Output",
   tool_output_search: "Search Output",
   context: "Working Memory",

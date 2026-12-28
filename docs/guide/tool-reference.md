@@ -31,6 +31,7 @@ File and shell operations. The load-bearing ones.
 | `file_search` | Text and code search across the workspace |
 | `file_move`, `file_copy`, `file_delete`, `file_mkdir` | Filesystem operations |
 | `shell_run` | Run a terminal command |
+| `background_jobs` | Wait for, look at or stop calls started with `background` |
 | `process_start`, `process_status`, `process_read_output`, `process_send_input`, `process_stop` | Long-running processes: dev servers, watchers, REPLs |
 | `workspace_refresh` | Re-sync the agent's pending checks, the Codebase Map and diagnostics with what is on disk |
 
@@ -115,6 +116,7 @@ Evidence that later changes have overtaken is marked **stale**. `findings` lists
 | --- | --- |
 | `plan_create`, `plan_update`, `plan_list` | Multi-phase plans and their state |
 | `plan_doc_write`, `plan_doc_read`, `plan_doc_list` | Documents attached to a plan or phase |
+| `plan_ready` | Has a finished plan checked against what you asked for, then marks it ready for your review |
 | `todo_create`, `todo_update`, `todo_status`, `todo_list` | Lightweight in-session checklists |
 
 ---

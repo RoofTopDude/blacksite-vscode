@@ -35,6 +35,14 @@ const obj = (description: string, properties?: ToolProperties, required: string[
   ...(properties && required.length ? { required } : {}),
 });
 
+/** On every tool that can run long. Taken off again before the call runs (agent/background-jobs.ts). */
+const BACKGROUND = {
+  background: str(
+    "Run it in the background and keep working. Say what you are waiting for and what you will do with the result: "
+      + "that note comes back to you with the result, which arrives by itself as a message. Leave out when your next step needs the result.",
+  ),
+};
+
 const schema = (properties: ToolProperties, required: string[] = []) => ({
   type: "object" as const,
   properties,
@@ -116,8 +124,9 @@ export const WORKSPACE_TOOLS: ToolDefinition[] = [
       command: str("Executable/binary to run (not a full shell line — no operators)"),
       args: arr({ type: "string" }, "Command arguments, one per array element"),
       cwd: str("Working directory absolute path or relative to the workspace root; it must stay within the workspace"),
-      timeout: num("Timeout in milliseconds, max 600000"),
+      timeout: num("Timeout in milliseconds (default 60000, max 600000). With `background`: default one hour, max six"),
       allowedBinaries: arr({ type: "string" }, "Additional binaries to allow beyond defaults"),
+      ...BACKGROUND,
     },
     ["command"],
   ),
@@ -350,11 +359,12 @@ export const WORKSPACE_TOOLS: ToolDefinition[] = [
   tool(
     "mcp_call_tool",
     "mcp.call_tool",
-    "Call a tool on a configured MCP server by name. Prefer the typed mcp__<server>__<tool> tool when it exists; use this for a server whose tools are not typed yet. The listing is authoritative: a name it does not contain does not exist on that server, so do not retry it or ask for it to be enabled.",
+    "Call a tool on a configured MCP server by name. Prefer the typed mcp__<server>__<tool> tool when it exists; use this for a server whose tools are not typed yet, or to run a slow call in the background. The listing is authoritative: a name it does not contain does not exist on that server, so do not retry it or ask for it to be enabled.",
     {
       serverId: str("Configured MCP server ID from workspace context"),
       toolName: str("Tool name exactly as it appears in the workspace context or mcp_list_tools"),
       args: obj("Tool arguments matching the target tool schema"),
+      ...BACKGROUND,
     },
     ["serverId", "toolName"],
   ),
@@ -734,6 +744,16 @@ export const PLANNING_TOOLS: ToolDefinition[] = [
     ["planId", "docId"],
   ),
   tool(
+    "plan_ready",
+    "planning.ready",
+    "Say that a plan is finished and ready for the user to review. Call it once you have built the plan out as far as the request calls for, before you tell the user about it. A separate reviewer first holds the plan against what the user wrote and answered; if something they wanted is missing you get it back here to put right, and call this again. Once it holds up, the user sees the plan marked ready for review. Changing the plan afterwards takes the mark away, so call it again when you are done changing. Not for a plan the user already approved.",
+    {
+      planId: str("Plan ID returned by plan_create or plan_list"),
+      note: str("Optional, for the reviewer: a choice worth explaining, or why you left something it raised as it is"),
+    },
+    ["planId"],
+  ),
+  tool(
     "plan_doc_list",
     "planning.docList",
     "List the documentation docs attached to a plan (and, if phaseId is given, just that one phase) — metadata only (title, kind, size, timestamps). Use plan_doc_read for full content.",
@@ -932,6 +952,7 @@ export const DATA_TOOLS: ToolDefinition[] = [
     {
       sql: str("A single read-only SQL statement"),
       maxRows: num("Maximum rows to return (default 200)"),
+      ...BACKGROUND,
     },
     ["sql"],
   ),
@@ -1088,8 +1109,9 @@ export const TEST_TOOLS: ToolDefinition[] = [
     {
       root: str("Workspace-relative project root (defaults to workspace root; paths outside the workspace are rejected)"),
       filter: str("Test name filter or framework-specific pattern"),
-      timeoutMs: num("Maximum execution time in milliseconds (default 120000)"),
+      timeoutMs: num("Maximum execution time in milliseconds (default 120000, or one hour with `background`)"),
       cwd: str("Working directory relative to the selected project root; escapes are rejected"),
+      ...BACKGROUND,
     },
   ),
 ];
@@ -1136,8 +1158,10 @@ export const SUBAGENT_TOOLS: ToolDefinition[] = [
         "Choose sequential when a later lane's task depends on what an earlier one finds, when the first result may make the rest unnecessary, or when the lanes would edit overlapping files — concurrent writes to the same file interleave unpredictably. " +
         "Costs of fanning out: every lane's full context is built and paid for even if the first answer makes the others moot, and several lanes' results land at once, which is a larger synthesis burden than reading one. " +
         "Costs of sequencing: total latency is the sum of the lanes rather than the slowest one. " +
-        "Neither is the default-correct choice; pick by whether the lanes actually depend on each other.",
+        "Neither is the default-correct choice; pick by whether the lanes actually depend on each other. " +
+        "Either way you wait for the lanes; use `background` instead to keep working while one runs.",
       ),
+      ...BACKGROUND,
       profileId: str(
         "Optional profile ID to specialize the subagent's focus. Builtin profiles: frontend_ui, backend_api, qa_regression, repo_ops. User-defined profile IDs are also accepted.",
       ),
@@ -1177,7 +1201,7 @@ export const SUBAGENT_TOOLS: ToolDefinition[] = [
     "Good uses: asking for detail the synthesis left out, asking it to double-check or extend a specific finding, or continuing after a failure once you have read its executionTrace and want it to resume from where it stopped rather than start over. " +
     "Spawn a fresh lane instead when the new task is genuinely unrelated — carrying an old lane's context into unrelated work only pollutes it. " +
     "A follow-up gets its own fresh time and tool-round budget; rate `complexity` for the follow-up work itself, not the original task. " +
-    "Follow-ups always run one at a time, since a follow-up is by definition a reaction to a result you have already read. " +
+    "Follow-ups run one at a time unless you send one to the background, since a follow-up is by definition a reaction to a result you have already read. " +
     "Only the most recent lanes stay resumable — if the id has been retired, spawn a new lane and include what you learned.",
     {
       subRequestId: str("The subRequestId from the finished lane's subagent_spawn result."),
@@ -1188,8 +1212,26 @@ export const SUBAGENT_TOOLS: ToolDefinition[] = [
         "Complexity of this follow-up specifically (not the original task). Same tiers as subagent_spawn: standard | complex | deep. A narrow clarification is usually standard even when the original lane was deep.",
         ["auto", "standard", "complex", "deep"],
       ),
+      ...BACKGROUND,
     },
     ["subRequestId", "message"],
+  ),
+];
+
+export const BACKGROUND_TOOLS: ToolDefinition[] = [
+  tool(
+    "background_jobs",
+    "session.background",
+    "Manage the calls you started with `background`. Their results reach you by themselves as messages, so this is not needed to collect them. "
+      + "wait: pause until a job ends, when nothing is left to do without it (ending your turn does the same). A message from the user also ends the wait. "
+      + "look: what a job has printed or done so far. stop: end one you no longer need. list: every job and what you started it for.",
+    {
+      op: enumStr("What to do.", ["wait", "look", "stop", "list"]),
+      jobs: arr({ type: "string" }, "Job ids such as job_1. For wait: which ones (default: all running). Required for look and stop."),
+      until: enumStr("For wait: return at the first of them to end (default), or once all have.", ["any", "all"]),
+      timeoutSeconds: num("For wait: give up waiting after this long (default 600, max 3600). The job carries on."),
+    },
+    ["op"],
   ),
 ];
 
@@ -2599,6 +2641,24 @@ export const TOOL_LOADING_TOOLS: ToolDefinition[] = [
   ),
 ];
 
+const plainTools = new WeakMap<ToolDefinition, ToolDefinition>();
+/** The same tool for a caller that has no background to send it to. */
+export function withoutBackground(definition: ToolDefinition): ToolDefinition {
+  if (definition.input_schema.properties["background"] !== BACKGROUND.background) return definition;
+  let plain = plainTools.get(definition);
+  if (!plain) {
+    const { background: _background, ...properties } = definition.input_schema.properties;
+    plain = { ...definition, input_schema: { ...definition.input_schema, properties } };
+    plainTools.set(definition, plain);
+  }
+  return plain;
+}
+
+/** Whether a call to this tool can go to the background. */
+export function canRunInBackground(toolName: string): boolean {
+  return TOOL_DEFINITION_MAP[toolName]?.input_schema.properties["background"] === BACKGROUND.background;
+}
+
 /** External-service tools that change something on the other side. They always need approval, and
  * plan mode withholds them. */
 const MUTATING_SERVICE_TOOLS = new Set([
@@ -2628,6 +2688,7 @@ export const ALL_TOOLS: ToolDefinition[] = [
   ...TEST_TOOLS,
   ...WORKTREE_TOOLS,
   ...SUBAGENT_TOOLS,
+  ...BACKGROUND_TOOLS,
   ...TRANSCRIPT_TOOLS,
   ...TRANSCRIPT_DOCUMENT_TOOLS,
   ...DIAGRAM_TOOLS,

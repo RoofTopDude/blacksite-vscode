@@ -69,6 +69,15 @@ export interface Phase {
   runEvidence?: PhaseRunEvidence;
 }
 
+/** The plan is finished, and what holding it against the user's words found. */
+export interface PlanReadiness {
+  at: string;
+  checkedBy: "reviewer" | "agent";
+  summary: string;
+  open: string[];
+  ideas: string[];
+}
+
 export interface Plan {
   id: string;
   title: string;
@@ -81,6 +90,7 @@ export interface Plan {
   notes?: string[];
   agentCanArchive?: boolean;
   executionApproved?: boolean;
+  ready?: PlanReadiness;
   budget?: { maxUsd?: number; spentUsd: number; partial: boolean; exceeded: boolean; warned: boolean };
 }
 

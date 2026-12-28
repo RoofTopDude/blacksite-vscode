@@ -270,6 +270,19 @@
 @layer components {
   .status-bar { display: flex; min-height: 0; flex: none; flex-direction: column; border-top: 1px solid var(--border); padding: 7px 14px 1px; }
   .status-now { display: flex; width: 100%; min-width: 0; min-height: 20px; align-items: center; gap: 7px; font-size: var(--text-sm); text-align: left; }
+  .status-background {
+    display: block;
+    overflow: hidden;
+    max-width: 100%;
+    padding-left: 13px;
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+    line-height: 18px;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .status-background:hover { color: var(--foreground); }
   .status-detail {
     overflow: hidden;
     height: 18px;

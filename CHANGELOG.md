@@ -3,6 +3,44 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 2.5.0
+
+Stable release. The agent can keep working while something slow runs, plans are checked before you read
+them, and Gemini on a Google account uses Blacksite's own tools.
+
+### Working while something slow runs
+
+- **Builds, test runs, scans, database queries, slow MCP tools and subagents can run in the background.** The
+  agent carries on with other work and gets the result when it is ready.
+- **It does not lose track.** It writes down what it is waiting for and why, is reminded of it on every step,
+  and does not finish its turn before the result is in. It is also told which files changed in the meantime.
+- **You can see and stop each one**, from its row in the chat or from the status bar.
+- **You are not kept waiting either.** A message you send is answered while the work carries on.
+- **A dev server that stops by itself is noticed.** The agent is told, with the last of its output.
+
+### Plans
+
+- **Plans are checked before you are asked to read them.** When the agent finishes a plan, a separate
+  reviewer holds it against what you asked for. Gaps go back to the agent, then the plan is marked **Ready
+  for review**, with anything still open listed on it.
+- **Say how literally to be taken.** Two new settings under **Agent & delegation**: how to take your
+  messages (exactly, what you mean, or go further) and how to write to you (literally, naturally, or with
+  meaning).
+
+### Gemini on a Google account
+
+- **It uses Blacksite's tools.** Plans are Blacksite plans, questions are question cards, and the Codebase
+  Map, tickets, skills and your MCP servers work. It still edits files and runs commands with its own.
+- **See what is left of your plan**, in **Settings > Model** and in the details above the message box, along
+  with the tokens a chat has used.
+
+### Fixed
+
+- **A slow database query no longer freezes VS Code**, and it can be stopped.
+- **A passing check no longer counts for files that were edited while it ran.**
+- **A refused command no longer ends the work.** In Plan mode, and with Gemini on a Google account, the
+  agent could stop when a command was refused and wait for you. It is now told to carry on without it.
+
 ## 2.4.1
 
 Stable release. MCP servers are easier to add, work with more of what is out there, and stay up when

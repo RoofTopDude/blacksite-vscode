@@ -4,6 +4,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { normalizeCommunication, type Communication } from "../../../shared/communication";
 import { useRef, useSyncExternalStore } from "react";
 import { post as rawPost, onMessage } from "./bridge";
 import { countLabel, readNum, readStr } from "./format";
@@ -302,7 +303,7 @@ export function useStoreSelector<T>(select: (state: Store) => T, equal: (a: T, b
 /** Streamed events whose effect is confined to the turn they name (and the live turn that holds a
  *  lane). Everything else may reach any turn and invalidates them all. */
 const TARGETED_STREAM_EVENTS: ReadonlySet<string> = new Set([
-  "stream_delta", "stream_thinking", "stream_tool_output", "stream_provider_activity",
+  "stream_delta", "stream_thinking", "stream_tool_output", "stream_tool_background", "stream_provider_activity",
   "stream_iteration", "stream_tool_call", "stream_tool_result", "stream_usage",
 ]);
 
@@ -533,6 +534,13 @@ function handleIncoming(msg: IncomingMessage): void {
       const turn = resolveStreamTurn(chat, msg);
       const call = turn && msg.toolCallId ? turn.toolCalls.get(msg.toolCallId) : undefined;
       if (call) applyToolOutput(call, Array.isArray(msg.chunks) ? msg.chunks : [], msg.capped === true);
+      break;
+    }
+
+    case "stream_tool_background": {
+      const turn = resolveStreamTurn(chat, msg);
+      const call = turn?.toolCalls.get(readStr(msg.toolCallId));
+      if (call) call.background = { purpose: readStr(msg.purpose) };
       break;
     }
 
@@ -1151,6 +1159,7 @@ export const actions = {
     if (turn) { chooseApprovalDecision(turn, toolCallId, decision); bump(); }
     post({ type: "approval_decision", toolCallId, decision, command, scope });
   },
+  stopBackground(toolCallId: string): void { post({ type: "stop_background", toolCallId }); },
   openLightbox(dataUrl: string, label: string): void { store.lightbox = { dataUrl, label }; bump(); },
   revealToolCall(id: string | null): void { store.revealToolCallId = id; bump(); },
   closeLightbox(): void { store.lightbox = null; bump(); },
@@ -1261,6 +1270,11 @@ export const actions = {
     store.settings = { ...store.settings, maxIterations };
     bumpNow();
     post({ type: "set_max_iterations", maxIterations });
+  },
+  setCommunication(change: Partial<Communication>): void {
+    store.settings = { ...store.settings, communication: { ...normalizeCommunication(store.settings.communication), ...change } };
+    bump();
+    post({ type: "set_communication", communication: change });
   },
   setCostGuardrails(sessionMaxUsd: number | undefined, warningPct: number, hardStop: boolean): void {
     store.settings = {

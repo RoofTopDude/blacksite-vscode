@@ -6,7 +6,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "de079bcc05e6426f",
+    "bodySha256": "e0599c3432ae600a",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -64,6 +64,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -111,7 +112,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "3f3a0dc04c8532fb"
+        "sha256": "53611bf97ec19c4c"
       },
       "stream": true,
       "thinking": {
@@ -129,7 +130,7 @@
       "content-type": "application/json",
       "x-api-key": "test-key"
     },
-    "bodySha256": "d7b7a1c735e308e5",
+    "bodySha256": "f053fbf105f7153f",
     "body": {
       "model": "claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -218,6 +219,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -265,7 +267,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "3f3a0dc04c8532fb"
+        "sha256": "53611bf97ec19c4c"
       },
       "stream": true,
       "thinking": {

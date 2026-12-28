@@ -79,7 +79,10 @@ import { reviewChatApproval, reviewChatApprovalGroups } from "./continuation/app
 import { describeRewind, RewindRegistry, rewindNote, untrackedEffect, type RewindScope } from "./rewind.js";
 import { EditDiffJournal } from "./edit-diff-journal.js";
 import { ANTIGRAVITY_DOCS, installCommand, locateAntigravity, spawnAntigravity } from "./external-agent/antigravity-cli.js";
+import { answersIn, PlanReview } from "./plans/plan-review.js";
+import { communicationPrompt, normalizeCommunication } from "./shared/communication.js";
 import { AntigravityService } from "./external-agent/antigravity-service.js";
+import { readAntigravityUsage } from "./external-agent/antigravity-usage.js";
 import type { ToolDiffSummary } from "./edit-diff-stats.js";
 import type { ChangeLog } from "./graph/change-log.js";
 import { ToolchainInventoryCache, environmentsInPlay, formatLocalToolchains, formatToolchainSummary, localToolchainsInPlay } from "./toolchains/inventory.js";
@@ -123,7 +126,7 @@ import { SkillStore, buildSkillRoster } from "./skills/skill-store.js";
 import { SkillToolProvider as SkillToolService } from "./skills/skill-tools.js";
 import { ChatGptService, DEFAULT_CHATGPT_OPTIONS } from "@blacksite-agent/llm/node";
 import { CodexAppServer, locateCodex } from "@blacksite-agent/llm/node";
-import { PlanningStore } from "./planning-store.js";
+import { PlanningStore, type PlanningProvider } from "./planning-store.js";
 import type { TicketToolProvider } from "./ticket-store.js";
 import { VectorStore } from "./vector-store.js";
 import { EmbeddingService, sparseEmbed } from "./embedding-service.js";
@@ -326,6 +329,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const service = new AntigravityService({
       locate: () => locateAntigravity(vscode.workspace.getConfiguration("blacksite.gemini").get<string>("antigravityPath", ""), os.homedir()),
       spawn: (executable) => spawnAntigravity(executable, this._workspaceRoot, { telemetry: vscode.env.isTelemetryEnabled }),
+      usage: (executable) => readAntigravityUsage(executable, this._workspaceRoot, { telemetry: vscode.env.isTelemetryEnabled }),
       workspaceRoot: this._workspaceRoot,
       workspaceRoots: () => this._workspaceRoots(),
       clientVersion: String(this._context.extension?.packageJSON?.version ?? "0.0.0"),
@@ -837,6 +841,19 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    */
   createContinuationModel(): ContinuationModel {
     return { decide: (system, user) => this._generateAssistantText(system, user) };
+  }
+
+  /** The plan tools, with a finished plan held against the user's own words first. */
+  private _planningWithReview(): PlanningProvider {
+    const planning = this.runs.planning();
+    const review = new PlanReview({
+      store: this._planning,
+      model: () => this.createContinuationModel(),
+      requests: () => this.userPromptsThisSession(),
+      answers: () => answersIn(this._session?.fullHistory ?? []),
+      reading: () => normalizeCommunication(this._readSettings().communication).reading,
+    });
+    return { dispatch: (op, payload, ctx) => (op === "ready" ? review.ready(payload, ctx) : planning.dispatch(op, payload, ctx)) };
   }
 
   /** Which turns of the active conversation can be rewound, for the rewind control on each
@@ -1456,9 +1473,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   }
 
   /** The cached half of the system prompt. `delegation` is false for a lane, which cannot spawn. */
-  private _staticPrompt(delegation: boolean): string {
+  private _staticPrompt(delegation: boolean, background = delegation): string {
     const flags = readContextFlags((key) => vscode.workspace.getConfiguration().get(key));
-    return buildStaticSystemPrompt({ ...staticPromptOptions(flags), delegation });
+    return buildStaticSystemPrompt({ ...staticPromptOptions(flags), delegation, background });
   }
 
   /**
@@ -1480,7 +1497,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     // open files, memory, plans) is supplied per-turn via workspaceContextProvider and
     // injected at the message tail, so the model always sees current state without
     // invalidating this cached prefix.
-    const systemPrompt = this._staticPrompt(delegationEnabled);
+    const systemPrompt = this._staticPrompt(delegationEnabled, !settings.disabledTools.includes("background_jobs"));
     const configuredServices = await this._resolveConfiguredServices();
     // Cached for the per-turn skill roster, which is rebuilt far too often to pay for the
     // SecretStorage reads this resolve costs. See _lastConfiguredServices.
@@ -1601,7 +1618,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         readContext: () => this._memory.readContext(),
         recordUiPreference: (entry) => this._memory.upsertUiPreference(entry),
       },
-      planningProvider: this.runs.planning(),
+      planningProvider: this._planningWithReview(),
+      communicationPrompt: () => communicationPrompt(normalizeCommunication(this._readSettings().communication)),
       ticketProvider: this._tickets,
       graphProvider: this._graphAnnotations,
       ...(this._workGraph ? { workGraphProvider: this._workGraph } : {}),
@@ -1679,7 +1697,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const surface = this._dataSurface;
     if (!surface) return undefined;
     return {
-      dispatch: async (op, payload) => {
+      dispatch: async (op, payload, ctx) => {
         try {
           switch (op) {
             case "list_objects":
@@ -1699,6 +1717,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
               const result = await surface.runQuery(String(payload["sql"] ?? ""), {
                 confirmed: false,
                 maxRows: typeof payload["maxRows"] === "number" ? payload["maxRows"] : 200,
+                signal: ctx?.signal ?? new AbortController().signal,
               });
               if (!result.ok) {
                 return { ok: false, error: result.message, classification: result.classification };
@@ -3290,6 +3309,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         this._setup.dismissRun();
         break;
 
+      case "stop_background":
+        if (typeof msg.toolCallId === "string") this._session?.stopBackground(msg.toolCallId);
+        break;
+
       case "steer_message": {
         const p = msg.payload as { steerId?: unknown; content?: string; context?: { text?: string; label?: string }; mentions?: unknown; attachments?: unknown; requestMode?: unknown } | undefined;
         const steerId = typeof p?.steerId === "string" && p.steerId ? p.steerId : `steer_${Date.now()}`;
@@ -3741,6 +3764,13 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         if (isNaN(n) || n < 1) break;
         const s = this._readSettings();
         s.maxIterations = n;
+        this._writeSettings(s);
+        return true;
+      }
+
+      case "set_communication": {
+        const s = this._readSettings();
+        s.communication = normalizeCommunication({ ...s.communication, ...(msg.communication as object | undefined) });
         this._writeSettings(s);
         return true;
       }
@@ -4695,7 +4725,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         this._post({
           type: "stream_provider_activity",
           id: turnId,
-          phase: event.phase,
+          phase: event.background ? "background" : event.phase,
           message: event.message,
           ...(event.outage ? { outage: true, retryAt: event.retryAt } : {}),
           ...laneMeta,
@@ -4723,7 +4753,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         // at standard rates, and a flex request that was honoured at half of them.
         // Priced under the provider and model that made the call: a lane may run on a different
         // provider or model than the chat, and the parent's price table would bill it wrongly.
-        const cost = this._priceUsage(event, lane ? "subagent" : "chat");
+        // A Google plan is not billed per token, and reports what is left of it by itself.
+        const googlePlan = !lane && this._usesAntigravity(event.provider ?? s.provider, s);
+        const cost = googlePlan ? undefined : this._priceUsage(event, lane ? "subagent" : "chat");
         const chatGpt = this._usesChatGpt(event.provider ?? s.provider, s);
         const subscription = this._usesPlan(event.provider ?? s.provider, s);
         this._post({
@@ -4736,7 +4768,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         // confirms the same total. Reversing the order briefly double-counted the current call.
         this._recordSessionTokens(event);
         if (chatGpt) this._recordChatGptUsage(estimateChatGptCredits(event.model ?? this._providerSettings("openai", s).model, event, event.serviceTier));
-        else this._recordSessionSpend(turnId, cost);
+        else if (!googlePlan) this._recordSessionSpend(turnId, cost);
         break;
       }
       case "runtime_state":
@@ -4779,6 +4811,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         // here rather than leaving the user to read it out of a failed tool card — this is
         // the one failure the user, not the agent, has to clear before the run can continue.
         this._offerMissingCommandInstall(event.result);
+        break;
+      case "background_started":
+        this._post({ type: "stream_tool_background", id: turnId, toolCallId: event.toolCallId, purpose: event.purpose, ...laneMeta });
         break;
       case "approval_pending": {
         const payload = {
@@ -4960,6 +4995,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       // Derived from VS Code settings on every read, never persisted: the setting is the source.
       bedrockLatestDefaultModel: this._readCfgBedrockLatestDefaultModel(),
       costGuardrails: stored.costGuardrails,
+      communication: normalizeCommunication(stored.communication),
     };
   }
 

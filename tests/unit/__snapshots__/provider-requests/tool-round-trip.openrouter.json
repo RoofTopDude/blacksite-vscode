@@ -7,7 +7,7 @@
       "http-referer": "https://blacksite.dev",
       "x-title": "Blacksite"
     },
-    "bodySha256": "842f24aaa8d92d7f",
+    "bodySha256": "c6fcc4868469035e",
     "body": {
       "model": "anthropic/claude-sonnet-4.6",
       "messages": [
@@ -59,6 +59,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -106,7 +107,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8d31a875410b5046"
+        "sha256": "12daa1bcb44c2d63"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -127,7 +128,7 @@
       "http-referer": "https://blacksite.dev",
       "x-title": "Blacksite"
     },
-    "bodySha256": "1498672e75e805be",
+    "bodySha256": "c5bf3f1c376dbb4d",
     "body": {
       "model": "anthropic/claude-sonnet-4.6",
       "messages": [
@@ -206,6 +207,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -253,7 +255,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8d31a875410b5046"
+        "sha256": "12daa1bcb44c2d63"
       },
       "tool_choice": "auto",
       "stream": true,

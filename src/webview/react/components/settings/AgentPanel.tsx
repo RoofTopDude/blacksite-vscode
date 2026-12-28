@@ -5,16 +5,39 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 import { ALL_TOOL_NAMES, TOOL_GROUPS, toolDisplayName } from "@/lib/format";
 import { actions, useStore } from "@/lib/store";
-import { Field, Note, Row, Section } from "./common";
+import { normalizeCommunication, type Reading, type Writing } from "../../../../shared/communication";
+import { Field, Note, Row, Section, Segmented } from "./common";
+
+const READING: Array<{ id: Reading; label: string; note: string }> = [
+  { id: "literal", label: "Exactly", note: "Does what you write and nothing you did not ask for. Asks when the wording leaves something open." },
+  { id: "intent", label: "What I mean", note: "Goes by what you are evidently after, and covers what anyone asking for it would expect." },
+  { id: "beyond", label: "Go further", note: "Treats what you write as a starting point, adds what serves the goal, and tells you what it added." },
+];
+const WRITING: Array<{ id: Writing; label: string; note: string }> = [
+  { id: "literal", label: "Literally", note: "States exactly what was done, found or not known, with no figures of speech or softened wording." },
+  { id: "balanced", label: "Naturally", note: "Leaves the wording to the model." },
+  { id: "explained", label: "With meaning", note: "Also says what it means for you, why it matters and what it would do next." },
+];
 
 export function AgentPanel() {
   const store = useStore();
   const { settings, memoryStats } = store;
   const disabled = new Set(settings.disabledTools);
+  const communication = normalizeCommunication(settings.communication);
   const memoryEnabled = !!settings.agentMemory?.enabled;
 
   return (
     <Section>
+      <Field label="How to take my messages" hint="Applies to every request. The plan reviewer goes by it too when it holds a plan against what you asked for.">
+        <Segmented options={READING} value={communication.reading} onChange={(reading) => actions.setCommunication({ reading })} />
+        <Note>{READING.find(({ id }) => id === communication.reading)!.note}</Note>
+      </Field>
+      <Field label="How to write to me">
+        <Segmented options={WRITING} value={communication.writing} onChange={(writing) => actions.setCommunication({ writing })} />
+        <Note>{WRITING.find(({ id }) => id === communication.writing)!.note}</Note>
+      </Field>
+      <Separator />
+
       <Field label="Execution limits" hint="Control how long the agent can work before pausing.">
       <Field label="Max Iterations" hint="Maximum agent tool-loop rounds before stopping.">
         <Input

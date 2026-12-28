@@ -40,6 +40,8 @@ export interface ShellPayload {
   confirmed?: boolean;
   timeout?: number;
   allowedBinaries?: string[];
+  /** Nobody is held up by it, so it may take hours rather than minutes. Set by the host only. */
+  longRunning?: boolean;
 }
 
 export interface ShellResult {

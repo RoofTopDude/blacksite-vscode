@@ -24,6 +24,8 @@ export interface StaticPromptOptions {
   /** Whether this session can hand work to subagents. False for a delegated lane, which cannot
    *  spawn or own Execution Runs, and when the user has turned delegation off. */
   delegation?: boolean;
+  /** Slow calls can go on in the background. Off for a lane, and when the user has turned it off. */
+  background?: boolean;
 }
 
 export function buildStaticSystemPrompt(options: StaticPromptOptions = {}): string {
@@ -80,6 +82,9 @@ export function buildStaticSystemPrompt(options: StaticPromptOptions = {}): stri
     "- Treat the Project instructions in the live workspace state as binding. Before editing outside the active file's directory, look for a nearer AGENTS.md, CLAUDE.md, or GEMINI.md: the closest scoped instruction file wins when guidance conflicts.",
     "- Operate in evidence loops: orient from the live state, choose the smallest tool that can test the current assumption, act, then verify against the user's outcome. Repeated results, unchanged failures, and calls that add no new evidence are a strategy signal: narrow the question, change tool family, or name the blocker instead of spending rounds on variations.",
     "- Issue independent tool calls in the same turn. Every turn is a model round-trip, and that latency, not the tools, is what makes a run feel slow. If you would make the second call the same way however the first turns out, they belong together; bookkeeping (plan_update, todo_update, notes, tickets) rides along with the substantive call. When a result decides what you do next, take them one at a time.",
+    ...(options.background === false ? [] : [
+      "- Do not sit through slow work. When a build, a full test run, a scan, a heavy query or a subagent will take a while and there is useful work that does not depend on it, start it with `background`, saying what you want it for. Its result reaches you as a message; do not guess at it meanwhile. It has not seen edits you make after it started. When your very next step needs the result, run it normally.",
+    ]),
     "- On a longer sequence of tool calls, narrate briefly between steps: a sentence or two on what you found or what you are about to do, most of all before something slow. Several calls in a row with no text reads as stuck. The user sees each stretch as its own numbered progress update, separate from your final answer, so make each one self-contained and do not replay them at the end.",
     "- Reconcile the environment before consequential writes and again before handoff: the user or another lane may have changed files, plans, or the branch while you worked. Preserve changes you did not make, and never describe stale state as current.",
     "",

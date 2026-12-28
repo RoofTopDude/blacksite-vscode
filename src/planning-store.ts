@@ -1,11 +1,13 @@
 import * as fs from "fs";
 import * as path from "path";
+import { createHash } from "node:crypto";
 import * as vscode from "vscode";
 import { Library } from "./library/library.js";
 import { PlanDocStore, MAX_DOC_BODY } from "./plan-doc-store.js";
 import { atomicWriteJson, ensureDir, readJsonDocument } from "./shared/durable-file.js";
 import { newId, nowIso } from "./shared/identifiers.js";
 import type { StepEvidence } from "./plans/plan-run-view.js";
+import { planText } from "./plans/plan-text.js";
 
 const BLACKSITE_DIR = ".blacksite";
 const PLANNING_FILE = "planning.json";
@@ -181,6 +183,8 @@ export interface TaskPlan {
    *  not start executing until the user grants the go-ahead ("Approve execution" in the Plans
    *  panel, or an explicit in-chat instruction the agent records here). See updatePlan's guard. */
   executionApproved: boolean;
+  /** Ready for the user to review, for as long as the plan stays as it was when that was said. */
+  ready?: PlanReadiness;
   budget?: PlanCostBudget;
   notes: string[];
   activePhaseId?: string;
@@ -189,6 +193,20 @@ export interface TaskPlan {
   completedAt?: string;
   sessionId?: string;
   lastRequestId?: string;
+}
+
+/** The agent says the plan is finished, and what became of holding it against the user's words. */
+export interface PlanReadiness {
+  at: string;
+  /** Who held it against the request: a separate model call, or its author alone. */
+  checkedBy: "reviewer" | "agent";
+  summary: string;
+  /** What the reviewer still finds missing after the plan went back often enough. */
+  open: string[];
+  /** Worth considering, and not part of the plan. */
+  ideas: string[];
+  /** Which text of the plan this is about. Any other makes it void. */
+  of: string;
 }
 
 export interface PlanCostBudget {
@@ -278,6 +296,7 @@ export interface PlanSummary {
   docs: PlanDocMeta[];
   agentCanArchive: boolean;
   executionApproved: boolean;
+  readyForReview?: true;
   budget?: PlanCostBudget;
   createdAt: string;
   updatedAt: string;
@@ -768,7 +787,7 @@ function normalizeTaskPlan(value: unknown): TaskPlan | null {
   const phases = Array.isArray(record.phases)
     ? record.phases.map(normalizeTaskPlanPhase).filter((phase): phase is TaskPlanPhase => phase !== null)
     : [];
-  return {
+  const plan: TaskPlan = {
     id: typeof record.id === "string" && record.id.trim() ? record.id.trim() : newId("plan"),
     title,
     summary: cleanParagraph(record.summary, 1_000) || undefined,
@@ -790,6 +809,24 @@ function normalizeTaskPlan(value: unknown): TaskPlan | null {
     completedAt: typeof record.completedAt === "string" && record.completedAt ? record.completedAt : undefined,
     sessionId: cleanText(record.sessionId, 120) || undefined,
     lastRequestId: cleanText(record.lastRequestId, 120) || undefined,
+  };
+  const ready = normalizeReadiness(record.ready);
+  if (ready && ready.of === textId(plan)) plan.ready = ready;
+  return plan;
+}
+
+function textId(plan: TaskPlan): string {
+  return createHash("sha256").update(planText(plan)).digest("hex").slice(0, 32);
+}
+
+function normalizeReadiness(value: unknown): PlanReadiness | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  const lines = (list: unknown): string[] => (Array.isArray(list) ? list.map((entry) => cleanParagraph(entry, 600)).filter(Boolean) : []);
+  return {
+    at: typeof record.at === "string" ? record.at : nowIso(),
+    checkedBy: record.checkedBy === "reviewer" ? "reviewer" : "agent",
+    summary: cleanParagraph(record.summary, 1_000), open: lines(record.open), ideas: lines(record.ideas), of: String(record.of ?? ""),
   };
 }
 
@@ -977,6 +1014,7 @@ function summarizePlan(plan: TaskPlan): PlanSummary {
     docs: [...plan.docs],
     agentCanArchive: plan.agentCanArchive,
     executionApproved: plan.executionApproved,
+    ...(plan.ready ? { readyForReview: true as const } : {}),
     budget: plan.budget ? { ...plan.budget } : undefined,
     createdAt: plan.createdAt,
     updatedAt: plan.updatedAt,
@@ -1136,7 +1174,7 @@ function blockDisplayLabel(block: PlanBlock): string {
 function formatPlanStatusIndexForPrompt(plan: TaskPlan): string {
   const summary = summarizePlan(plan);
   const lines = [
-    `- ${summary.title} (${summary.id}) [${summary.status}]${summary.executionApproved ? "" : " ⏳ AWAITING EXECUTION APPROVAL"}`,
+    `- ${summary.title} (${summary.id}) [${summary.status}]${summary.executionApproved ? "" : ` ⏳ AWAITING EXECUTION APPROVAL${summary.readyForReview ? " (ready for the user's review)" : ""}`}`,
   ];
   if (!summary.executionApproved) {
     lines.push("  Execution NOT yet approved — do not implement (don't advance steps/phases to in_progress/completed). Refine the plan, research, write plan docs, and ask questions until the user approves execution from the Plans panel or tells you to proceed.");
@@ -1302,6 +1340,8 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
         return this.docRead(payload);
       case "docList":
         return this.docList(payload);
+      case "ready":
+        return { ok: false, error: "Only the chat a plan was made in can mark it ready for review. Report that the plan is finished instead." };
       default:
         return { ok: false, error: `Unknown planning operation: ${op}` };
     }
@@ -1481,6 +1521,17 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
     reconcilePlan(plan);
     this.write(document);
     return document;
+  }
+
+  /** False when there is no such plan. */
+  markReady(planId: string, readiness: Omit<PlanReadiness, "at" | "of">): boolean {
+    const document = this.read();
+    const plan = document.plans.find((entry) => entry.id === planId);
+    if (!plan) return false;
+    plan.updatedAt = nowIso();
+    plan.ready = { ...readiness, at: plan.updatedAt, of: textId(plan) };
+    this.write(document);
+    return true;
   }
 
   /** User-driven grant/revoke of this plan's agentCanArchive permission — the Plans panel

@@ -11,12 +11,14 @@ import { ProviderTurnEventQueue, type MediaBlock, type ModelInfo } from "@blacks
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   ACP_AUTH_REQUIRED, ACP_NOT_FOUND, ACP_PROTOCOL_VERSION,
-  type AcpConfigOption, type AcpContentBlock, type AcpPermissionOption, type AcpSelectOption, type AcpSessionSetup, type AcpStopReason, type AcpToolCall,
+  type AcpAgentInfo, type AcpConfigOption, type AcpContentBlock, type AcpPermissionOption, type AcpSelectOption, type AcpSessionSetup, type AcpStopReason, type AcpToolCall,
 } from "./acp-protocol.js";
 import { AcpClosedError, AcpConnection, AcpError } from "./acp-connection.js";
 import { mergeToolCall } from "./acp-tools.js";
-import type { AntigravityState } from "./antigravity-state.js";
-import type { ExternalAgent, ExternalTurn, ExternalTurnEvent, ExternalTurnInput, PermissionAnswer } from "./external-agent.js";
+import type { AntigravityLimitGroup, AntigravityState } from "./antigravity-state.js";
+import type { ExternalAgent, ExternalTurn, ExternalTurnEvent, ExternalTurnInput, ExternalUsage, FormAnswer, PermissionAnswer } from "./external-agent.js";
+import { toolGuidance } from "./offered-tools.js";
+import { toolError, ToolServer, type OfferedResult, type OfferedTool } from "./tool-server.js";
 
 export const ANTIGRAVITY = "Antigravity";
 /** The start of the message for a run that needs a Google sign-in; run-problem.ts knows it by this. */
@@ -38,6 +40,10 @@ export const PANEL_NOTE = [
   "A presentation is a Markdown file ending in .deck.md: slides separated by ---, ## for a slide's title, those same blocks on the slides, and `Notes:` for the speaker. The user opens it with Present and can save it as PowerPoint or PDF.",
   "Use these when a picture says it better, with real numbers only.)",
 ].join("\n");
+/** How long a tool call is kept waiting. Antigravity gives up on one after three minutes, and some
+ *  wait for a person; what comes later than this is sent to it as a message instead. */
+const TOOL_PATIENCE_MS = 120_000;
+const STILL_RUNNING = "This has not finished yet: it is still running, or is waiting for the user to answer. Do not call it again. Its result will be sent to you as a message as soon as there is one. Until then, do work that does not depend on it, or end your turn.";
 /** Opening a session loads the account, its models and the workspace's configuration. */
 const SESSION_TIMEOUT_MS = 120_000;
 const METHOD_NOT_FOUND = -32601;
@@ -46,11 +52,28 @@ export interface AntigravityDeps {
   /** The `agy` program, or undefined when it is not installed. */
   locate: () => string | undefined;
   spawn: (executable: string) => ChildProcessWithoutNullStreams;
+  /** What is left of the account's allowance. */
+  usage?: (executable: string) => Promise<AntigravityLimitGroup[]>;
   workspaceRoot: string;
   /** Every open workspace folder. */
   workspaceRoots: () => readonly string[];
   clientVersion: string;
   onState: (state: AntigravityState) => void;
+}
+
+/** What the agent said it can do, as far as this client makes use of it. */
+interface Abilities {
+  /** Takes tools from a server on this computer. */
+  tools: boolean;
+  /** Takes instructions of the client's own beside its own. */
+  instructions: boolean;
+}
+
+/** The tools one conversation was given, and the conversation, once there is one. */
+interface Desk {
+  offered: readonly OfferedTool[];
+  session?: Session;
+  close: () => void;
 }
 
 interface Session {
@@ -61,6 +84,11 @@ interface Session {
   model?: string;
   mode?: string;
   contextLength?: number;
+  desk?: Desk;
+  /** The tools there were to offer when it was opened, whether or not they could be. */
+  openedFor?: readonly OfferedTool[];
+  /** The mode's instructions it was last given. */
+  guidance?: string;
   turn?: AntigravityTurn;
 }
 
@@ -78,8 +106,16 @@ export class AntigravityService implements ExternalAgent {
   /** Left behind while still at work, so never to be carried on with. */
   private readonly _abandoned = new Set<string>();
   private _models: ModelInfo[] = [];
+  private _allowance: Pick<AntigravityState, "limits" | "limitsAt"> = {};
+  private _readingUsage: Promise<void> | undefined;
+  private _abilities: Abilities = { tools: false, instructions: false };
+  /** What the last chat's agent was given: most likely what the next one will be. */
+  private _offered: readonly OfferedTool[] = [];
+  private readonly _toolServer: ToolServer;
 
-  constructor(private readonly _deps: AntigravityDeps) {}
+  constructor(private readonly _deps: AntigravityDeps) {
+    this._toolServer = new ToolServer(_deps.clientVersion);
+  }
 
   get state(): AntigravityState { return this._state; }
   get busy(): boolean { return this._beginning > 0 || [...this._sessions.values()].some((session) => session.turn); }
@@ -92,9 +128,24 @@ export class AntigravityService implements ExternalAgent {
     this._setState({ ...this._state, refreshing: true, error: undefined });
     try {
       await this._openSpare();
+      void this._readUsage();
     } catch (error) {
       this._noteFailure(error);
     }
+  }
+
+  /** Not worth an error of its own: the account works without it, and an older CLI cannot say. */
+  private _readUsage(): Promise<void> {
+    const executable = this._deps.locate();
+    if (!executable || !this._deps.usage) return Promise.resolve();
+    return this._readingUsage ??= this._deps.usage(executable)
+      .then((limits) => {
+        if (this._state.status !== "connected") return;
+        this._allowance = { limits, limitsAt: Date.now() };
+        this._setState(this._state);
+      })
+      .catch(() => undefined)
+      .finally(() => { this._readingUsage = undefined; });
   }
 
   /** The models the signed-in account can use. Throws when there is none to ask. */
@@ -147,13 +198,17 @@ export class AntigravityService implements ExternalAgent {
 
   dispose(): void {
     this._disconnect();
+    this._toolServer.dispose();
   }
 
   private async _begin(turn: AntigravityTurn, input: ExternalTurnInput): Promise<void> {
+    // First, so that a conversation opened from here on has them.
+    this._offered = input.tools ?? [];
     const resumed = input.sessionId ? await this._resume(input.sessionId) : undefined;
     const session = resumed ?? await this._newSession();
     if (session.turn) throw new Error("Antigravity is still finishing the last request in this chat.");
     session.turn = turn;
+    if (session.desk) session.desk.offered = this._offered;
     try {
       const connection = await this._connect();
       await this._configure(connection, session, input);
@@ -164,11 +219,22 @@ export class AntigravityService implements ExternalAgent {
       }
       const transcript = resumed ? "" : input.transcript();
       turn.start(connection, session.id, {
-        released: () => { if (session.turn === turn) session.turn = undefined; },
+        released: () => {
+          if (session.turn === turn) session.turn = undefined;
+          void this._readUsage();
+        },
         abandoned: () => this._abandon(connection, session),
         explain: (error) => this._explain(error),
       });
-      turn.prompt([...(resumed ? [] : [PANEL_NOTE]), ...(transcript ? [transcript] : []), input.text].join("\n\n"), input.media);
+      const guidance = input.guidance ?? "";
+      const changed = guidance !== (session.guidance ?? "");
+      session.guidance = guidance;
+      turn.prompt([
+        ...(resumed || this._abilities.instructions ? [] : [this._instructions(session.desk)]),
+        ...(changed ? [editorNote(guidance || "The instructions given earlier for the kind of request no longer apply. Take this one as it is.")] : []),
+        ...(transcript ? [transcript] : []),
+        input.text,
+      ].join("\n\n"), input.media);
     } catch (error) {
       session.turn = undefined;
       throw error;
@@ -182,8 +248,14 @@ export class AntigravityService implements ExternalAgent {
     if (known?.open) return known;
     const connection = await this._connect();
     try {
-      const setup = await connection.request<AcpSessionSetup>("session/resume", { sessionId, ...this._place() }, SESSION_TIMEOUT_MS);
-      return this._addSession({ ...setup, sessionId });
+      const { desk, place } = await this._place();
+      try {
+        const setup = await connection.request<AcpSessionSetup>("session/resume", { sessionId, ...place }, SESSION_TIMEOUT_MS);
+        return this._addSession({ ...setup, sessionId }, desk);
+      } catch (error) {
+        desk?.close();
+        throw error;
+      }
     } catch (error) {
       if (error instanceof AcpClosedError || (error instanceof AcpError && error.code === ACP_AUTH_REQUIRED)) throw error;
       return undefined;
@@ -194,12 +266,18 @@ export class AntigravityService implements ExternalAgent {
     const session = await this._openSpare();
     if (this._spare !== session) return this._newSession(); // another chat took it first
     this._spare = undefined;
+    // Opened before it was known which tools a chat has. An agent asks for the list only once.
+    if (this._abilities.tools && !sameTools(session.openedFor ?? [], this._offered)) {
+      this._abandon(await this._connect(), session);
+      return this._newSession();
+    }
     return session;
   }
 
   private _abandon(connection: AcpConnection, session: Session): void {
     this._abandoned.add(session.id);
     this._sessions.delete(session.id);
+    session.desk?.close();
     void connection.request("session/close", { sessionId: session.id }).catch(() => undefined);
   }
 
@@ -215,27 +293,63 @@ export class AntigravityService implements ExternalAgent {
 
   private async _open(): Promise<Session> {
     const connection = await this._connect();
-    const setup = await connection.request<AcpSessionSetup>("session/new", this._place(), SESSION_TIMEOUT_MS);
-    if (!setup?.sessionId) throw new Error("Antigravity did not open a conversation.");
-    const session = this._addSession(setup as AcpSessionSetup & { sessionId: string });
+    const openedFor = this._offered;
+    const { desk, place } = await this._place();
+    let setup: AcpSessionSetup;
+    try {
+      setup = await connection.request<AcpSessionSetup>("session/new", place, SESSION_TIMEOUT_MS);
+      if (!setup?.sessionId) throw new Error("Antigravity did not open a conversation.");
+    } catch (error) {
+      desk?.close();
+      throw error;
+    }
+    const session = this._addSession(setup as AcpSessionSetup & { sessionId: string }, desk);
+    session.openedFor = openedFor;
     this._models = modelList(setup, session.contextLength);
     this._setState({ status: "connected", version: this._state.version });
     return this._spare = session;
   }
 
-  private _addSession(setup: AcpSessionSetup & { sessionId: string }): Session {
+  private _addSession(setup: AcpSessionSetup & { sessionId: string }, desk: Desk | undefined): Session {
     // A notification about the session can arrive before the answer that names it.
     const known = this._sessions.get(setup.sessionId);
-    const session: Session = { ...known, id: setup.sessionId, open: true, setup, model: currentModel(setup), mode: currentMode(setup) };
+    const session: Session = { ...known, id: setup.sessionId, open: true, setup, model: currentModel(setup), mode: currentMode(setup), desk };
+    if (desk) desk.session = session;
     this._sessions.set(session.id, session);
     return session;
   }
 
-  /** Where the session works. MCP servers are the ones configured in Antigravity itself. */
-  private _place(): Record<string, unknown> {
+  /** Where the session works, and with what. The user's own Antigravity MCP servers come on top. */
+  private async _place(): Promise<{ desk?: Desk; place: Record<string, unknown> }> {
     const { workspaceRoot } = this._deps;
     const others = this._deps.workspaceRoots().filter((root) => root !== workspaceRoot);
-    return { cwd: workspaceRoot, mcpServers: [], ...(others.length ? { additionalDirectories: others } : {}) };
+    let desk: Desk | undefined;
+    const servers: unknown[] = [];
+    if (this._abilities.tools && this._offered.length) {
+      const opened: Desk = { offered: this._offered, close: () => undefined };
+      try {
+        const { entry, close } = await this._toolServer.open({
+          tools: () => opened.offered,
+          call: (name, input, gone) => opened.session?.turn?.callTool(name, input, gone)
+            ?? Promise.resolve(toolError("The user's request has ended, so the editor's tools are closed until their next message.")),
+        });
+        opened.close = close;
+        desk = opened;
+        servers.push(entry);
+      } catch { /* No port to listen on. The agent still has its own tools. */ }
+    }
+    return {
+      desk,
+      place: {
+        cwd: workspaceRoot, mcpServers: servers, ...(others.length ? { additionalDirectories: others } : {}),
+        ...(this._abilities.instructions ? { _meta: { antigravity: { systemPrompt: { append: this._instructions(desk) } } } } : {}),
+      },
+    };
+  }
+
+  private _instructions(desk: Desk | undefined): string {
+    const tools = toolGuidance(desk?.offered ?? []);
+    return [...(tools ? [tools] : []), PANEL_NOTE].join("\n\n");
   }
 
   private async _configure(connection: AcpConnection, session: Session, input: ExternalTurnInput): Promise<void> {
@@ -285,9 +399,9 @@ export class AntigravityService implements ExternalAgent {
       onClosed: (error) => { if (this._live === connection) this._closed(error); },
     });
     this._live = connection;
-    const info = await connection.request<{ protocolVersion?: number; agentInfo?: { version?: string } }>("initialize", {
+    const info = await connection.request<AcpAgentInfo>("initialize", {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
       clientInfo: { name: "blacksite", title: "Blacksite", version: this._deps.clientVersion },
     }).catch((error: unknown) => {
       // The next attempt starts another program, and nothing would be left to end this one.
@@ -298,6 +412,10 @@ export class AntigravityService implements ExternalAgent {
       this._disconnect();
       throw new Error("This version of Antigravity CLI speaks a protocol Blacksite does not know. Update Blacksite or Antigravity CLI.");
     }
+    this._abilities = {
+      tools: info.agentCapabilities?.mcpCapabilities?.http === true,
+      instructions: info.agentCapabilities?._meta?.antigravity?.systemPrompt?.append === true,
+    };
     this._state = { ...this._state, version: info.agentInfo?.version };
     return connection;
   }
@@ -322,6 +440,7 @@ export class AntigravityService implements ExternalAgent {
     this._opening = undefined;
     this._spare = undefined;
     const turns = [...this._sessions.values()].map((session) => session.turn);
+    for (const session of this._sessions.values()) session.desk?.close();
     this._sessions.clear();
     for (const turn of turns) turn?.fail(error);
   }
@@ -354,6 +473,13 @@ export class AntigravityService implements ExternalAgent {
   }
 
   private async _request(method: string, params: Record<string, unknown>): Promise<unknown> {
+    if (method === "elicitation/create" && params["mode"] !== "url") {
+      const turn = this._sessions.get(String(params["sessionId"] ?? ""))?.turn;
+      const answer = turn ? await turn.askUser(params) : { action: "cancel" };
+      // An error makes the agent ask in the chat instead.
+      if (!answer) throw new AcpError("This form cannot be shown as a question card. Ask in the chat.", -32602);
+      return answer;
+    }
     if (method !== "session/request_permission") throw new AcpError(`Blacksite does not offer ${method}.`, -32601);
     const turn = this._sessions.get(String(params["sessionId"] ?? ""))?.turn;
     const answer = turn ? await turn.ask(params["toolCall"] as AcpToolCall | undefined, params["options"] as AcpPermissionOption[] | undefined) : "cancelled";
@@ -386,8 +512,11 @@ export class AntigravityService implements ExternalAgent {
   }
 
   private _setState(state: AntigravityState): void {
-    this._state = state;
-    this._deps.onState(state);
+    // Another account's allowance is none of this one's.
+    if (state.status !== "connected") this._allowance = {};
+    const { limits: _limits, limitsAt: _limitsAt, ...rest } = state;
+    this._state = { ...rest, ...this._allowance };
+    this._deps.onState(this._state);
   }
 }
 
@@ -406,6 +535,11 @@ class AntigravityTurn implements ExternalTurn {
   private _connection: AcpConnection | undefined;
   private _sessionId = "";
   private _hooks: TurnHooks | undefined;
+  private readonly _running = new Map<number, (result: OfferedResult) => void>();
+  private readonly _forms = new Map<number, (answer: FormAnswer) => void>();
+  /** What the message being answered had cost at the last report. The agent counts up from nothing
+   *  for each one. */
+  private _spent: ExternalUsage = NOTHING_SPENT;
   private _unanswered = 0;
   private _answered = 0;
   private _askSequence = 0;
@@ -428,8 +562,13 @@ class AntigravityTurn implements ExternalTurn {
     if (this._cancelled) { this._idle("cancelled"); return; }
     this._unanswered++;
     const prompt: AcpContentBlock[] = [{ type: "text", text }, ...(media ?? []).map(mediaBlock)];
-    connection.request<{ stopReason?: AcpStopReason }>("session/prompt", { sessionId: this._sessionId, prompt }, 0)
-      .then((result) => { this._answered++; if (--this._unanswered === 0) this._idle(result?.stopReason ?? "end_turn"); })
+    connection.request<{ stopReason?: AcpStopReason; usage?: unknown }>("session/prompt", { sessionId: this._sessionId, prompt }, 0)
+      .then((result) => {
+        this._spend(result?.usage);
+        this._spent = NOTHING_SPENT;
+        this._answered++;
+        if (--this._unanswered === 0) this._idle(result?.stopReason ?? "end_turn");
+      })
       .catch((error: unknown) => {
         const working = --this._unanswered > 0;
         if (this.ended || (this._cancelled && working)) return;
@@ -459,7 +598,8 @@ class AntigravityTurn implements ExternalTurn {
         break;
       }
       case "usage_update": {
-        const { used, size } = update as { used?: unknown; size?: unknown };
+        const { used, size, _meta } = update as { used?: unknown; size?: unknown; _meta?: { antigravity?: { turnUsage?: unknown } } };
+        this._spend(_meta?.antigravity?.turnUsage);
         if (typeof used === "number" && typeof size === "number") this._events.push({ type: "context", used, size });
         break;
       }
@@ -479,6 +619,48 @@ class AntigravityTurn implements ExternalTurn {
   answer(permissionId: number, answer: PermissionAnswer): void {
     this._asking.get(permissionId)?.(answer);
     this._asking.delete(permissionId);
+  }
+
+  /** A call to one of Blacksite's tools. `gone` when the agent hangs up before it has the answer. */
+  callTool(name: string, input: Record<string, unknown>, gone: AbortSignal): Promise<OfferedResult> {
+    if (this.ended || this._cancelled) return Promise.resolve(toolError("Stopped by the user."));
+    const id = ++this._askSequence;
+    return new Promise((resolve) => {
+      const finish = (result: OfferedResult): void => {
+        clearTimeout(timer);
+        this._running.delete(id);
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish({ content: [{ type: "text", text: STILL_RUNNING }] }), TOOL_PATIENCE_MS);
+      gone.addEventListener("abort", () => finish(toolError("The call was abandoned.")), { once: true });
+      this._running.set(id, finish);
+      this._events.push({ type: "host_tool", id, name, input });
+    });
+  }
+
+  answerTool(id: number, result: OfferedResult): boolean {
+    const finish = this._running.get(id);
+    finish?.(result);
+    return !!finish;
+  }
+
+  askUser(params: Record<string, unknown>): Promise<FormAnswer> {
+    if (this.ended || this._cancelled) return Promise.resolve({ action: "cancel" });
+    const id = ++this._askSequence;
+    const { toolCallId, message, requestedSchema } = params;
+    return new Promise((resolve) => {
+      this._forms.set(id, resolve);
+      this._events.push({
+        type: "question", id, message: typeof message === "string" ? message : "",
+        schema: requestedSchema && typeof requestedSchema === "object" ? requestedSchema as Record<string, unknown> : undefined,
+        ...(typeof toolCallId === "string" ? { toolCallId } : {}),
+      });
+    });
+  }
+
+  answerQuestion(id: number, answer: FormAnswer): void {
+    this._forms.get(id)?.(answer);
+    this._forms.delete(id);
   }
 
   cancel(): void {
@@ -527,6 +709,23 @@ class AntigravityTurn implements ExternalTurn {
   private _dropQuestions(): void {
     for (const resolve of this._asking.values()) resolve("cancelled");
     this._asking.clear();
+    for (const resolve of this._forms.values()) resolve({ action: "cancel" });
+    this._forms.clear();
+    for (const finish of [...this._running.values()]) finish(toolError("Stopped by the user."));
+  }
+
+  /** Passes on what has been spent since the last report, from a count of the whole answer. */
+  private _spend(counted: unknown): void {
+    if (this.ended || !counted || typeof counted !== "object") return;
+    const { inputTokens, outputTokens, cachedReadTokens, cachedWriteTokens } = counted as Record<string, unknown>;
+    const total: ExternalUsage = { input: count(inputTokens), output: count(outputTokens), cacheRead: count(cachedReadTokens), cacheWrite: count(cachedWriteTokens) };
+    const before = total.input < this._spent.input || total.output < this._spent.output ? NOTHING_SPENT : this._spent;
+    this._spent = total;
+    const usage: ExternalUsage = {
+      input: total.input - before.input, output: total.output - before.output,
+      cacheRead: Math.max(0, total.cacheRead - before.cacheRead), cacheWrite: Math.max(0, total.cacheWrite - before.cacheWrite),
+    };
+    if (usage.input || usage.output || usage.cacheRead || usage.cacheWrite) this._events.push({ type: "usage", usage });
   }
 
   private _merge(update: AcpToolCall | undefined): AcpToolCall | undefined {
@@ -535,6 +734,21 @@ class AntigravityTurn implements ExternalTurn {
     this._calls.set(update.toolCallId, call);
     return call;
   }
+}
+
+const NOTHING_SPENT: ExternalUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** Something the user did not write, in a message that is otherwise theirs. */
+function editorNote(text: string): string {
+  return `<editor_note>\nFrom the editor, not the user.\n\n${text}\n</editor_note>`;
+}
+
+function sameTools(a: readonly OfferedTool[], b: readonly OfferedTool[]): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 function mediaBlock(block: MediaBlock): AcpContentBlock {

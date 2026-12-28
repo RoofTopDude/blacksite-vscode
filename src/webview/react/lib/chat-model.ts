@@ -76,6 +76,8 @@ export interface ToolCall {
    *  becomes pending — gives pendingItemsOf() a stable creation-order clock across turns
    *  and lanes, since array-push order alone doesn't compare across them. */
   pendingSeq: number;
+  /** Set once the agent has gone on without waiting for this call. */
+  background?: { purpose: string };
   /** When this call started — lets a running call show a live-ticking duration before elapsedMs lands. */
   startedAt: number | null;
   elapsedMs: number | null;
@@ -1181,6 +1183,8 @@ function extractAssistantBlocks(content: any): { text: string; toolUses: any[]; 
 const STEER_PREFIX = "[Message from the user during the run]\n";
 const STEER_SUFFIX = /\n\nTake this into account from your next step\.[^\n]*$/;
 const HARNESS_CONTINUATION = "[Internal continuation]";
+/** Mirrors BACKGROUND_PREFIX in src/agent/background-jobs.ts. */
+const BACKGROUND_PREFIX = "[Background result]";
 /** Messages the harness sends on the user's behalf, and the seam each one earns in a restored
  *  transcript so the user can still see why the agent went on without them saying anything. */
 const HARNESS_SEAMS: Array<[string, string]> = [
@@ -1200,9 +1204,21 @@ export function harnessSeamFor(text: string): string | null {
  *  the user said, so it is hidden; a mid-run message shows the words without its framing. */
 export function displayedUserText(text: string): string | null {
   const trimmed = text.trim();
-  if (!trimmed || trimmed.startsWith(HARNESS_CONTINUATION)) return null;
+  if (!trimmed || trimmed.startsWith(HARNESS_CONTINUATION) || trimmed.startsWith(BACKGROUND_PREFIX)) return null;
   if (trimmed.startsWith(STEER_PREFIX)) return trimmed.slice(STEER_PREFIX.length).replace(STEER_SUFFIX, "").trim() || null;
   return text;
+}
+
+/** A background result reaches the agent as a message of its own. Here it goes to the row of the call
+ *  it belongs to, which until then holds only the note that it was started. */
+function applyBackgroundResult(state: ChatState, text: string): void {
+  const said = text.trim();
+  if (!said.startsWith(BACKGROUND_PREFIX)) return;
+  const [, id, how] = /^\S+ \(call (.+?)\) (.*)$/m.exec(said) ?? [];
+  const turn = id ? state.turns.find((candidate) => candidate.toolCalls.has(id)) : undefined;
+  if (!id || !turn) return;
+  const body = how!.startsWith("never finished") ? -1 : said.indexOf("\n\n");
+  applyToolResult(turn, turn.toolCalls.get(id)!, body < 0 ? { ok: false, error: "It was cut off before it finished." } : said.slice(body + 2), null);
 }
 
 export function restoreConversation(state: ChatState, messages: ChatMessage[]): void {
@@ -1247,6 +1263,7 @@ export function restoreConversation(state: ChatState, messages: ChatMessage[]): 
         applyToolResult(activeAssistant!, call, toolResult.content, call.elapsedMs);
       });
     }
+    applyBackgroundResult(state, text);
     const shown = displayedUserText(text);
     if (shown) {
       if (activeAssistant) finalizeTurn(activeAssistant, { status: "complete" });
@@ -1406,14 +1423,21 @@ export function currentActionOf(turn: Turn): CurrentAction | null {
   const consider = (call: ToolCall, laneLabel: string | null, laneId: string | null): void => {
     // A pending (awaiting-approval) call isn't "running" work — the PendingBar owns that.
     if (toolStateClass(call) !== "running") return;
+    if (call.background) return;
     const at = call.startedAt ?? 0;
     if (at >= bestAt) { bestAt = at; best = { call, laneLabel, laneId }; }
   };
   for (const call of turn.toolCallList) consider(call, null, null);
   for (const lane of turn.lanes) {
+    if (lane.parentToolCallId && turn.toolCalls.get(lane.parentToolCallId)?.background) continue;
     for (const call of lane.toolCallList) consider(call, lane.label || "Subagent", lane.id);
   }
   return best;
+}
+
+/** Calls of a live turn that are running while the agent does something else. */
+export function backgroundCallsOf(turn: Turn): ToolCall[] {
+  return turn.status === "streaming" ? turn.toolCallList.filter((call) => call.background && toolStateClass(call) === "running") : [];
 }
 
 export function placeholderText(turn: Turn): string {

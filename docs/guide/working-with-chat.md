@@ -282,6 +282,28 @@ Lanes that would edit the same files are kept sequential.
 You will see this in the transcript directly — parallel lanes appear as sibling cards progressing
 together rather than one after another.
 
+### Work in the background
+
+A build, a full test run, a scan, a heavy database query, a slow MCP tool or a subagent does not have to
+hold the agent up. It can start one in the background and carry on with something else.
+
+- **It says why.** The agent notes what it is waiting for and what it will do with the result. You see that
+  note when you open the row, and the agent gets it back with the result, along with any files that changed
+  in the meantime.
+- **It is kept reminded.** What is still running is in front of the agent on every step, and its turn does
+  not end until the results are in. Waiting for them uses no tokens.
+- **You can see and stop it.** The row says **in the background**, and the status bar lists what is running.
+  Click it there, open the row and choose **Stop** to end just that one. Stopping the whole turn stops
+  everything it started.
+
+Up to eight calls run this way at once, and no more subagents than **Max concurrent**. A command gets an
+hour instead of a minute unless the agent asks for more or less, up to six hours. If you close the window,
+what was running stops, and the agent is told so on your next message. A dev server is different: it stays
+up between messages, and the agent is told if it stops by itself.
+
+To have the agent always wait instead, turn off **Background Work** under **Settings > Tool Access**. Gemini
+on a Google account runs its own commands, so this does not apply to it.
+
 ### Budgets
 
 Each lane is rated for complexity when it is created, and that rating sets how long it may run and

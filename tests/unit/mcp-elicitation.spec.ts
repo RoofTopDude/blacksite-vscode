@@ -3,7 +3,8 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as vscode from "vscode";
-import { answerProblem, askMcpQuestion, elicitationFields, safePageUrl } from "../../src/mcp-elicitation.js";
+import { answerProblem, askMcpQuestion, safePageUrl } from "../../src/mcp-elicitation.js";
+import { elicitationFields } from "../../src/shared/elicitation-fields.js";
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 const signal = () => new AbortController().signal;

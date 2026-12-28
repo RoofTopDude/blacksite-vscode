@@ -225,6 +225,10 @@ export class ExecutionLogger {
         break;
       }
 
+      case "background_started":
+        this._write(`${p}◐  In the background      [${event.toolCallId.slice(-6)}]  ${buildPromptPreview(event.purpose, 150)}`);
+        break;
+
       case "execution_diagnostic":
         this._write(`${p}[${event.level.toUpperCase().padEnd(5)}] ${event.message}`);
         break;

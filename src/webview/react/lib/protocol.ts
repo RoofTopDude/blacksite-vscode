@@ -1,6 +1,7 @@
 import type { BrowserDecision, BrowserDelegation, ResearchPolicy, ResearchUiState } from "../../../browser/approval-types";
 import type { RunProblem } from "../../../run-problem";
 import type { AntigravityState } from "../../../external-agent/antigravity-state";
+import type { Communication } from "../../../shared/communication";
 export type { RunProblem, RunProblemAction } from "../../../run-problem";
 export type { AntigravityState };
 /* Typed contract for the webview ↔ extension-host postMessage protocol.
@@ -220,6 +221,7 @@ export interface ExtendedSettings {
   /** Automatic continuation of an approved plan when a turn ends without finishing it. */
   planContinuation?: PlanContinuationSettings;
   costGuardrails?: CostGuardrailSettings;
+  communication?: Communication;
 }
 
 export interface CostGuardrailSettings {
@@ -433,6 +435,8 @@ export type IncomingMessage =
   | { type: "stream_tool_result"; id: string; toolCallId?: string; toolName?: string; ok?: boolean; summary?: string; result?: any; elapsedMs?: number; laneId?: string; diffs?: ToolDiffInfo[] }
   /** Output of a still-running command, in arrival order. `capped`: the host stopped streaming
    *  this call's output (it ran past the live cap); the final result still carries its tail. */
+  /** The call goes on while the agent works; its result still arrives as `stream_tool_result`. */
+  | { type: "stream_tool_background"; id: string; toolCallId: string; purpose?: string; laneId?: string }
   | { type: "stream_tool_output"; id: string; toolCallId?: string; chunks?: Array<{ stream: "stdout" | "stderr"; text: string }>; capped?: boolean; laneId?: string }
   | { type: "stream_approval_pending"; id: string; toolCallId?: string; description?: string; tier?: string; unrecognizedCommand?: boolean; laneId?: string; rationale?: string; browserProposalId?: string; previews?: DiffPreview[];
       /** Which answers the card offers (ApprovalChoices in agent-session.ts). */
@@ -512,6 +516,8 @@ export type OutgoingMessage =
   | { type: "project_setup_apply"; ids: string[] }
   | { type: "project_setup_dismiss" }
   | { type: "steer_message"; payload: { steerId: string; content: string; context?: { text?: string; label?: string } | null; mentions?: string[]; attachments?: string[]; requestMode?: RequestMode } }
+  /** End a call that is running in the background. */
+  | { type: "stop_background"; toolCallId: string }
   | { type: "request_files"; query: string }
   | { type: "request_attach_files" }
   | { type: "attach_pasted_file"; payload: { name: string; mimeType: string; base64: string } }
@@ -569,6 +575,7 @@ export type OutgoingMessage =
   | { type: "set_compaction"; provider: ProviderName; tokens: number }
   | { type: "set_responses_api"; provider: ProviderName; enabled: boolean }
   | { type: "set_max_iterations"; maxIterations: number }
+  | { type: "set_communication"; communication: Partial<Communication> }
   | { type: "set_cost_guardrails"; sessionMaxUsd?: number; warningPct: number; hardStop: boolean }
   | { type: "toggle_tool"; toolName: string; enabled: boolean }
   | { type: "set_compression"; mode?: "background" | "paused"; enabled: boolean; triggerPct: number; keepRecent: number; provider?: ProviderName; model?: string }

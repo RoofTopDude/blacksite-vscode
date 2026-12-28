@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Check, ChevronRight, Copy } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Unfold, UNFOLD_SETTLE_MS } from "@/components/ui/unfold";
 import { cn } from "@/lib/utils";
 import { countLabel, formatDuration, toolStateText, type ToolChange, type ToolFileChange } from "@/lib/format";
@@ -197,6 +198,12 @@ function CallDetail({ call, elapsedMs, live }: { call: ToolCall; elapsedMs: numb
     <div className="flex flex-col gap-2.5">
       {outcome && <p className="text-xs leading-snug text-muted-foreground">{outcome}</p>}
       {waiting && <PendingApproval call={call} />}
+      {call.background && (live || call.background.purpose) && (
+        <div className="flex items-start gap-3 text-xs leading-snug text-muted-foreground">
+          <p className="min-w-0 flex-1">{call.background.purpose ? `In the background, for: ${call.background.purpose}` : "Running in the background."}</p>
+          {live && <Button size="sm" variant="outline" title="Stop this call. The agent is told, and carries on." onClick={() => actions.stopBackground(call.id)}>Stop</Button>}
+        </div>
+      )}
       {call.change && <ChangeDetail call={call} change={call.change} />}
       {call.mediaDataUrl && (
         <button type="button" className="self-start" title="View full size" onClick={() => actions.openLightbox(call.mediaDataUrl, call.mediaLabel || call.label || call.displayName)}>
@@ -242,7 +249,7 @@ function CallRow({ call, parentLive, quiet, icon = true }: { call: ToolCall; par
   const tail = live && isTerminalTool(call.toolName) ? terminalTail(call.output) : "";
   const said = [target, call.label].join(" ").toLowerCase();
   // A change is already told by its line counts.
-  const preview = tail || (call.preview && !call.change && !said.includes(call.preview.toLowerCase()) ? call.preview : "");
+  const preview = tail || (call.preview && !call.change && !(live && call.background) && !said.includes(call.preview.toLowerCase()) ? call.preview : "");
   const loud = state === "warn" || (state === "fail" && !quiet) || waiting;
   return (
     <div ref={rootRef} id={`tool-${call.id}`} className="min-w-0">
@@ -253,6 +260,7 @@ function CallRow({ call, parentLive, quiet, icon = true }: { call: ToolCall; par
           ? <span className={cn("shrink-0", loud && "text-[color:var(--s-warn)]", state === "fail" && !quiet && "text-[color:var(--s-err)]")}>{toolStateText(state)}</span>
           : preview && <span className="min-w-0 flex-[1_4_0%] truncate opacity-70" title={preview}>{preview}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-2 pl-1">
+          {live && call.background && <span className="text-xs">in the background</span>}
           {call.change && <Delta additions={call.change.additions} deletions={call.change.deletions} />}
           {elapsed != null && (live || elapsed >= 1000) && <span className="text-xs tabular-nums">{formatDuration(elapsed)}</span>}
         </span>
@@ -304,11 +312,13 @@ export function WorkLine({ steps, live, quiet, timed }: { steps: WorkStep[]; liv
   const thoughts = steps.flatMap((step) => (step.kind === "thought" ? [step.thought] : []));
   const text = calls.length ? describeWork(finished.length ? finished : calls) : thoughtLabel(thoughts[thoughts.length - 1]!, live, timed);
   const waiting = calls.some((call) => call.approvalState === "pending");
+  const background = live ? running.filter((call) => call.background).length : 0;
   return (
     <div className="min-w-0">
       <ActivityLine open={open} onToggle={() => setOpen((value) => !value)} title={text}>
         <span className="min-w-0 truncate">{text}</span>
         {waiting && <span className="shrink-0 text-[color:var(--s-warn)]">waiting for you</span>}
+        {background > 0 && <span className="shrink-0 text-foreground">{background} in the background</span>}
         {failed > 0 && <span className={cn("shrink-0", !quiet && "text-[color:var(--s-err)]")} title={quiet ? "The agent saw this and carried on." : undefined}>{failed} failed</span>}
       </ActivityLine>
       <Unfold open={open} className="activity-body activity-steps">

@@ -89,7 +89,7 @@ export function buildLoopApprovalReviewUserPrompt(brief: LoopApprovalReviewBrief
   ].filter(Boolean).join("\n");
 }
 
-function extractJsonObject(raw: string): Record<string, unknown> | null {
+export function extractJsonObject(raw: string): Record<string, unknown> | null {
   const text = raw.trim();
   const start = text.indexOf("{");
   if (start < 0) return null;

@@ -114,3 +114,6 @@ out/**/*.js.map
 # gets vacuumed into the next one, doubling its size with a copy of itself.
 *.vsix
 *.zip
+
+# A developer's own MCP servers for this folder.
+.mcp.json

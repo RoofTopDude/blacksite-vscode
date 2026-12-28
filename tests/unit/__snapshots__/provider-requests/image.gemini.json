@@ -7,7 +7,7 @@
       "x-goog-api-client": "blacksite-vscode/1.0",
       "x-goog-api-key": "test-key"
     },
-    "bodySha256": "9963073a7677389a",
+    "bodySha256": "3ad038cf674b868a",
     "body": {
       "model": "gemini-helium",
       "store": false,
@@ -52,6 +52,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -99,7 +100,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8ffec12ea40ee99b"
+        "sha256": "8b07dc1df767b7d5"
       },
       "generation_config": {
         "max_output_tokens": 32768,

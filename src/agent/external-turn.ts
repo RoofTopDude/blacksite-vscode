@@ -5,16 +5,19 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import type { AgentMessage, ContentBlock, MediaBlock, ToolUseBlock } from "@blacksite-agent/llm";
+import type { AgentMessage, ContentBlock, MediaBlock, ToolResultBlock, ToolUseBlock } from "@blacksite-agent/llm";
 import type { LocalRuntime } from "@blacksite/local-runtime";
 import { commandApprovalScope, type ApprovalScope } from "../approval-scope.js";
 import type { AcpPermissionOption, AcpStopReason, AcpToolCall } from "../external-agent/acp-protocol.js";
 import {
-  absolutePath, callKind, callPaths, callTitle, changedFiles, commandCwd, commandLine, commandShown, editsFiles, EXTERNAL_TOOL, isFinished, pathsOutside, toolResult, toolRow, workspacePath,
+  absolutePath, callKind, callPaths, callTitle, changedFiles, commandCwd, commandLine, commandShown, editsFiles, EXTERNAL_TOOL, isFinished, offeredToolName, pathsOutside, toolResult, toolRow, workspacePath,
   type ExternalToolRow,
 } from "../external-agent/acp-tools.js";
-import type { ExternalAgent, ExternalTurn, ExternalTurnInput, PermissionAnswer } from "../external-agent/external-agent.js";
+import type { ExternalAgent, ExternalTurn, ExternalTurnEvent, ExternalTurnInput, ExternalUsage, FormAnswer, PermissionAnswer } from "../external-agent/external-agent.js";
+import { questionForm } from "../external-agent/question-form.js";
+import { TOOL_SERVER, toolError, type OfferedContent, type OfferedResult } from "../external-agent/tool-server.js";
 import type { AgentStopReason } from "../session-state.js";
+import type { QuestionAnswer } from "../shared/questions.js";
 import type { AgentEvent, AgentSessionOptions, ApprovalChoices } from "./contracts.js";
 import { EDIT_WRITE_SCOPE } from "./tool-handlers.js";
 import type { ToolHost } from "./tool-host.js";
@@ -33,6 +36,8 @@ export interface ExternalTurnHost {
   beforeTool(tc: ToolUseBlock): Promise<string | undefined>;
   /** The user's PostToolUse hooks, once a call has run: what they had to say. */
   afterTool(tc: ToolUseBlock, result: unknown, ok: boolean): Promise<string[]>;
+  /** Runs one of Blacksite's own tools as its own loop would: checks, approval, hooks, rows and all. */
+  runTool(name: string, input: Record<string, unknown>): AsyncGenerator<AgentEvent, HostToolRun>;
   describe(result: unknown, ok: boolean): string;
   /** What the turn has said and done since it began, or since the last message was added to it. */
   record(messages: AgentMessage[]): void;
@@ -41,10 +46,13 @@ export interface ExternalTurnHost {
   takeSteers(): { ids: string[]; prompts: Array<{ text: string; media?: MediaBlock[] }> };
   /** The agent's own count of its context. */
   contextReported(used: number, size: number): AgentEvent;
+  spent(usage: ExternalUsage): AgentEvent;
   readUntrusted(source: string): void;
   /** The turn as it runs, so a message typed meanwhile can wake it. */
   running(turn: ExternalTurn | undefined): void;
 }
+
+export interface HostToolRun { tc: ToolUseBlock; block: ToolResultBlock; ok: boolean; media: MediaBlock[] }
 
 export interface ExternalTurnEnd {
   stopReason: AgentStopReason;
@@ -66,17 +74,50 @@ interface Call {
   row: ExternalToolRow;
   startedAt: number;
   shown: boolean;
-  /** Not allowed, by the user or by the project's rules. */
-  refused?: boolean;
+  /** Not allowed, by the user or by the project's rules: why. */
+  refused?: string;
   result?: Record<string, unknown> & { ok: boolean };
 }
 
-type Item = { text: string } | { call: Call };
+type Item = { text: string } | { call: Call } | { run: HostToolRun };
+
+/** The agent's own way of asking the user something. It comes here as a form. */
+const ASKS_USER = "ask_question";
+
+/** A call the agent was refused. It tends to stop there, as though the user had told it to. */
+interface Refusal { what: string; why: string; byUser: boolean }
+
+/** Times it is told to carry on without having got anything done in between. */
+const MAX_NUDGES_IN_A_ROW = 3;
+const MAX_NUDGES = 20;
 
 export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTurnInput): AsyncGenerator<AgentEvent, ExternalTurnEnd> {
   const calls = new Map<string, Call>();
   let items: Item[] = [];
   let sessionId: string | undefined;
+  /** Refused since the agent last said anything. */
+  let refusals: Refusal[] = [];
+  let nudges = 0;
+  let nudgesInARow = 0;
+
+  const offered: ReadonlySet<string> = new Set((input.tools ?? []).map((tool) => tool.name));
+  /** Calls that came here already, by tool: the agent's own account of them would show them twice. */
+  const cameHere = new Map<string, number>();
+  const comesHere = (acp: AcpToolCall): string | undefined =>
+    offeredToolName(acp, TOOL_SERVER, offered) ?? (acp.name === ASKS_USER && toolRow(acp, host.workspaceRoot).toolName === EXTERNAL_TOOL ? ASKS_USER : undefined);
+  const passedOver = new Set<string>();
+  /** Whether the agent's account of a call is left out. One that failed before it got here is not. */
+  const passOver = (acp: AcpToolCall): boolean => {
+    if (passedOver.has(acp.toolCallId)) return true;
+    const name = calls.has(acp.toolCallId) ? undefined : comesHere(acp);
+    if (!name) return false;
+    if (!isFinished(acp)) return true;
+    const came = cameHere.get(name) ?? 0;
+    if (!came && acp.status === "failed") return false;
+    if (came) cameHere.set(name, came - 1);
+    passedOver.add(acp.toolCallId);
+    return true;
+  };
 
   const track = (acp: AcpToolCall): Call => {
     let call = calls.get(acp.toolCallId);
@@ -116,7 +157,8 @@ export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTu
 
   const finish = async function* (call: Call, reason?: string): AsyncGenerator<AgentEvent> {
     if (call.result) return;
-    const result = call.result = toolResult(call.acp, call.row, reason);
+    const result = call.result = toolResult(call.acp, call.row, reason ?? call.refused);
+    if (result.ok) nudgesInARow = 0;
     yield* show(call);
     if (!reason && !call.refused) {
       for (const message of await host.afterTool(call.tc, result, result.ok)) yield { type: "execution_diagnostic", level: "warn", message };
@@ -131,6 +173,55 @@ export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTu
       result, elapsedMs: Math.max(Date.now() - call.startedAt, 0), ...(diffs.length ? { diffs } : {}),
       ...(elsewhere.length ? { untracked: `changed ${elsewhere.join(", ")}` } : {}),
     };
+  };
+
+  /** Runs one of Blacksite's own tools for the agent. */
+  const runHere = async function* (name: string, toolInput: Record<string, unknown>, countAs: string): AsyncGenerator<AgentEvent, { run: HostToolRun; answers?: QuestionAnswer[] }> {
+    cameHere.set(countAs, (cameHere.get(countAs) ?? 0) + 1);
+    const steps = host.runTool(name, toolInput);
+    let answers: QuestionAnswer[] | undefined;
+    for (;;) {
+      const step = await steps.next();
+      if (step.done) {
+        if (step.value.ok) nudgesInARow = 0;
+        items.push({ run: step.value });
+        host.record(messagesFrom(items));
+        return { run: step.value, answers };
+      }
+      if (step.value.type === "question_card_result") answers = step.value.answers;
+      yield step.value;
+    }
+  };
+
+  const useTool = async function* (event: Extract<ExternalTurnEvent, { type: "host_tool" }>): AsyncGenerator<AgentEvent> {
+    if (host.signal?.aborted) { turn.answerTool(event.id, toolError("Stopped by the user.")); return; }
+    const { run } = yield* runHere(event.name, event.input, event.name);
+    if (turn.answerTool(event.id, offeredResult(run)) || host.signal?.aborted) return;
+    turn.prompt(note(`The result of ${event.name}, which was still running when you were last told about it:\n\n${run.block.content}`), run.media);
+    given++;
+  };
+
+  const askUser = async function* (event: Extract<ExternalTurnEvent, { type: "question" }>): AsyncGenerator<AgentEvent> {
+    const form = questionForm(event.message, event.schema);
+    let answer: FormAnswer;
+    if (form && !host.signal?.aborted) {
+      const { answers } = yield* runHere("question_card", { questions: form.questions }, ASKS_USER);
+      const content = answers && form.content(answers);
+      if (answers) answer = content ? { action: "accept", content } : { action: "decline" };
+    }
+    turn.answerQuestion(event.id, host.signal?.aborted ? { action: "cancel" } : answer);
+  };
+
+  /** Tells an agent that stopped at a refusal what it meant. False when it did not stop at one. */
+  const carryOn = function* (): Generator<AgentEvent, boolean> {
+    if (!refusals.length || nudgesInARow >= MAX_NUDGES_IN_A_ROW || nudges >= MAX_NUDGES) return false;
+    nudges++;
+    nudgesInARow++;
+    turn.prompt(note(carryOnNote(refusals)));
+    given++;
+    refusals = [];
+    yield { type: "execution_diagnostic", level: "info", message: `${host.agent.name} stopped at a refused call. It was told why, and to carry on.` };
+    return true;
   };
 
   const settle = async function* (reason: string): AsyncGenerator<AgentEvent> {
@@ -152,6 +243,7 @@ export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTu
     host.record(messagesFrom(items));
     const { ids, prompts } = host.takeSteers();
     items = [];
+    refusals = [];
     for (const prompt of prompts) turn.prompt(prompt.text, prompt.media);
     given += prompts.length;
     yield { type: "steer_delivered", ids };
@@ -165,6 +257,7 @@ export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTu
           sessionId = event.sessionId;
           break;
         case "text": {
+          if (event.text.trim()) refusals = [];
           const last = items.at(-1);
           if (last && "text" in last) last.text += event.text;
           else items.push({ text: event.text });
@@ -172,12 +265,23 @@ export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTu
           break;
         }
         case "thought":
+          if (event.text.trim()) refusals = [];
           yield { type: "thinking_delta", text: event.text };
           break;
         case "context":
           yield host.contextReported(event.used, event.size);
           break;
+        case "usage":
+          yield host.spent(event.usage);
+          break;
+        case "host_tool":
+          yield* useTool(event);
+          break;
+        case "question":
+          yield* askUser(event);
+          break;
         case "tool": {
+          if (passOver(event.call)) break;
           const call = track(event.call);
           if (call.result) break;
           await snapshot(call);
@@ -186,16 +290,23 @@ export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTu
           break;
         }
         case "permission": {
+          // Asked, checked and shown when the call comes here; a second question would be the same one.
+          if (comesHere(event.call)) {
+            const once = event.options.find((option) => option.kind === "allow_once");
+            turn.answer(event.id, once ? { optionId: once.optionId } : "cancelled");
+            break;
+          }
           const call = track(event.call);
           await snapshot(call);
           yield* show(call);
-          turn.answer(event.id, yield* decide(host, call, event.options));
+          const refusal = yield* decide(host, call, event.options, (answer) => turn.answer(event.id, answer));
+          if (refusal) refusals.push(refusal);
           break;
         }
         case "idle":
           if (event.stopReason !== "cancelled" && event.answered < given) continue;
           yield* settle(event.stopReason === "cancelled" ? "Stopped." : "The agent ended its turn before this finished.");
-          if (event.stopReason === "end_turn" && !host.signal?.aborted && (yield* steer())) continue;
+          if (event.stopReason === "end_turn" && !host.signal?.aborted && ((yield* steer()) || (yield* carryOn()))) continue;
           return { stopReason: STOP_REASONS[event.stopReason] ?? "end_turn", sessionId };
         case "wake":
           break;
@@ -218,30 +329,65 @@ export async function* runExternalTurn(host: ExternalTurnHost, input: ExternalTu
   }
 }
 
-/** The user's answer to a permission request, or the project's rules' when they already have one. */
-async function* decide(host: ExternalTurnHost, call: Call, options: AcpPermissionOption[]): AsyncGenerator<AgentEvent, PermissionAnswer> {
-  if (host.signal?.aborted) return "cancelled";
+/** Puts a permission request to the project's rules, and to the user when those leave it open. */
+async function* decide(host: ExternalTurnHost, call: Call, options: AcpPermissionOption[], answer: (answer: PermissionAnswer) => void): AsyncGenerator<AgentEvent, Refusal | undefined> {
+  if (host.signal?.aborted) { answer("cancelled"); return undefined; }
   const blocked = await host.beforeTool(call.tc);
   const question = blocked ? { refused: blocked } : ask(host, call);
-  let granted: boolean;
+  let refusal: Refusal | undefined;
+  const what = describeCall(call);
   if ("refused" in question) {
     yield { type: "execution_diagnostic", level: "warn", message: question.refused };
-    granted = false;
-  } else if ("allowed" in question) {
-    granted = true;
-  } else {
+    refusal = { what, why: question.refused, byUser: false };
+  } else if (!("allowed" in question)) {
     const outcome = yield* host.approve({ ...call.tc, name: call.row.toolName, input: call.row.input }, question.scope, question.description, question.unrecognized, call.row.input, undefined, question.choices);
-    if (host.signal?.aborted) return "cancelled";
+    if (host.signal?.aborted) { answer("cancelled"); return undefined; }
     if (outcome.deferredMessage) yield { type: "execution_diagnostic", level: "info", message: outcome.deferredMessage };
-    granted = outcome.granted;
+    if (!outcome.granted) {
+      const byUser = !outcome.deniedByPolicy && !outcome.deferredMessage;
+      refusal = { what, why: outcome.deferredMessage ?? (byUser ? "The user did not allow this." : "Nothing in this run may allow this."), byUser };
+    }
   }
-  call.refused = !granted;
   // One time only: an "always" answer would change the agent's own settings, which are not
   // Blacksite's to write. "Allow all this turn" is remembered here and answered again each time.
-  const option = options.find((entry) => entry.kind === (granted ? "allow_once" : "reject_once"));
-  if (option) return { optionId: option.optionId };
-  if (granted) yield { type: "execution_diagnostic", level: "warn", message: `${host.agent.name} offered no way to allow this just once, so it was not allowed.` };
-  return "cancelled";
+  const option = options.find((entry) => entry.kind === (refusal ? "reject_once" : "allow_once"));
+  if (!option && !refusal) {
+    refusal = { what, why: `${host.agent.name} offered no way to allow this just once, so it was not allowed.`, byUser: false };
+    yield { type: "execution_diagnostic", level: "warn", message: refusal.why };
+  }
+  call.refused = refusal?.why;
+  answer(option ? { optionId: option.optionId } : "cancelled");
+  return refusal;
+}
+
+function describeCall({ row }: Call): string {
+  const { command, path } = row.input;
+  return typeof command === "string" && command ? `\`${command.length > 300 ? `${command.slice(0, 300)}…` : command}\`` : typeof path === "string" ? `${label(row)} ${path}` : label(row);
+}
+
+/** Something the user did not write, sent where only the user writes. */
+function note(text: string): string {
+  return `<editor_note>\nFrom the editor, not the user.\n\n${text}\n</editor_note>`;
+}
+
+function carryOnNote(refusals: readonly Refusal[]): string {
+  return [
+    ...refusals.map(({ what, why, byUser }) => (byUser ? `The user said no to ${what}.` : `${what} was not run. ${why}`)),
+    refusals.some(({ byUser }) => byUser)
+      ? "That is about this one step; the request itself still stands. Do not try to do the same thing another way."
+      : "That is a rule of the editor, not the user telling you to stop.",
+    "Carry on with the request now, with what is allowed. If it truly cannot be finished without this step, say what you need and why.",
+  ].join("\n");
+}
+
+/** A finished call's result as the agent receives it. */
+function offeredResult({ block, ok, media }: HostToolRun): OfferedResult {
+  const content: OfferedContent[] = [{ type: "text", text: block.content }];
+  for (const { type, source } of media) {
+    if (type === "video") content.push({ type: "text", text: "(A video that cannot be passed on here.)" });
+    else content.push({ type, data: source.data, mimeType: source.media_type });
+  }
+  return { content, ...(ok ? {} : { isError: true }) };
 }
 
 type Question =
@@ -351,6 +497,9 @@ function messagesFrom(items: readonly Item[]): AgentMessage[] {
     if ("text" in item) {
       if (results.length) flush();
       if (item.text.trim()) said.push({ type: "text", text: item.text });
+    } else if ("run" in item) {
+      said.push({ ...item.run.tc, input: shortened(item.run.tc.input) });
+      results.push({ ...item.run.block, content: cutText(item.run.block.content) });
     } else if (item.call.result) {
       const { tc, result } = item.call;
       said.push({ ...tc, input: shortened(tc.input) });
@@ -361,9 +510,13 @@ function messagesFrom(items: readonly Item[]): AgentMessage[] {
   return messages;
 }
 
+function cutText(text: string): string {
+  return text.length > MAX_HISTORY_CHARS ? `${text.slice(0, MAX_HISTORY_CHARS)}… [${text.length - MAX_HISTORY_CHARS} characters left out]` : text;
+}
+
 function shortened(value: Record<string, unknown>): Record<string, unknown> {
   const cut = (entry: unknown): unknown => {
-    if (typeof entry === "string") return entry.length > MAX_HISTORY_CHARS ? `${entry.slice(0, MAX_HISTORY_CHARS)}… [${entry.length - MAX_HISTORY_CHARS} characters left out]` : entry;
+    if (typeof entry === "string") return cutText(entry);
     if (Array.isArray(entry)) return entry.map(cut);
     return entry && typeof entry === "object" ? shortened(entry as Record<string, unknown>) : entry;
   };

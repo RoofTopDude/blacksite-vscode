@@ -12,6 +12,9 @@ import { resolveProjectPythonTool } from "./project-interpreter.js";
 import { runShellCommand, STDERR_MAX, STDOUT_MAX, type OutputListener } from "./run-process.js";
 
 const SHELL_TIMEOUT_MS = 60_000;
+const SHELL_TIMEOUT_MAX_MS = 10 * 60_000;
+const LONG_TIMEOUT_MS = 60 * 60_000;
+const LONG_TIMEOUT_MAX_MS = 6 * 60 * 60_000;
 
 const buildEnv = buildSanitizedProcessEnv;
 
@@ -126,7 +129,8 @@ export async function handleShell(
   const prepared = prepareShell(payload, workspaceRoot, policy, toolchains);
   if ("reply" in prepared) return prepared.reply;
   const { args, cwd, env, resolvedCommand, projectEnvironment } = prepared;
-  const timeoutMs = Math.min(Math.max(Number(payload.timeout) || SHELL_TIMEOUT_MS, 1000), 10 * 60 * 1000);
+  const [usual, most] = payload.longRunning === true ? [LONG_TIMEOUT_MS, LONG_TIMEOUT_MAX_MS] : [SHELL_TIMEOUT_MS, SHELL_TIMEOUT_MAX_MS];
+  const timeoutMs = Math.min(Math.max(Number(payload.timeout) || usual, 1000), most);
 
   const plan = planSpawn(resolvedCommand, args);
   const result = await runShellCommand(plan, cwd, timeoutMs, signal, env, onOutput);

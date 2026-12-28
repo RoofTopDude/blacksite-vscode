@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "daea383207ae0959",
+    "bodySha256": "dbf53680fc9452f6",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -41,6 +41,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -88,7 +89,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8d31a875410b5046"
+        "sha256": "12daa1bcb44c2d63"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -106,7 +107,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "582a0c8b73fc4d06",
+    "bodySha256": "f391180b24fe3cf8",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -161,6 +162,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -208,7 +210,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8d31a875410b5046"
+        "sha256": "12daa1bcb44c2d63"
       },
       "tool_choice": "auto",
       "stream": true,

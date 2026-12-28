@@ -73,8 +73,9 @@ export function absolutePath(target: string, workspaceRoot: string): string {
   let file = target;
   if (/^file:\/\//i.test(target)) {
     try { file = decodeURIComponent(new URL(target).pathname); } catch { /* use it as given */ }
-    if (/^\/[A-Za-z]:/.test(file)) file = file.slice(1);
   }
+  // "/C:/folder", as in a file address: on Windows the slash would make it a folder named "C:".
+  if (process.platform === "win32" && /^\/[A-Za-z]:/.test(file)) file = file.slice(1);
   if (/^~(?=$|[\\/])/.test(file)) file = path.join(os.homedir(), file.slice(1));
   return path.resolve(workspaceRoot, file);
 }
@@ -136,8 +137,29 @@ export function callTitle(call: AcpToolCall): string {
  *  edit, and a search of the web is a request to the web. Only its name gives that one away. */
 export function callKind(call: AcpToolCall): string {
   const kind = call.kind ?? "other";
+  // Said to be a command, but what it runs is a tool of a server.
+  if (call.name === SERVER_TOOL) return "other";
   if (kind === "search" && searchesWeb(call)) return "fetch";
   return diffs(call).length && !["delete", "move", "execute"].includes(kind) ? "edit" : kind;
+}
+
+/** The agent's one tool for calling a server's tools that it was not told about up front. */
+const SERVER_TOOL = "call_mcp_tool";
+
+/** The server and tool a call reaches, or undefined when it is not one to a server. */
+function serverTool(call: AcpToolCall): { server: string; tool: string } | undefined {
+  if (call.name !== SERVER_TOOL) return undefined;
+  const { ServerName: server, ToolName: tool } = rawInput(call);
+  return typeof server === "string" && typeof tool === "string" && tool ? { server, tool } : undefined;
+}
+
+/** Which of the tools this client itself offered under the name `server` a call is to, if any. */
+export function offeredToolName(call: AcpToolCall, server: string, offered: ReadonlySet<string>): string | undefined {
+  if (diffs(call).length) return undefined;
+  const through = serverTool(call);
+  const name = through ? (through.server === server ? through.tool : undefined)
+    : new RegExp(`^mcp_+${server}_+(\\w+)$`).exec(call.name ?? "")?.[1];
+  return name && offered.has(name) ? name : undefined;
 }
 
 function searchesWeb(call: AcpToolCall): boolean {
@@ -211,7 +233,8 @@ export function toolRow(call: AcpToolCall, workspaceRoot: string): ExternalToolR
       break;
     }
   }
-  const label = callTitle(call) || (typeof call.name === "string" ? call.name : "");
+  const reached = serverTool(call);
+  const label = (reached && `${reached.server}: ${reached.tool}`) || callTitle(call) || (typeof call.name === "string" ? call.name : "");
   return row(EXTERNAL_TOOL, { title: label || "Working", kind }, !!label);
 }
 

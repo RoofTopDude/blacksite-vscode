@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "f4ce3c43b053a10a",
+    "bodySha256": "238ccc36e838274a",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -65,6 +65,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -112,7 +113,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "3f3a0dc04c8532fb"
+        "sha256": "53611bf97ec19c4c"
       },
       "stream": true,
       "thinking": {

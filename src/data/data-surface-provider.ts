@@ -7,7 +7,7 @@
 
 import type { DatabaseManager } from "./database-manager.js";
 import { CatalogStore, type CatalogTree, type ObjectDescription, type PreviewOptions, type PreviewResult } from "./catalog-store.js";
-import { QueryService, type QueryResult, type RunQueryOptions, type SavedQuery } from "./query-service.js";
+import { QueryService, type ReadRunner, type QueryResult, type RunQueryOptions, type SavedQuery } from "./query-service.js";
 import type { VectorProvider, VectorSearchHit, VectorStats } from "./vector-provider.js";
 
 export interface DataSurfaceStatus {
@@ -35,9 +35,10 @@ export class DataSurfaceProvider {
   constructor(
     private readonly db: DatabaseManager,
     private vectors: VectorProvider,
+    readElsewhere?: ReadRunner,
   ) {
     this.catalog = new CatalogStore(db);
-    this.queries = new QueryService(db);
+    this.queries = new QueryService(db, readElsewhere);
   }
 
   /** Swap the active vector backend (exact_local ⇄ pgvector_container). */

@@ -3,16 +3,18 @@ import { ChevronUp, Map as MapIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { post } from "@/lib/bridge";
 import { countLabel, formatClock, formatCostUsd, formatDuration, formatTokenCount, joinParts, liveElapsedMs, shortText } from "@/lib/format";
-import { conversationStats, currentActionOf, isTerminalTool, latestAssistantTurn, pendingItemsOf, toolCallLiveElapsedMs, toolStateClass, turnIsLive, type Turn } from "@/lib/chat-model";
+import { backgroundCallsOf, conversationStats, currentActionOf, isTerminalTool, latestAssistantTurn, pendingItemsOf, toolCallLiveElapsedMs, toolStateClass, turnIsLive, type ToolCall, type Turn } from "@/lib/chat-model";
 import { callPhrase, thoughtLine } from "@/lib/activity";
 import { footprintOf, whereNow, type Footprint, type FootprintFile, type FootprintFolder } from "@/lib/footprint";
 import { actions, contextMeter, useStore, type Store } from "@/lib/store";
 import { terminalTail } from "@/lib/terminal-output";
+import { googlePlanLeft } from "@/lib/antigravity-usage";
 import { chatCredits, planLeft } from "@/lib/chatgpt-usage";
 import { cacheHitRatePct, usageTotal } from "@/lib/tokens";
 import { useLiveClock } from "@/lib/use-live-clock";
 import { Ticker } from "@/lib/use-tween";
 import { Unfold } from "@/components/ui/unfold";
+import { planFor, selectedModelInfo } from "@/components/settings/helpers";
 import { SignalDot, type SignalTone } from "./signal";
 
 interface Now {
@@ -29,11 +31,13 @@ interface Now {
   live: boolean;
   /** The call to bring into view when the line is clicked. */
   callId: string;
+  /** Calls running while it does that. */
+  background: ToolCall[];
   /** Stopped for the user, who has the request itself right below. */
   waiting: boolean;
 }
 
-const RESTING: Now = { tone: "idle", title: "", target: "", aside: "", detail: "", elapsedMs: null, live: false, callId: "", waiting: false };
+const RESTING: Now = { tone: "idle", title: "", target: "", aside: "", detail: "", elapsedMs: null, live: false, callId: "", background: [], waiting: false };
 
 /** Null when there is nothing to say: a finished turn speaks for itself. */
 function describeNow(store: Store, clock: number): Now | null {
@@ -52,18 +56,23 @@ function describeNow(store: Store, clock: number): Now | null {
     if (!live) return { ...RESTING, tone: "info", title: "Starting", detail: deferred, live: true };
     const turnMs = liveElapsedMs(live.startedAt, live.endedAt, clock);
     const action = currentActionOf(live);
+    const background = backgroundCallsOf(live);
     if (action) {
       const { verb, target } = callPhrase(action.call);
       const tail = isTerminalTool(action.call.toolName) ? terminalTail(action.call.output) : "";
       return {
         ...RESTING, tone: "info", title: verb, target, aside: action.laneLabel ?? whereNow(live),
-        detail: deferred || tail || thoughtLine(live), elapsedMs: toolCallLiveElapsedMs(action.call, clock), live: true, callId: action.call.id,
+        detail: deferred || tail || thoughtLine(live), elapsedMs: toolCallLiveElapsedMs(action.call, clock), live: true, callId: action.call.id, background,
       };
+    }
+    // Nothing left to do without it: the line is about the call being waited for.
+    if (background.length > 0 && live.providerActivity?.phase === "background") {
+      return { ...RESTING, tone: "info", title: live.providerActivity.message, detail: deferred, elapsedMs: toolCallLiveElapsedMs(background[0]!, clock), live: true, callId: background[0]!.id };
     }
     const thinking = live.thinkingActive;
     return {
       ...RESTING, tone: "info", title: live.providerActivity?.message || (thinking ? "Thinking" : live.raw ? "Writing" : "Working"),
-      detail: deferred || (thinking ? thoughtLine(live) : ""), elapsedMs: turnMs, live: true,
+      detail: deferred || (thinking ? thoughtLine(live) : ""), elapsedMs: turnMs, live: true, background,
     };
   }
   const latest = latestAssistantTurn(chat);
@@ -90,6 +99,7 @@ function NowLine({ now }: { now: Now }) {
     </>
   );
   const className = "status-now";
+  const [aside] = now.background;
   return (
     <div>
       {now.callId
@@ -97,6 +107,11 @@ function NowLine({ now }: { now: Now }) {
         : <div className={className} data-run-status={now.tone} role="status">{body}</div>}
       {/* The height is held while it runs: this line changes many times a second, and one that came
           and went would move the transcript with it. */}
+      {aside && (
+        <button type="button" className="status-background" title="Show it in the conversation, where you can stop it" onClick={() => actions.revealToolCall(aside.id)}>
+          In the background: {now.background.map((call) => { const { verb, target } = callPhrase(call); return target ? `${verb} ${target}` : verb; }).join(", ")}
+        </button>
+      )}
       {(now.detail || (now.live && !now.waiting)) && <div className="status-detail" title={now.detail || undefined}>{now.detail}</div>}
     </div>
   );
@@ -171,6 +186,8 @@ function SessionFacts({ store }: { store: Store }) {
   const budget = runtime?.costBudget;
   const plan = runtime?.chatgptUsage;
   const left = plan ? planLeft(store.chatgpt.limits) : "";
+  const googleLeft = store.settings.provider === "gemini" && planFor(store.settings, "gemini") === "google"
+    ? googlePlanLeft(store.antigravity.limits ?? [], selectedModelInfo(store.settings, store.allModels)?.name ?? "") : "";
   const cached = cacheHitRatePct(usage);
   const total = usageTotal(usage);
   const canCompact = !!runtime && !runtime.isCompacting && !chat.running && (runtime.compressibleMessageCount ?? 0) > 0;
@@ -197,6 +214,7 @@ function SessionFacts({ store }: { store: Store }) {
         {plan && row("ChatGPT usage", chatCredits(plan),
           `Estimated from this chat's tokens and OpenAI's published credit rates, including subagents and helper calls. OpenAI does not report usage per chat.${plan.partial ? " Some calls used a model or speed with no published rate and aren't counted." : ""}`)}
         {left && row("Plan left", left, "What is left of your ChatGPT plan's Codex allowance, shared with everything else that uses it.")}
+        {googleLeft && row("Plan left", googleLeft, "What is left of your Google plan's allowance for this model, shared with everything else that uses Antigravity.")}
         {total > 0 && row("Tokens", joinParts([formatTokenCount(total), cached !== null ? `${cached}% from cache` : ""]), `${formatTokenCount(usage.output)} generated.`)}
         {row("Steps", joinParts([String(stats.toolCalls), stats.approvals ? countLabel(stats.approvals, "approval") : "", stats.failures ? `${stats.failures} failed` : ""]))}
       </dl>

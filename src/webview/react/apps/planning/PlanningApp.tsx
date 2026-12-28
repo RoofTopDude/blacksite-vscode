@@ -17,6 +17,7 @@ import {
   type Plan,
   type PlanningCounts as Counts,
   type PlanningDocument as PlanningDoc,
+  type PlanReadiness,
   type Step,
   type TodoRun,
 } from "./types";
@@ -491,16 +492,18 @@ function AgentArchiveToggle({ planId, allowed }: { planId: string; allowed: bool
  * advance any step/phase. Approving lifts the gate. Once approved, this disappears and the
  * compact ExecutionToggle chip in the header carries the pause/resume control instead.
  */
-function ExecutionGate({ planId, approved, status }: { planId: string; approved: boolean; status: string }) {
+function ExecutionGate({ planId, approved, status, ready }: { planId: string; approved: boolean; status: string; ready?: PlanReadiness }) {
   const terminal = status === "completed" || status === "cancelled" || status === "archived";
   if (approved || terminal) return null;
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border p-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
-        <div className="text-sm font-semibold text-foreground">Awaiting your go-ahead</div>
-        <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
-          The agent will keep planning, researching, and asking questions — but won&apos;t start implementing until you approve.
-        </div>
+        <div className="text-sm font-semibold text-foreground">{ready ? "Ready for your review" : "Awaiting your go-ahead"}</div>
+        {ready ? <Readiness ready={ready} /> : (
+          <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
+            The agent will keep planning, researching, and asking questions — but won&apos;t start implementing until you approve.
+          </div>
+        )}
       </div>
       <div className="flex shrink-0 gap-1.5">
         <Button
@@ -519,6 +522,23 @@ function ExecutionGate({ planId, approved, status }: { planId: string; approved:
           Run plan…
         </Button>
       </div>
+    </div>
+  );
+}
+
+function Readiness({ ready }: { ready: PlanReadiness }) {
+  const list = (title: string, entries: string[]) => entries.length > 0 && (
+    <div>
+      <div className="font-medium text-foreground">{title}</div>
+      <ul className="ml-4 list-disc">{entries.map((entry) => <li key={entry}><PlanMarkdown raw={entry} variant="inline" /></li>)}</ul>
+    </div>
+  );
+  return (
+    <div className="mt-1 flex flex-col gap-1.5 text-xs leading-snug text-muted-foreground [overflow-wrap:anywhere]">
+      {ready.summary && <div><PlanMarkdown raw={ready.summary} variant="inline" /></div>}
+      {list("Still open", ready.open)}
+      {list("Worth considering, not in the plan", ready.ideas)}
+      <div>{ready.checkedBy === "reviewer" ? "Checked against your messages by a separate reviewer." : "Checked against your messages by the agent that wrote it. No separate reviewer was available."}</div>
     </div>
   );
 }
@@ -656,6 +676,7 @@ function PlanCard(
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {progress.blocked > 0 && <span className="text-[color:var(--s-err)]">{progress.blocked} blocked</span>}
+            {!terminal && !approved && plan.ready && <span className="text-[color:var(--s-ok)]">Ready for review</span>}
             {!terminal && <ExecutionToggle planId={plan.id} approved={approved} />}
             <AgentArchiveToggle planId={plan.id} allowed={!!plan.agentCanArchive} />
           </div>
@@ -687,7 +708,7 @@ function PlanCard(
       </div>
       {!approved && !terminal && (
         <div className="pb-3">
-          <ExecutionGate planId={plan.id} approved={approved} status={plan.status} />
+          <ExecutionGate planId={plan.id} approved={approved} status={plan.status} ready={plan.ready} />
         </div>
       )}
       <div className="flex flex-col gap-2 pb-3">

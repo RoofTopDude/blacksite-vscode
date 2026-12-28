@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "fs";
 import * as path from "path";
 import { toolRoundFingerprint } from "./orchestration/tool-round-fingerprint.js";
@@ -57,7 +58,9 @@ import {
   type TransportContext,
 } from "@blacksite-agent/llm";
 import {
-  CONTEXT_TOOLS, WORKSPACE_TOOLS, MEMORY_TOOLS, DIAGNOSTICS_TOOLS, CODE_INTEL_TOOLS, GIT_TOOLS, TEST_TOOLS, WORKTREE_TOOLS, SUBAGENT_TOOLS, SERVICE_TOOLS, BROWSER_TOOLS, RESEARCH_TOOLS, SEQUENCE_TOOLS, LOOP_TOOLS, UI_TOOLS, PLANNING_TOOLS, TICKET_TOOLS, GRAPH_TOOLS, WORK_GRAPH_TOOLS, DATA_TOOLS, TRANSCRIPT_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS, DIAGRAM_TOOLS, AGENT_MEMORY_TOOLS, RESULT_PAGING_TOOLS, REFERENCE_TOOLS, SKILL_TOOLS,
+  CONTEXT_TOOLS, WORKSPACE_TOOLS, MEMORY_TOOLS, DIAGNOSTICS_TOOLS, CODE_INTEL_TOOLS, GIT_TOOLS, TEST_TOOLS, WORKTREE_TOOLS, SUBAGENT_TOOLS, SERVICE_TOOLS, BROWSER_TOOLS, RESEARCH_TOOLS, SEQUENCE_TOOLS, LOOP_TOOLS, UI_TOOLS, PLANNING_TOOLS, TICKET_TOOLS, GRAPH_TOOLS, WORK_GRAPH_TOOLS, DATA_TOOLS, TRANSCRIPT_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS, DIAGRAM_TOOLS, AGENT_MEMORY_TOOLS, RESULT_PAGING_TOOLS, REFERENCE_TOOLS, SKILL_TOOLS, BACKGROUND_TOOLS,
+  canRunInBackground,
+  withoutBackground,
   resolveToolDispatch,
   validateToolInput,
   describeExpectedToolShape,
@@ -71,10 +74,14 @@ import {
 export { isMutatingServiceTool } from "./tools/definitions.js";
 import type { ToolDefinition, QCardOption, QCardQuestion } from "./tools/definitions.js";
 import { ToolOutputStore } from "./agent/tool-output-store.js";
+import {
+  BACKGROUND_GRACE_MS, BackgroundJobs, backgroundResultText, backgroundSection, describeJob, interruptedText, MAX_BACKGROUND_JOBS,
+  processEndedText, spellDuration, splitBackground, startedResult, type BackgroundJob, type RunningProcess,
+} from "./agent/background-jobs.js";
 import { isParallelSubagent, mergeAsyncGenerators, spawnLane } from "./agent/lanes.js";
 import { EDIT_WRITE_SCOPE, isEventStream, toolHandlerFor } from "./agent/tool-handlers.js";
 import type { BatchReview, ToolHost } from "./agent/tool-host.js";
-import { isOk, summarizeResult } from "./agent/tool-results.js";
+import { isOk, runtimeResultOrError, summarizeResult } from "./agent/tool-results.js";
 // Re-exported: specs and older call sites import these from here.
 export { mergeAsyncGenerators } from "./agent/lanes.js";
 export { recordUiPreferenceFromAnswer, uiPreferenceKeyFor, type UiPreferenceRecord } from "./agent/question-card.js";
@@ -131,7 +138,7 @@ import {
   TurnApprovalGrants,
   type ApprovalScope,
 } from "./approval-scope.js";
-import { planModeMcpRefusal, planModeRefusal, planModeWithholds } from "./plan-mode-policy.js";
+import { PLAN_MODE_CARRY_ON, planModeMcpRefusal, planModeRefusal, planModeWithholds } from "./plan-mode-policy.js";
 import { mutationTargets, outOfScope, scopeGateDescription } from "./orchestration/contract-scope.js";
 import type { CheckEvidence, ObservedChange } from "./orchestration/work-receipt.js";
 import { isMcpTypedToolName, type McpTypedTool } from "./mcp-tool-catalog.js";
@@ -144,8 +151,9 @@ import type { Checkpoint } from "./checkpoint.js";
    keep working, and so the split stays an internal file-layout change rather than an API
    break. Import them directly from their own modules in new code. */
 import { saveReceived, type ReceivedFile } from "./agent/received-files.js";
-import { chatFingerprint, chatTranscript, runExternalTurn } from "./agent/external-turn.js";
+import { chatFingerprint, chatTranscript, runExternalTurn, type HostToolRun } from "./agent/external-turn.js";
 import type { ExternalAgent, ExternalTurn } from "./external-agent/external-agent.js";
+import { offeredTools } from "./external-agent/offered-tools.js";
 import { sanitizePendingGateForPersistence, stripMediaForPersistence, wrapAttachedContext, wrapHeldContext, wrapStableAttachedContext } from "./agent/transcript-hygiene.js";
 
 
@@ -303,6 +311,8 @@ const MAX_CLIP_BYTES = 10 * 1024 * 1024;
 export const UNSHEDDABLE_TOOL_NAMES: readonly string[] = ["question_card"];
 
 
+/** How often a long wait for a background call says that it is still waiting. */
+const WAITING_REPEAT_MS = 60_000;
 const MAX_INTERNAL_AUTO_CONTINUE_TURNS = 3;
 /**
  * Forced end-of-turn continuations allowed to prompt for a Codebase Map note
@@ -601,6 +611,13 @@ function mcpArgumentError(resolution: McpServerResolution | undefined, payload: 
     + `Expected args: ${shape}. Correct the arguments and call mcp_call_tool again.`;
 }
 
+/** Nobody is held up by a background call, so it is given hours where it would have had minutes. */
+function withLongerLimits(runtimeType: string, payload: Record<string, unknown>): Record<string, unknown> {
+  if (runtimeType === "system.shell") return { ...payload, longRunning: true };
+  if (runtimeType === "test.run" && payload["timeoutMs"] === undefined) return { ...payload, timeoutMs: 60 * 60_000 };
+  return payload;
+}
+
 /** Origins that continue the request they follow instead of starting a new one. */
 export function continuesRequest(origin: TurnOrigin | undefined): boolean {
   return origin === "conductor" || origin === "resume" || origin === "stop_hook";
@@ -660,6 +677,20 @@ export class AgentSession {
   private _activeRunNotice?: string;
   /** Messages the user sent mid-run, waiting for the run's next step. See enqueueSteer. */
   private _steers: SteerMessage[] = [];
+  /** Calls going on while the agent does something else. Empty between turns: see _settleJobs. */
+  private readonly _jobs = new BackgroundJobs();
+  /** What the last turn left to say about its background calls, for the start of the next one. */
+  private _jobNotes: string[] = [];
+  /** Processes started with process_start that have not ended, as far as the agent knows. */
+  private readonly _processes = new Map<string, RunningProcess>();
+  /** When each file was last edited, as a running count, so that a check can be held to the files as
+   *  they were when it started. */
+  private readonly _editedAt = new Map<string, number>();
+  private _editSeq = 0;
+  /** The background call whose edits are being recorded, while they are. */
+  private _editingJob: BackgroundJob | undefined;
+  /** Where the edit count stood when a lane's call started, by the call's input. */
+  private readonly _laneCallSeq = new WeakMap<object, number>();
   /** The running turn of an agent with its own loop, and the conversation it left behind. */
   private _externalTurn?: ExternalTurn;
   private _externalSession?: { id: string; upTo: string };
@@ -810,6 +841,8 @@ export class AgentSession {
       not invalidate provider prompt caches and remain current across tool continuations. */
   private _requestMode: RequestMode = "auto";
   private _activeRequestMode: ActiveRequestMode = "general";
+  /** Calls of the current round that plan mode refused. */
+  private _planRefusals = 0;
   private _requestModePrompt = "";
   /**
    * Skill bodies the agent has loaded this session, in load order.
@@ -1015,6 +1048,7 @@ export class AgentSession {
    */
   requestPause(): void {
     this._pauseRequested = true;
+    this._jobs.wake();
   }
 
   /** Drop a pause that was requested but not yet taken. */
@@ -1071,11 +1105,12 @@ export class AgentSession {
    */
   private _attachedPieces(): AttachedContextPieces {
     return {
-      requestProfile: this._requestModePrompt,
+      requestProfile: this._requestGuidance(),
       skills: this._skillContext(),
       workspace: this._workspaceContext,
       runNotice: this._activeRunNotice ?? "",
       contextStatus: this._contextStatusLine(),
+      background: backgroundSection(this._jobs.running, [...this._processes.values()]),
       checklist: this._completionChecklist(),
     };
   }
@@ -1239,6 +1274,7 @@ export class AgentSession {
       verification: this._verification.status !== "idle" ? { ...this._verification, files: [...this._verification.files] } : undefined,
       verificationEnforcementCount: this._verificationEnforcementCount || undefined,
       createdFiles: this._createdFiles.size > 0 ? [...this._createdFiles] : undefined,
+      backgroundNotes: this._outstandingJobNotes(),
     };
     if (includeFullHistory) state.fullHistory = stripMediaForPersistence(this._fullHistory);
     return state;
@@ -1299,6 +1335,7 @@ export class AgentSession {
     this._verificationEnforcementCount = state.verificationEnforcementCount ?? 0;
     this._verificationBeforeEdits = undefined;
     this._createdFiles = new Set((state.createdFiles ?? []).filter((entry) => typeof entry === "string"));
+    this._jobNotes = (state.backgroundNotes ?? []).filter((entry) => typeof entry === "string");
     this._isCompacting = false;
     this._externalSession = state.externalSession;
     if (sameModel) this._providerTurnSession.importState?.(state.providerState);
@@ -1425,19 +1462,33 @@ export class AgentSession {
   private _relayLaneToolEvent(event: AgentEvent, inputs: Map<string, Record<string, unknown>>): void {
     if (event.type === "tool_call_start") {
       inputs.set(event.toolCallId, event.input);
+      this._laneCallSeq.set(event.input, this._editSeq);
       return;
     }
     if (event.type !== "tool_call_result") return;
     const input = inputs.get(event.toolCallId) ?? {};
     inputs.delete(event.toolCallId);
     this._trackToolResultForNotes(event.toolName, event.result);
-    this._trackVerification(event.toolName, input, event.result, event.ok);
+    this._trackVerification(event.toolName, input, event.result, event.ok, this._laneCallSeq.get(input));
     // A lane's edit makes this session's copy of the file stale just as its own would.
     this._freshness.recordWriteFromResult(event.toolName, event.result);
   }
 
-  /** Fold mutations and explicit checks into one user-visible completion gate. */
-  private _trackVerification(toolName: string, input: unknown, result: unknown, ok: boolean): unknown {
+  private _noteEdits(files: readonly string[]): void {
+    for (const file of files) {
+      this._editedAt.set(file, ++this._editSeq);
+      this._editingJob?.files.add(file);
+    }
+  }
+
+  /** Files edited since the count stood at `seq`, other than by `job` itself. */
+  private _editsSince(seq: number, job?: BackgroundJob): string[] {
+    return [...this._editedAt].filter(([file, at]) => at > seq && !job?.files.has(file)).map(([file]) => file);
+  }
+
+  /** Fold mutations and explicit checks into one user-visible completion gate. `startedAt` is the
+   *  edit count when the call began: a check says nothing about an edit made while it ran. */
+  private _trackVerification(toolName: string, input: unknown, result: unknown, ok: boolean, startedAt = this._editSeq): unknown {
     if (!result || typeof result !== "object") return result;
     const row = result as Record<string, unknown>;
     const call = input && typeof input === "object" ? input as Record<string, unknown> : {};
@@ -1465,6 +1516,7 @@ export class AgentSession {
         if (removed.some((file) => this._createdFiles.delete(file))) for (const file of destinations) this._createdFiles.add(file);
         added = destinations;
       }
+      this._noteEdits([...added, ...removed]);
       if (added.some((file) => isScratchPath(file))) ensureScratchIgnored(this.opts.workspaceRoot);
       if (this.opts.workContract) this._observeContractChange(toolName, added, removed, row);
       // Prose, images and scratch scripts have no check to run, so they are never owed one.
@@ -1486,7 +1538,12 @@ export class AgentSession {
     if (!method || outstanding.length === 0) return result;
     const passed = verificationPassed(toolName, row, ok);
     const detail = verificationDetail(toolName, row, passed);
-    const coverage = this._checkCoverage(toolName, call, row, passed, outstanding);
+    const since = new Set(this._editsSince(startedAt));
+    const seen = outstanding.filter((file) => !since.has(file));
+    if (seen.length === 0) {
+      return { ...row, verificationNote: `This check started before the last edit to every file still owing one (${checklistPaths(outstanding)}), so it does not count for them. Run it again.` };
+    }
+    const coverage = this._checkCoverage(toolName, call, row, passed, seen);
     const next = recordCheck(this._verification, coverage, method, detail, Date.now());
     if (next && this.opts.workContract) {
       this._contractChecks.push({ kind: "check", method, passed: [...coverage.passed], failed: [...coverage.failed], at: new Date().toISOString() });
@@ -1929,6 +1986,7 @@ export class AgentSession {
   enqueueSteer(steer: SteerMessage): void {
     this._steers.push(steer);
     this._externalTurn?.wake();
+    this._jobs.wake();
   }
 
   /** Remove and return steers the run ended without delivering. */
@@ -2407,7 +2465,7 @@ export class AgentSession {
     return filterConfiguredServiceTools(this.opts.configuredServices);
   }
 
-  private _getTools(): ToolDefinition[] {
+  private _getTools(mode: ActiveRequestMode = this._activeRequestMode): ToolDefinition[] {
     // Ordered by how often the agent reaches for each family — highest-frequency first, so
     // the most-used tools sit early in the catalog the model scans and rarely-used
     // integrations sit last. Conditional families appear only when their provider is wired.
@@ -2437,6 +2495,8 @@ export class AgentSession {
       const canFollowUp = !!this.opts.subagentProvider.followUp;
       all.push(...SUBAGENT_TOOLS.filter((t) => canFollowUp || t.name !== "subagent_followup"));
     }
+    const background = this._canBackground();
+    if (background) all.push(...BACKGROUND_TOOLS);
     all.push(...RESULT_PAGING_TOOLS);
     if (this._contextFlags().awareness === "status+tool") all.push(...CONTEXT_TOOLS);
     if (this.opts.transcriptProvider || this._compressedSummary) all.push(...TRANSCRIPT_TOOLS);
@@ -2460,7 +2520,7 @@ export class AgentSession {
     // mcp_call_tool too, see _runToolCall); its approval gates still apply.
     if (this.opts.mcpServerProvider) {
       for (const typed of this._mcpTypedTools().values()) {
-        if (this._activeRequestMode === "plan" && typed.destructive) continue;
+        if (mode === "plan" && typed.destructive) continue;
         all.push(typed.definition);
       }
     }
@@ -2470,11 +2530,12 @@ export class AgentSession {
     const filtered = this._disabledTools.size ? usable.filter((t) => !this._disabledTools.has(t.name)) : usable;
     // Plan mode is read-only by construction: the mutating tools are not offered at all, so the
     // model plans with what it can actually use instead of being asked to hold back.
-    const modeFiltered = this._activeRequestMode === "plan"
+    const modeFiltered = mode === "plan"
       ? filtered.filter((t) => !planModeWithholds(t.name))
       : filtered;
     // UI_TOOLS are always included and not user-toggleable
-    const available = [...modeFiltered, ...UI_TOOLS];
+    const offered = [...modeFiltered, ...UI_TOOLS];
+    const available = background ? offered : offered.map(withoutBackground);
     return this._onDemandTools() ? [...available, ...TOOL_LOADING_TOOLS] : available;
   }
 
@@ -2899,7 +2960,10 @@ export class AgentSession {
     if (this._activeRequestMode === "plan") {
       const dispatch = this._dispatch(tc);
       const refusal = planModeRefusal(tc.name, dispatch.runtimeType, dispatch.payload);
-      if (refusal) return { ok: false, error: refusal };
+      if (refusal) {
+        this._planRefusals++;
+        return { ok: false, error: refusal };
+      }
     }
     const missing = this._missingCommandError(tc);
     if (missing) return missing;
@@ -3069,7 +3133,8 @@ export class AgentSession {
           decision = "deny";
           deferredMessage = error.message;
         } finally {
-          this._pendingGate = undefined;
+          // A background call can be asking at the same time; its question is not this one's to close.
+          if (this._pendingGate?.toolCallId === tc.id) this._pendingGate = undefined;
           yield { type: "runtime_state", state: this.runtimeState };
           if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint();
         }
@@ -3826,8 +3891,9 @@ export class AgentSession {
         this._activeRunNotice = this._pendingRunNotice;
         this._pendingRunNotice = undefined;
         this._pauseRequested = false;
-        for await (const event of this._sendCore(content, options)) {
+        for await (const event of this._withJobEvents(this._sendCore(content, options))) {
           if (event.type === "turn_complete") {
+            yield* this._settleJobs();
             const contextReport = this._takeContextReport();
             if (contextReport) yield contextReport;
             const outcome = await this._runHook({ event: "Stop", stopReason: event.stopReason, ...(resumes ? { stopHookActive: true } : {}) });
@@ -3859,6 +3925,7 @@ export class AgentSession {
       if (stopReason) stopReason = "error";
       throw error;
     } finally {
+      this._abandonJobs();
       // Also notify on thrown failures or a consumer closing the stream early.
       // Do not yield from finally: a closed consumer would leave the generator suspended.
       if (stopReason) await this._runHook({ event: "Stop", stopReason });
@@ -3919,6 +3986,7 @@ export class AgentSession {
       searchMemory: (payload) => this._handleMemorySemanticSearch(payload),
       refreshWorkspace: () => this._handleWorkspaceRefresh(),
       contextTool: (payload) => this._handleContextTool(payload),
+      backgroundTool: (payload) => this._handleBackgroundTool(payload),
       noteRecovery: (payload) => this._noteRecovery(payload),
       loadedSkills: () => this.loadedSkills,
       keepSkill: (name, markdown) => { this._loadedSkills.set(name, markdown); },
@@ -3991,6 +4059,14 @@ export class AgentSession {
       yield { type: "execution_diagnostic", level: "info", message: "Cancelled before batch review." };
       throw new Error("Cancelled.");
     }
+    const purposes = new Map<string, string>();
+    toolCalls = toolCalls.map((tc) => {
+      if (!canRunInBackground(tc.name)) return tc;
+      const { input, purpose } = splitBackground(tc.input as Record<string, unknown>);
+      if (input === tc.input) return tc;
+      if (purpose !== undefined && this._canBackground()) purposes.set(tc.id, purpose);
+      return { ...tc, input };
+    });
     const batch = await this._reviewBatch(toolCalls);
     const results: ToolResultBlock[] = [];
     for (let at = 0; at < toolCalls.length;) {
@@ -3998,8 +4074,14 @@ export class AgentSession {
         yield { type: "execution_diagnostic", level: "info", message: "Cancelled before tool execution." };
         throw new Error("Cancelled.");
       }
+      const purpose = purposes.get(toolCalls[at]!.id);
+      if (purpose !== undefined) {
+        results.push(yield* this._runInBackground(toolCalls[at]!, purpose, batch, pendingMedia));
+        at++;
+        continue;
+      }
       let end = at;
-      while (end < toolCalls.length && isParallelSubagent(toolCalls[end]!)) end++;
+      while (end < toolCalls.length && !purposes.has(toolCalls[end]!.id) && isParallelSubagent(toolCalls[end]!)) end++;
       if (end > at) {
         results.push(...yield* this._runLanes(toolCalls.slice(at, end)));
         at = end;
@@ -4009,6 +4091,268 @@ export class AgentSession {
       }
     }
     return results;
+  }
+
+  // ── Background calls ────────────────────────────────────────────────────────────────────
+
+  /** A lane reports back in one go, and an agent with its own loop has its own way of doing this. */
+  private _canBackground(): boolean {
+    return !this.opts.delegatedLane && !this.opts.externalAgent && !this._disabledTools.has("background_jobs");
+  }
+
+  /** Starts a call and goes on without it, unless it ends (or fails) straight away. A question it
+   *  raises is settled first: the agent does not move on from a call the user may still refuse. */
+  private async *_runInBackground(tc: ToolUseBlock, purpose: string, batch: BatchReview, pendingMedia: MediaBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock> {
+    const input = tc.input as Record<string, unknown>;
+    const lane = tc.name.startsWith("subagent_");
+    const key = tc.name === "subagent_followup" ? `followup ${String(input["subRequestId"] ?? "")}` : `${tc.name} ${JSON.stringify(input)}`;
+    const same = this._jobs.sameAs(key);
+    const lanes = this._jobs.running.filter((job) => job.spec.toolName.startsWith("subagent_")).length;
+    const laneLimit = Math.max(1, this.opts.subagentMaxConcurrent ?? 4);
+    const refused = same
+      ? `This is already running as ${same.id}, started ${spellDuration(same.elapsedMs())} ago. Its result reaches you when it is there.`
+      : this._jobs.running.length >= MAX_BACKGROUND_JOBS || (lane && lanes >= laneLimit)
+        ? `${lane && lanes >= laneLimit ? `${lanes} subagents are` : `${MAX_BACKGROUND_JOBS} calls are`} already running in the background, which is the most at once. Wait for one with background_jobs, or stop one you no longer need.`
+        : undefined;
+    if (refused) return yield* this._refuseCall(tc, { ok: false, error: refused }, Date.now());
+
+    const media: MediaBlock[] = [];
+    const { job, early } = this._jobs.start({
+      toolCallId: tc.id, toolName: tc.name, what: describeJob(tc.name, input), purpose, key,
+      editsAtStart: this._editSeq, media, signal: this._signal,
+      run: (started) => this._runToolCall(tc, batch, media, started),
+    });
+    // A lane has nothing to say in its first second except that it could not start.
+    let left = Math.min(this.opts.backgroundGraceMs ?? BACKGROUND_GRACE_MS, lane ? 300 : Infinity);
+    for (;;) {
+      while (early.length) yield early.shift()!;
+      if (!job.running || (left <= 0 && !job.asking)) break;
+      const since = Date.now();
+      const asking = job.asking > 0;
+      await this._jobs.changed(asking ? undefined : left);
+      if (!asking) left -= Math.max(1, Date.now() - since);
+    }
+    if (job.outcome) {
+      this._jobs.forget(job);
+      pendingMedia.push(...media);
+      return job.outcome.block;
+    }
+    job.detached = true;
+    yield { type: "background_started", toolCallId: tc.id, purpose };
+    return { type: "tool_result", tool_use_id: tc.id, content: JSON.stringify(startedResult(job)) };
+  }
+
+  /** The tool host as a background call sees it: stopped on its own, and its output kept. */
+  private _jobHost(job: BackgroundJob): ToolHost {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- the generator below needs the session
+    const session = this;
+    const own: Pick<ToolHost, "signal" | "keepOutput" | "approve" | "relayLaneEvent"> = {
+      signal: job.abort.signal,
+      keepOutput: (text) => job.addOutput(text),
+      approve: async function* (...args) {
+        job.asking++;
+        try {
+          return yield* session._approvalGate(...args);
+        } finally {
+          job.asking--;
+          session._jobs.wake();
+        }
+      },
+      relayLaneEvent: (event, inputs) => this._asJob(job, () => this._relayLaneToolEvent(event, inputs)),
+    };
+    return Object.create(this._toolHost, Object.getOwnPropertyDescriptors(own)) as ToolHost;
+  }
+
+  private _asJob<T>(job: BackgroundJob | undefined, record: () => T): T {
+    this._editingJob = job;
+    try { return record(); } finally { this._editingJob = undefined; }
+  }
+
+  /** The user ends a background call from its row. False when it is not running any more. */
+  stopBackground(toolCallId: string): boolean {
+    const job = this._jobs.find(toolCallId);
+    if (!job?.running) return false;
+    void this._jobs.stop(job, "The user stopped it.");
+    return true;
+  }
+
+  private async *_handleBackgroundTool(payload: Record<string, unknown>): AsyncGenerator<AgentEvent, unknown> {
+    const named = (Array.isArray(payload["jobs"]) ? payload["jobs"] : []).map(String);
+    const jobs = named.map((id) => this._jobs.find(id));
+    const describe = (job: BackgroundJob) => ({
+      job: job.id, what: job.spec.what, ...(job.spec.purpose ? { startedFor: job.spec.purpose } : {}),
+      status: job.running ? "running" : "ended, its result follows", elapsed: spellDuration(job.elapsedMs()),
+    });
+    const unknown = named.filter((_, index) => !jobs[index]?.detached);
+    if (unknown.length) {
+      const running = this._jobs.running.map((job) => job.id);
+      return { ok: false, error: `No background job ${unknown.join(", ")}. A job whose result you have received is gone. Running: ${running.join(", ") || "none"}.` };
+    }
+    const chosen = jobs as BackgroundJob[];
+    switch (payload["op"]) {
+      case "list":
+        return { ok: true, jobs: this._jobs.open.map(describe), processes: [...this._processes.values()].map(({ handleId, what }) => ({ handleId, what })) };
+      case "look":
+        if (!chosen.length) return { ok: false, error: "Name the job to look at in `jobs`." };
+        return { ok: true, jobs: chosen.map((job) => ({ ...describe(job), ...(job.lastStep ? { lastStep: job.lastStep } : {}), output: job.tail.slice(-4_000) || "Nothing printed so far." })) };
+      case "stop": {
+        if (!chosen.length) return { ok: false, error: "Name the job to stop in `jobs`." };
+        await Promise.all(chosen.map((job) => this._jobs.stop(job, "You stopped it.")));
+        return {
+          ok: true,
+          stopped: chosen.map((job) => {
+            this._jobs.forget(job);
+            const { content } = job.outcome!.block;
+            return { job: job.id, what: job.spec.what, output: job.tail.slice(-4_000), result: typeof content === "string" ? content : JSON.stringify(content) };
+          }),
+        };
+      }
+      default: {
+        const waited = chosen.length ? chosen : this._jobs.open;
+        if (!waited.length) return { ok: true, note: "Nothing is running in the background." };
+        const seconds = Math.min(Math.max(Number(payload["timeoutSeconds"]) || 600, 1), 3_600);
+        const deadline = Date.now() + seconds * 1000;
+        const enough = (): boolean => payload["until"] === "all" ? waited.every((job) => !job.running) : waited.some((job) => !job.running);
+        yield* this._waitForJobs(waited, () => enough() || this._steers.length > 0 || this._pauseRequested, deadline);
+        const ended = waited.filter((job) => !job.running).map((job) => job.id);
+        const running = this._jobs.running.map((job) => job.id);
+        return {
+          ok: true, ended, running,
+          note: enough() ? "The results follow as messages."
+            : this._steers.length > 0 ? "The user sent a message, which follows. What is running carries on."
+              : this._pauseRequested ? "The run is being paused." : `Still running after ${spellDuration(seconds * 1000)}. Wait again, look at its output, or stop it.`,
+        };
+      }
+    }
+  }
+
+  /** Waits without calling the model, and says so to whoever is watching. */
+  private async *_waitForJobs(jobs: readonly BackgroundJob[], done: () => boolean, deadline = Infinity): AsyncGenerator<AgentEvent> {
+    const signal = this._signal;
+    const wake = (): void => this._jobs.wake();
+    signal?.addEventListener("abort", wake, { once: true });
+    let said = 0;
+    let told = "";
+    try {
+      while (!done() && !signal?.aborted && Date.now() < deadline) {
+        const names = jobs.filter((job) => job.running).map((job) => job.spec.what);
+        const message = `Waiting for ${names[0] ?? "a background call"}${names.length > 1 ? ` and ${names.length - 1} more` : ""}`;
+        // Said again now and then, so that a long wait does not look like a run that has died.
+        if (message !== told || Date.now() - said >= WAITING_REPEAT_MS) {
+          told = message;
+          said = Date.now();
+          yield { type: "provider_activity", phase: "waiting", background: true, message };
+          continue;
+        }
+        await this._jobs.changed(Math.min(WAITING_REPEAT_MS, deadline - Date.now()));
+      }
+    } finally {
+      signal?.removeEventListener("abort", wake);
+    }
+    if (told) yield { type: "provider_activity", phase: "idle", message: "" };
+  }
+
+  /** Puts finished background results into the conversation, with what each was wanted for. */
+  private *_deliverJobs(): Generator<AgentEvent> {
+    const finished = this._jobs.finished;
+    if (finished.length === 0) return;
+    for (const job of finished) {
+      this._jobs.forget(job);
+      const media = this._receivable(job.spec.media);
+      this._providerTurnSession.appendUserText(backgroundResultText(job, this._editsSince(job.spec.editsAtStart, job)), media?.length ? media : undefined);
+    }
+    // There is something new to go on, so what looked like going round in circles starts over.
+    this._lastToolRoundFingerprint = "";
+    this._duplicateToolRoundCount = 0;
+    yield { type: "runtime_state", state: this.runtimeState };
+  }
+
+  /** Lets everything that is running end, and delivers it: for a turn that stops but is to go on. */
+  private async *_finishJobs(): AsyncGenerator<AgentEvent> {
+    const open = this._jobs.open;
+    if (open.length) yield* this._waitForJobs(open, () => open.every((job) => !job.running));
+    if (!this._signal?.aborted) yield* this._deliverJobs();
+  }
+
+  /** Tells the agent about a process of its own that has ended since it last looked. */
+  private async *_checkProcesses(): AsyncGenerator<AgentEvent> {
+    for (const process of [...this._processes.values()]) {
+      const ask = (type: string, more: Record<string, unknown> = {}): Promise<Record<string, unknown> | undefined> =>
+        this.opts.runtime.handleMessage({ type, payload: { handleId: process.handleId, ...more } })
+          .then((reply) => runtimeResultOrError(reply, "process_status") as Record<string, unknown>, () => undefined);
+      const reply = await ask("system.process.status");
+      const state = (reply?.["process"] ?? {}) as { status?: string; exitCode?: number | null };
+      if (reply?.["ok"] === true && state.status === "running") continue;
+      this._processes.delete(process.handleId);
+      if (reply?.["ok"] !== true || state.status === "cancelled") continue;
+      const page = await ask("system.process.read_output", { cursor: 0, limit: 200 });
+      const entries = ((page?.["output"] as { entries?: Array<{ text?: string }> } | undefined)?.entries ?? []).map((entry) => entry.text ?? "").join("");
+      this._providerTurnSession.appendUserText(processEndedText(process, state.exitCode ?? null, entries));
+      yield { type: "execution_diagnostic", level: "info", message: `A process the agent left running has ended: ${process.what}` };
+    }
+  }
+
+  /** The turn's own events with those of its background calls in between, as they happen. */
+  private async *_withJobEvents(core: AsyncGenerator<AgentEvent>): AsyncGenerator<AgentEvent> {
+    let next: Promise<IteratorResult<AgentEvent>> | undefined;
+    let changed: Promise<"changed"> | undefined;
+    try {
+      for (;;) {
+        for (const event of this._jobs.takeEvents()) yield event;
+        if (!next) {
+          next = core.next();
+          // It can fail while a background event is being handled; the failure surfaces below.
+          next.catch(() => undefined);
+        }
+        if (this._jobs.active) {
+          changed ??= this._jobs.changed().then(() => "changed");
+          if (await Promise.race([next, changed]) === "changed") { changed = undefined; continue; }
+        }
+        const step = await next;
+        next = undefined;
+        if (step.done) return;
+        yield step.value;
+      }
+    } finally {
+      // Not awaited: a step that is still under way ends when its signal does.
+      void core.return(undefined).catch(() => undefined);
+    }
+  }
+
+  /** The turn is over, so nothing may go on behind it. What came of it opens the next turn. */
+  private async *_settleJobs(): AsyncGenerator<AgentEvent> {
+    const open = this._jobs.open;
+    if (open.length === 0) return;
+    const why = this._signal?.aborted ? "It was stopped with the rest of the turn." : "The turn ended before it was done.";
+    await Promise.all(open.map((job) => this._jobs.stop(job, why)));
+    yield* this._jobs.takeEvents();
+    // Ended by the turn's own signal, some before they were asked here.
+    if (this._signal?.aborted) for (const job of open) if (!job.outcome?.ok) job.stopped ??= why;
+    this._jobNotes.push(...open.map((job) => this._jobNote(job)));
+    for (const job of open) this._jobs.forget(job);
+    if (this.opts.checkpointingEnabled !== false) this._saveCheckpoint(true);
+  }
+
+  /** The same for a stream that was dropped or threw: there is nobody to wait with. */
+  private _abandonJobs(): void {
+    for (const job of this._jobs.open) {
+      job.abort.abort();
+      this._jobNotes.push(job.running ? interruptedText(job, "The turn ended while it ran.") : this._jobNote(job));
+      this._jobs.forget(job);
+    }
+  }
+
+  private _jobNote(job: BackgroundJob): string {
+    return backgroundResultText(job, this._editsSince(job.spec.editsAtStart, job));
+  }
+
+  /** What a window closed right now would leave to say. */
+  private _outstandingJobNotes(): string[] | undefined {
+    const notes = [
+      ...this._jobNotes,
+      ...this._jobs.open.map((job) => job.running ? interruptedText(job, "The editor closed while it ran, so whatever it had done by then is all there is.") : this._jobNote(job)),
+    ];
+    return notes.length ? notes : undefined;
   }
 
   /** Delegated lanes side by side, no more than the configured number at once. */
@@ -4080,10 +4424,11 @@ export class AgentSession {
   }
 
   /** One call from start to finish: the checks before it, the tool itself, and what follows. */
-  private async *_runToolCall(tc: ToolUseBlock, batch: BatchReview, pendingMedia: MediaBlock[]): AsyncGenerator<AgentEvent, ToolResultBlock> {
+  private async *_runToolCall(tc: ToolUseBlock, batch: BatchReview, pendingMedia: MediaBlock[], job?: BackgroundJob): AsyncGenerator<AgentEvent, ToolResultBlock> {
     const { runtimeType, payload: requested } = this._dispatch(tc);
-    let payload = requested;
+    let payload = job ? withLongerLimits(runtimeType, requested) : requested;
     const startedAt = Date.now();
+    const editsAtStart = this._editSeq;
 
     const refused = this._toolValidationError(tc) ?? await this._preToolError(tc)
       ?? (yield* this._contractScopeGate(tc, payload)) ?? this._claimGate(tc, payload);
@@ -4097,6 +4442,7 @@ export class AgentSession {
       const mcp = await this._resolveMcpCall(runtimeType, payload);
       if ("error" in mcp) return yield* this._refuseCall(tc, mcp, startedAt);
       if (mcp.destructive && this._activeRequestMode === "plan") {
+        this._planRefusals++;
         return yield* this._refuseCall(tc, { ok: false, error: planModeMcpRefusal(String(payload["toolName"] ?? "")) }, startedAt);
       }
       payload = mcp.payload;
@@ -4117,7 +4463,7 @@ export class AgentSession {
 
     let result: unknown;
     try {
-      const outcome = toolHandlerFor(runtimeType)(this._toolHost, { tc, runtimeType, payload, mcpDestructive, batch });
+      const outcome = toolHandlerFor(runtimeType)(job ? this._jobHost(job) : this._toolHost, { tc, runtimeType, payload, mcpDestructive, batch });
       result = isEventStream(outcome) ? yield* outcome : await outcome;
     } catch (err) {
       result = { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -4137,7 +4483,8 @@ export class AgentSession {
     result = this._annotateFileFreshness(tc.name, tc.input, result, ok, tc.id);
     result = await this._settleClaims(tc, result, ok);
     this._trackToolResultForNotes(tc.name, result);
-    result = this._trackVerification(tc.name, tc.input, result, ok);
+    result = this._asJob(job, () => this._trackVerification(tc.name, tc.input, result, ok, editsAtStart));
+    this._trackProcess(runtimeType, tc.input as Record<string, unknown>, result, ok);
     if (ok && tc.name === "file_write") result = await this._withWriteDiagnostics(result);
 
     const forModel = await this._modelCopy(tc, runtimeType, result, ok, pendingMedia);
@@ -4171,6 +4518,16 @@ export class AgentSession {
     // something to leave buried in a failed tool card.
     if (this._recordMissingCommand(result)) yield missingCommandNotice(result);
     return block;
+  }
+
+  /** Keeps the list of processes the agent left running, as its own calls change it. */
+  private _trackProcess(runtimeType: string, input: Record<string, unknown>, result: unknown, ok: boolean): void {
+    if (!ok || !runtimeType.startsWith("system.process.")) return;
+    const process = (result as { process?: { handleId?: string; displayCommand?: string; status?: string } }).process;
+    const handleId = process?.handleId ?? String(input["handleId"] ?? "");
+    if (!handleId) return;
+    if (runtimeType === "system.process.stop" || (process?.status && process.status !== "running")) this._processes.delete(handleId);
+    else if (runtimeType === "system.process.start") this._processes.set(handleId, { handleId, what: `\`${process?.displayCommand ?? "a process"}\``, startedAt: Date.now() });
   }
 
   /** Adds similar past calls to a successful result. The lookup started with the call, and a result
@@ -4269,9 +4626,10 @@ export class AgentSession {
   }
 
   /**
-   * A turn carried out by an agent with its own loop. Blacksite's own tools, reminders, compaction
-   * and automatic continuations are for the loop below and have no part in it; what the session
-   * still does is show the work, gate it, and keep the history another model could continue from.
+   * A turn carried out by an agent with its own loop. Blacksite's reminders, compaction and
+   * automatic continuations are for the loop below and have no part in it; what the session still
+   * does is offer its tools, show the work, gate it, and keep the history another model could
+   * continue from.
    */
   private async *_sendExternal(agent: ExternalAgent, before: AgentMessage[], text: string, media: MediaBlock[] | undefined): AsyncGenerator<AgentEvent> {
     const checkpoints = this.opts.checkpointingEnabled !== false;
@@ -4296,6 +4654,7 @@ export class AgentSession {
         const outcome = await this._runHook({ event: "PostToolUse", toolCallId: tc.id, toolName: tc.name, toolInput: tc.input, result, ok });
         return [...(outcome.warnings ?? []), ...(outcome.context ?? [])];
       },
+      runTool: (name, input) => this._runForExternal(name, input),
       describe: describeOutcome,
       record: (messages) => {
         this.messages.splice(start, Infinity, ...messages);
@@ -4315,6 +4674,10 @@ export class AgentSession {
         this.opts.contextLength = size;
         return { type: "runtime_state", state: this.runtimeState };
       },
+      spent: ({ input, output, cacheRead, cacheWrite }) => ({
+        type: "usage_update", inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite,
+        provider: this.provider, model: this.opts.model,
+      }),
       readUntrusted: (source) => { this._untrustedSources.add(source); },
       running: (turn) => { this._externalTurn = turn; },
     }, {
@@ -4322,6 +4685,10 @@ export class AgentSession {
       transcript: () => chatTranscript(before, this._compressedSummary),
       text, media, model: this.opts.model,
       planMode: this._activeRequestMode === "plan",
+      // The same in every mode, because a conversation is given them once; what a mode rules out is
+      // refused when it is called.
+      tools: offeredTools(this._getTools("general")),
+      guidance: this._requestGuidance(),
     });
     this._externalSession = end.sessionId ? { id: end.sessionId, upTo: chatFingerprint(this.messages) } : undefined;
     this._lastStopReason = end.stopReason;
@@ -4335,6 +4702,35 @@ export class AgentSession {
     } finally {
       if (checkpoints && finished) clearCheckpoint(this.opts.context);
     }
+  }
+
+  /** The mode's instructions for this request, and the user's own wishes about wording. */
+  private _requestGuidance(): string {
+    return [this._requestModePrompt, this.opts.communicationPrompt?.() ?? ""].filter(Boolean).join("\n\n");
+  }
+
+  /** One of Blacksite's own tools, called by an agent with its own loop. */
+  private async *_runForExternal(name: string, input: Record<string, unknown>): AsyncGenerator<AgentEvent, HostToolRun> {
+    const tc: ToolUseBlock = { type: "tool_use", id: `ext_${randomUUID().replace(/-/g, "").slice(0, 20)}`, name, input: coerceToolInput(name, input) };
+    yield this._toolCallStart(tc);
+    const media: MediaBlock[] = [];
+    const steps = this._runToolCall(tc, { descriptions: new Map() }, media);
+    let ok = false;
+    for (;;) {
+      const step = await steps.next();
+      if (step.done) return { tc, block: step.value, ok, media: this._receivable(media) ?? [] };
+      if (step.value.type === "tool_call_result") ok = step.value.ok;
+      yield step.value;
+    }
+  }
+
+  private _toolCallStart({ id, name, input }: ToolUseBlock): AgentEvent {
+    const hidden = this._hidesValues(name);
+    return {
+      type: "tool_call_start", toolCallId: id, toolName: name,
+      inputPreview: hidden ? "Browser/research parameters (exact values shown only during review)" : JSON.stringify(input).slice(0, 120),
+      input: (hidden ? redactBrowserPayload(input) : input) as Record<string, unknown>,
+    };
   }
 
   private async *_sendCore(userContent: string, sendOpts?: SendOptions): AsyncGenerator<AgentEvent> {
@@ -4362,6 +4758,7 @@ export class AgentSession {
       )
       : null;
     const chatBefore = this.opts.externalAgent ? [...this.messages] : [];
+    if (!this.opts.externalAgent) for (const note of this._jobNotes.splice(0)) this._providerTurnSession.appendUserText(note);
     this._providerTurnSession.appendUserText(userContent, this._receivable(sendOpts?.media));
     this._lastStopReason = undefined;
     this._pendingGate = undefined;
@@ -4390,6 +4787,8 @@ export class AgentSession {
     const turnStartIteration = this._iteration;
     let autoContinueCount = 0;
     let awaitingPostToolContinuation = false;
+    let toldToCarryOnPlanning = false;
+    this._planRefusals = 0;
     this._lastToolRoundFingerprint = "";
     this._duplicateToolRoundCount = 0;
     this._duplicateToolRoundNudgeCount = 0;
@@ -4405,6 +4804,8 @@ export class AgentSession {
       }
 
       if (this._pauseRequested && this._iteration > turnStartIteration) {
+        yield* this._finishJobs();
+        if (this._signal?.aborted) continue;
         this._pauseRequested = false;
         this._lastStopReason = "paused";
         yield { type: "execution_diagnostic", level: "info", message: "Paused after the last tool round finished. Resume the run to continue from here." };
@@ -4501,6 +4902,8 @@ export class AgentSession {
         yield { type: "steer_delivered", ids: steered };
         yield { type: "runtime_state", state: this.runtimeState };
       }
+      yield* this._checkProcesses();
+      yield* this._deliverJobs();
 
       let turnResult: ProviderTurnResult;
       /** Searches the provider has started inside this reply, by id: when, for how long they took. */
@@ -4556,13 +4959,7 @@ export class AgentSession {
             // notice) — surface it as a diagnostic so the run stays observable.
             yield { type: "execution_diagnostic", level: ev.level, message: ev.message };
           } else if (ev.type === "tool_use_block") {
-            yield {
-              type: "tool_call_start",
-              toolCallId: ev.block.id,
-              toolName: ev.block.name,
-              inputPreview: this._hidesValues(ev.block.name) ? "Browser/research parameters (exact values shown only during review)" : JSON.stringify(ev.block.input).slice(0, 120),
-              input: (this._hidesValues(ev.block.name) ? redactBrowserPayload(ev.block.input) : ev.block.input) as Record<string, unknown>,
-            };
+            yield this._toolCallStart(ev.block);
           } else if (ev.type === "hosted_search") {
             const label = this._hostedSearchRoute()?.label ?? this.provider;
             const input = { query: ev.query };
@@ -4843,6 +5240,15 @@ export class AgentSession {
           continue;
         }
 
+        /* It has nothing left to do without what is still running. That is waited for here, at no
+           cost, and handed over at the top of the loop: ending the turn would leave the work it
+           started unused, and asking the model again would only have it say it is waiting. */
+        if (turnResult.stopReason === "end_turn" && this._jobs.open.length > 0) {
+          awaitingPostToolContinuation = false;
+          yield* this._waitForJobs(this._jobs.open, () => this._jobs.finished.length > 0 || this._steers.length > 0 || this._pauseRequested);
+          continue;
+        }
+
         const shouldAutoContinue = awaitingPostToolContinuation
           && turnResult.stopReason === "end_turn"
           && turnResult.empty
@@ -4857,6 +5263,17 @@ export class AgentSession {
             message: `Post-tool response had no visible text - issuing internal continuation ${autoContinueCount}/${MAX_INTERNAL_AUTO_CONTINUE_TURNS}.`,
           };
           this._providerTurnSession.appendUserText(INTERNAL_AUTO_CONTINUE_PROMPT);
+          yield { type: "runtime_state", state: this.runtimeState };
+          continue;
+        }
+
+        /* A refusal is a rule of the mode, but some models take it for the user's "no" and stop
+           there. Once per request: a plan that was finished anyway costs one line. */
+        if (turnResult.stopReason === "end_turn" && this._planRefusals > 0 && !toldToCarryOnPlanning) {
+          toldToCarryOnPlanning = true;
+          this._planRefusals = 0;
+          yield { type: "execution_diagnostic", level: "info", message: "The model stopped at a call plan mode refused. It was told to carry on with the plan." };
+          this._providerTurnSession.appendUserText(PLAN_MODE_CARRY_ON);
           yield { type: "runtime_state", state: this.runtimeState };
           continue;
         }
@@ -4995,6 +5412,7 @@ export class AgentSession {
 
       // Pictures and sounds a tool returned, appended as sibling content in the same tool-result turn.
       const pendingMedia: MediaBlock[] = [];
+      this._planRefusals = 0;
       const toolResults = yield* this._runToolCalls(turnResult.toolCalls, pendingMedia);
 
       if (this._withheldToolImages.length) {
@@ -5111,6 +5529,7 @@ export class AgentSession {
       }
     }
 
+    yield* this._finishJobs();
     this._lastStopReason = "max_iterations";
     yield {
       type: "execution_diagnostic",

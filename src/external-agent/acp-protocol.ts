@@ -67,6 +67,16 @@ export interface AcpConfigOption {
   options?: AcpSelectOption[];
 }
 
+/** What `initialize` answers. */
+export interface AcpAgentInfo {
+  protocolVersion?: number;
+  agentInfo?: { version?: string };
+  agentCapabilities?: {
+    mcpCapabilities?: { http?: boolean };
+    _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } };
+  };
+}
+
 /** What `session/new` and `session/resume` answer. */
 export interface AcpSessionSetup {
   sessionId?: string;

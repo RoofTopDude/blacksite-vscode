@@ -132,6 +132,22 @@ const searchWorkerBuildOptions = {
   logLevel: "info",
 };
 
+/* The process the agent's database queries run in (src/data/read-query-host.ts), so a slow one can be
+   stopped and does not freeze the editor. */
+const readQueryProcessBuildOptions = {
+  absWorkingDir: __dirname,
+  entryPoints: [resolve(__dirname, "src/data/read-query-process.ts")],
+  bundle: true,
+  outfile: resolve(__dirname, "out/read-query-process.js"),
+  tsconfig: resolve(__dirname, "tsconfig.json"),
+  external: ["better-sqlite3"],
+  format: "cjs",
+  platform: "node",
+  target: "node24",
+  sourcemap: true,
+  logLevel: "info",
+};
+
 /* What a question-card preview runs on (src/preview-modules.ts, which describes the same two
    shapes for running unbuilt): modules previews import, and scripts the host runs beside them. */
 const previewRuntimeBuilds = [["esm", ["stage", "models", "look", "deck"]], ["iife", ["capture", "encode", "drawing", "measure", "present"]]].map(([format, names]) => ({
@@ -217,6 +233,8 @@ if (watchMode) {
   await diagramWorkerCtx.watch();
   const searchWorkerCtx = await esbuild.context(searchWorkerBuildOptions);
   await searchWorkerCtx.watch();
+  const readQueryProcessCtx = await esbuild.context(readQueryProcessBuildOptions);
+  await readQueryProcessCtx.watch();
   for (const options of previewRuntimeBuilds) await (await esbuild.context(options)).watch();
   copyWebviewAssets();
   copyMarkdownPreviewAssets();
@@ -230,6 +248,7 @@ if (watchMode) {
   await esbuild.build(graphWorkerBuildOptions);
   await esbuild.build(diagramCheckWorkerBuildOptions);
   await esbuild.build(searchWorkerBuildOptions);
+  await esbuild.build(readQueryProcessBuildOptions);
   for (const options of previewRuntimeBuilds) await esbuild.build(options);
   copyWebviewAssets();
   copyMarkdownPreviewAssets();

@@ -24,6 +24,8 @@ const required = [
   "extension/out/diagram-check-worker.js",
   // The thread file searches run in; without it they run on, and can freeze, the extension host.
   "extension/out/search-worker.js",
+  // The process the agent's database queries run in; without it a slow one freezes the editor.
+  "extension/out/read-query-process.js",
   "extension/out/webview/shell.html",
   "extension/out/webview/diagram.js",
   // The Hooks page ("Blacksite: Manage Hooks"); its command answered "not found" before 1.32.0.

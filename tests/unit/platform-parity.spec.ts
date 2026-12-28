@@ -12,7 +12,8 @@ import { decodeImage } from "../../src/vision-image.js";
 import { shortcutLabel } from "../../src/webview/react/lib/shortcut.js";
 
 const roots: string[] = [];
-afterEach(() => { for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+// Not the synchronous one: its retries keep this process from letting go of a handle it still holds.
+afterEach(async () => { for (const root of roots.splice(0)) await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 function tempDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bs-parity-"));
   roots.push(dir);

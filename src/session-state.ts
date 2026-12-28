@@ -100,6 +100,8 @@ export interface PersistedSessionState {
   /** Workspace-relative paths this session created with file_write. A created file that is later
    *  deleted nets out to no change, so its completion reminders are dropped. */
   createdFiles?: string[];
+  /** What the agent still has to be told about background calls, as the messages that tell it. */
+  backgroundNotes?: string[];
   /** Host-priced spend survives webview reloads and model switches. */
   spentUsd?: number;
   spendPartial?: boolean;

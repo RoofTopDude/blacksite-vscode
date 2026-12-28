@@ -32,6 +32,7 @@
         "git_op",
         "memory_append",
         "memory_read",
+        "background_jobs",
         "tool_output_page",
         "tool_output_search",
         "worktree_op",
@@ -81,7 +82,7 @@
         "library_find",
         "library_save"
       ],
-      "sha256": "2b8a67b4c40fc728"
+      "sha256": "1877c5a0c86c2256"
     },
     "hostedSearch": {
       "scope": "approved",
@@ -158,6 +159,7 @@
         "git_op",
         "memory_append",
         "memory_read",
+        "background_jobs",
         "tool_output_page",
         "tool_output_search",
         "worktree_op",
@@ -207,7 +209,7 @@
         "library_find",
         "library_save"
       ],
-      "sha256": "2b8a67b4c40fc728"
+      "sha256": "1877c5a0c86c2256"
     },
     "hostedSearch": {
       "scope": "approved",

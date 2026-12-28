@@ -178,9 +178,10 @@ In **Settings > Model**, choose **Gemini**, then pick one of two ways to pay for
 | | API key | Google account |
 | --- | --- | --- |
 | Billed to | Your Google Cloud project, or its free tier | Your Gemini plan, free or paid |
-| Runs | Blacksite's own agent, with all its tools | Google's Antigravity agent, with its tools |
+| Runs | Blacksite's own agent, with all its tools | Google's Antigravity agent, with its own tools for files and commands and Blacksite's for the rest |
 | Chat, edits, commands, approvals | Yes | Yes |
-| Plan runs, subagents, Ticket Loops, compaction, the Codebase Map tools | Yes | No |
+| Plans, question cards, the Codebase Map, tickets, skills, your MCP servers | Yes | Yes |
+| Plan runs, subagents, Ticket Loops, compaction | Yes | No |
 | Needs | A key | Antigravity CLI |
 
 #### With an API key
@@ -212,10 +213,20 @@ be rewound; a rewind lists any that were made elsewhere, which stay. Plan mode i
 [hooks](approvals-and-safety.html#lifecycle-hooks) run too, except that `PreToolUse` can only stop
 what Antigravity asks about, which leaves out reading and searching.
 
+**Blacksite's tools.** Antigravity gets Blacksite's own tools as well, so a plan it writes is a
+Blacksite plan and a question it asks is a question card. They keep the approvals and tool switches they
+have with any other provider. Antigravity stays Google's agent, so it can still pick a tool of its own now
+and then. Its own multiple-choice questions show as question cards too. If a card waits more than about
+two minutes, Antigravity stops waiting for it, and your answer is sent to it as a message instead.
+
+**Your allowance.** **Settings > Model** shows what is left of each limit on your Google plan and when it
+resets. The details above the message box show it for the model you are using. It needs a version of
+Antigravity CLI that can report it.
+
 **What is different.**
 
-- Instructions, skills, MCP servers and settings come from Antigravity's own configuration, not from
-  Blacksite's. The files and context you attach to a message are still sent.
+- Antigravity also reads its own instructions, skills, MCP servers and settings. The files and context you
+  attach to a message are still sent.
 - Rules you have set in Antigravity to allow something without asking still count. Blacksite is not
   asked about those, and may miss the diff of an edit made that way.
 - Auto-approve has no model to review with here, so what it can't settle by its fixed rules comes to

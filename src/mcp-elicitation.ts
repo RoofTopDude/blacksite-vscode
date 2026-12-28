@@ -6,76 +6,13 @@
 
 import * as vscode from "vscode";
 import type { McpElicitation, McpElicitationAnswer } from "@blacksite/local-runtime";
+import { elicitationFields, plain, type ElicitationField, type Value } from "./shared/elicitation-fields.js";
 
 /** How long a question may stay open. The tool call behind it waits as long. */
 const ANSWER_TIMEOUT_MS = 5 * 60_000;
 const MAX_MESSAGE_CHARS = 600;
-const MAX_FIELDS = 20;
 /** The protocol forbids servers to ask for these in a form; some will anyway. */
 const CREDENTIAL = /(password|passwd|passcode|secret|token|api[-_ ]?key|credential|private[-_ ]?key|\bpin\b|\bcvv\b)/i;
-
-type Value = string | number | boolean | string[];
-interface Choice { value: string; label: string }
-
-export interface ElicitationField {
-  name: string;
-  title: string;
-  description?: string;
-  kind: "text" | "number" | "integer" | "boolean" | "choice" | "choices";
-  required: boolean;
-  choices: Choice[];
-  default?: Value;
-  schema: Record<string, unknown>;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function str(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined;
-}
-
-/** One line, of bounded length: a notification is no place for a server's essay. */
-function plain(text: string, max = MAX_MESSAGE_CHARS): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > max ? `${line.slice(0, max)}…` : line;
-}
-
-/** The choices of an enumeration, in any of the ways the protocol has had of writing one. */
-function choicesOf(schema: Record<string, unknown>): Choice[] {
-  const titled = schema["oneOf"] ?? schema["anyOf"];
-  if (Array.isArray(titled)) {
-    return titled.flatMap((item) => {
-      const value = str(record(item)["const"]);
-      return value ? [{ value, label: str(record(item)["title"]) ?? value }] : [];
-    });
-  }
-  const names = Array.isArray(schema["enumNames"]) ? schema["enumNames"] : [];
-  return Array.isArray(schema["enum"])
-    ? schema["enum"].flatMap((value, index) => (typeof value === "string" ? [{ value, label: str(names[index]) ?? value }] : []))
-    : [];
-}
-
-export function elicitationFields(schema: Record<string, unknown> | undefined): ElicitationField[] {
-  const required = Array.isArray(schema?.["required"]) ? schema["required"] : [];
-  return Object.entries(record(schema?.["properties"])).slice(0, MAX_FIELDS).map(([name, raw]) => {
-    const property = record(raw);
-    const type = property["type"];
-    const choices = choicesOf(type === "array" ? record(property["items"]) : property);
-    const kind = type === "array" ? "choices"
-      : choices.length ? "choice"
-        : type === "boolean" || type === "integer" || type === "number" ? type : "text";
-    const fallback = property["default"];
-    return {
-      name, kind, choices, schema: property,
-      title: plain(str(property["title"]) ?? name, 80),
-      ...(str(property["description"]) ? { description: plain(str(property["description"])!, 300) } : {}),
-      required: required.includes(name),
-      ...(["string", "number", "boolean"].includes(typeof fallback) || Array.isArray(fallback) ? { default: fallback as Value } : {}),
-    };
-  });
-}
 
 /** What is wrong with an answer typed for a field, or undefined when it will do. */
 export function answerProblem(field: ElicitationField, typed: string): string | undefined {
@@ -155,7 +92,7 @@ async function askField(field: ElicitationField, title: string, token: vscode.Ca
 async function answerForm(request: McpElicitation, token: vscode.CancellationToken): Promise<McpElicitationAnswer> {
   const fields = elicitationFields(request.schema);
   const go = fields.length ? "Answer" : "Accept";
-  const choice = await vscode.window.showInformationMessage(`The MCP server "${request.server}" asks: ${plain(request.message) || "for more information."}`, go, "Decline");
+  const choice = await vscode.window.showInformationMessage(`The MCP server "${request.server}" asks: ${plain(request.message, MAX_MESSAGE_CHARS) || "for more information."}`, go, "Decline");
   if (choice !== go) return { action: choice === "Decline" ? "decline" : "cancel" };
   const content: NonNullable<McpElicitationAnswer["content"]> = {};
   for (const [index, field] of fields.entries()) {
@@ -174,7 +111,7 @@ async function answerPage(request: McpElicitation, token: vscode.CancellationTok
   }
   const choice = await vscode.window.showWarningMessage(
     `Open a page at ${url.host} for the MCP server "${request.server}"?`,
-    { modal: true, detail: `${plain(request.message)}\n\n${url.href}\n\nWhat you enter there goes to that site, not to Blacksite or the agent.` },
+    { modal: true, detail: `${plain(request.message, MAX_MESSAGE_CHARS)}\n\n${url.href}\n\nWhat you enter there goes to that site, not to Blacksite or the agent.` },
     "Open page", "Decline",
   );
   if (choice !== "Open page") return { action: choice === "Decline" ? "decline" : "cancel" };

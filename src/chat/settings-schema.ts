@@ -12,6 +12,7 @@ import {
   type SamplingKey,
   type ThinkingConfig,
 } from "@blacksite-agent/llm";
+import type { Communication } from "../shared/communication.js";
 
 export interface ProviderSettings {
   /** How the provider is reached. `chatgpt` is OpenAI's plan, through Codex; `google` is a Google
@@ -180,6 +181,8 @@ export interface ExtendedSettings {
    *  false keeps the pre-Sonnet-5 Converse default for users who have not picked a model. */
   bedrockLatestDefaultModel?: boolean;
   costGuardrails?: CostGuardrailSettings;
+  /** How literally messages are meant, in both directions. */
+  communication?: Communication;
 }
 
 export interface CostGuardrailSettings {

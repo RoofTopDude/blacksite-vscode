@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "4004cb38bf9387ee",
+    "bodySha256": "2ab133585982cf3e",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -39,6 +39,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -86,7 +87,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8ffec12ea40ee99b"
+        "sha256": "8b07dc1df767b7d5"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -109,7 +110,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "f0798ba7161c54ad",
+    "bodySha256": "b6c2202b3075875f",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -170,6 +171,7 @@
           "git_op",
           "memory_append",
           "memory_read",
+          "background_jobs",
           "tool_output_page",
           "tool_output_search",
           "worktree_op",
@@ -217,7 +219,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8ffec12ea40ee99b"
+        "sha256": "8b07dc1df767b7d5"
       },
       "tool_choice": "auto",
       "stream": true,

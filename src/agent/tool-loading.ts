@@ -22,7 +22,7 @@ import type { ToolDefinition } from "../tools/definitions.js";
 import {
   CODE_INTEL_TOOLS, DATA_TOOLS, DIAGNOSTICS_TOOLS, DIAGRAM_TOOLS, GIT_TOOLS, GRAPH_TOOLS, LOOP_TOOLS, MEMORY_TOOLS, WORK_GRAPH_TOOLS,
   AGENT_MEMORY_TOOLS, PLANNING_TOOLS, REFERENCE_TOOLS, RESEARCH_TOOLS, RESULT_PAGING_TOOLS, SEQUENCE_TOOLS,
-  SERVICE_TOOLS, SKILL_TOOLS, SUBAGENT_TOOLS, TEST_TOOLS, TICKET_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS,
+  SERVICE_TOOLS, SKILL_TOOLS, SUBAGENT_TOOLS, BACKGROUND_TOOLS, TEST_TOOLS, TICKET_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS,
   TRANSCRIPT_TOOLS, UI_TOOLS, WORKSPACE_TOOLS, WORKTREE_TOOLS, BROWSER_TOOLS, CONTEXT_TOOLS,
 } from "../tools/definitions.js";
 
@@ -33,12 +33,13 @@ export const TOOL_SEARCH_NAME = "tool_search";
  * searching and editing files, running commands and tests, and the tools the harness itself
  * demands — verification (code_diagnostics, test_run), the Codebase Map note the completion
  * checklist asks for, the workspace_refresh its reminders point to, paging a truncated result, loading a skill the roster points at, delegating,
+ * keeping track of what runs in the background,
  * and asking the user. Anything else costs one tool_search round the first time it is used.
  */
 export const CORE_TOOL_NAMES: ReadonlySet<string> = new Set([
   "file_read", "file_search", "file_list", "file_glob", "file_edit", "file_edit_batch", "file_write",
   "shell_run", "git_op", "test_run", "code_diagnostics", "workspace_refresh",
-  "tool_output_page", "tool_output_search", "skill_read", "map_note_add", "subagent_spawn",
+  "tool_output_page", "tool_output_search", "skill_read", "map_note_add", "subagent_spawn", "background_jobs",
   "question_card", TOOL_SEARCH_NAME,
 ]);
 
@@ -57,6 +58,7 @@ const TOOL_FAMILIES: ReadonlyArray<{ label: string; tools: readonly ToolDefiniti
   { label: "Diagrams and charts (check and look at one, and read, save or edit the diagrams saved with the project)", tools: DIAGRAM_TOOLS },
   { label: "Skills", tools: SKILL_TOOLS },
   { label: "Subagents", tools: SUBAGENT_TOOLS },
+  { label: "Calls running in the background", tools: BACKGROUND_TOOLS },
   { label: "Large-result paging", tools: RESULT_PAGING_TOOLS },
   { label: "Working memory (what your context holds; set results aside)", tools: CONTEXT_TOOLS },
   { label: "Attached references and documents", tools: REFERENCE_TOOLS },
