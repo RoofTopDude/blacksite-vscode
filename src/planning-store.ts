@@ -347,7 +347,7 @@ export interface PlanningProviderContext {
   requestId?: string;
 }
 
-const ASK_NOW = "The work of this phase is done, and what is left only the user can judge. Put it in front of them now: open the build, page or recording so they can try it, then ask these questions word for word on one question_card, which records the answers here. If an answer asks for a change, add a step to this phase; they are asked again when it is done.";
+const ASK_NOW = "The work of this phase is done, and what is left only the user can judge. Put it in front of them now, unless this reply already shows it: open the build, page or recording so they can try it. Then ask these questions word for word on one question_card, which records the answers here. If an answer asks for a change, add a step to this phase; they are asked again when it is done.";
 
 export interface PlanningProvider {
   noteQuestions?(asked: ReadonlyArray<{ question: string; answer?: string }>): void;

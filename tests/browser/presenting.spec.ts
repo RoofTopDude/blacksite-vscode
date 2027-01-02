@@ -151,6 +151,57 @@ describe("something the agent made, in its reply", () => {
     await answer;
     await page.close();
   }, 120_000);
+
+  it("has one card however often it is shown, and a new version takes its place while it is open", async () => {
+    const walk = (color: string) => `${SCENE.replace("#0c1220", color)}\ndocument.body.dataset.version = "${color}";\n`;
+    const first = await show({ type: "script", name: "town-walk", title: "Town walk", content: walk("#204060") });
+    const again = await show({ library: "town-walk" });
+    for (const each of [first, again]) expect(each).toMatchObject({ ok: true, shown: true, library: "town-walk" });
+
+    const page = await open("", { width: 420, height: 1_000 });
+    await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
+    let answering = true;
+    let handled = 0;
+    const answer = (async () => {
+      while (answering) {
+        const asked = await page.evaluate(() => (window as unknown as FixtureWindow).__messages);
+        for (const { type, name } of asked.slice(handled)) {
+          if (type === "library_card") await post(page, { type, ...libraryCard(workspace, String(name)) });
+          if (type === "library_show") await post(page, { type: "library_preview", ...await libraryPreview(workspace, String(name), runner), projectCss: "" });
+        }
+        handled = asked.length;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+      }
+    })();
+    const showing = async (id: string, result: Result): Promise<void> => {
+      await post(page, { type: "stream_tool_call", id: "turn", toolCallId: id, toolName: "ui_show", input: { title: "Town walk" } });
+      await post(page, { type: "stream_tool_result", id: "turn", toolCallId: id, toolName: "ui_show", ok: true, result });
+    };
+    const cards = page.locator(".shown-card");
+    const version = (color: string) => cards.frameLocator("iframe").locator(`body[data-version="${color}"]`);
+
+    await post(page, { type: "stream_start", id: "turn" });
+    await showing("show-1", first);
+    await cards.getByRole("button", { name: "Open Town walk live" }).click();
+    await version("#204060").waitFor({ state: "attached", timeout: 25_000 });
+    await cards.locator("iframe").evaluate((frame) => { (frame as HTMLElement).dataset.same = "yes"; });
+
+    await showing("show-2", again);
+    await page.waitForTimeout(600);
+    expect(await cards.count()).toBe(1);
+    // Nothing changed, so what the user has open is left alone.
+    expect(await cards.locator('iframe[data-same="yes"]').count()).toBe(1);
+    await picture(page, "card-once");
+
+    await showing("show-3", await show({ type: "script", name: "town-walk", title: "Town walk, fitted", content: walk("#604020"), replace: true }));
+    await version("#604020").waitFor({ state: "attached", timeout: 25_000 });
+    expect(await cards.count()).toBe(1);
+    expect(await cards.getAttribute("aria-label")).toBe("Town walk, fitted");
+
+    answering = false;
+    await answer;
+    await page.close();
+  }, 120_000);
 });
 
 async function present(name: string): Promise<Page> {

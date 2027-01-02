@@ -192,7 +192,7 @@ export const showUi: ToolHandler = async (host, call) => {
   if (existing) {
     const found = library.preview(existing);
     if ("error" in found) return fail(found.error);
-    return { ok: true, shown: true, library: existing, title: title ?? found.item.title, kind: found.item.kind, type: previewType(found.preview), ...(found.item.about ? { about: found.item.about } : {}) };
+    return { ok: true, shown: true, library: existing, title: title ?? found.item.title, kind: found.item.kind, type: previewType(found.preview), ...(found.item.about ? { about: found.item.about } : {}), note: "It is in the reply now and stays there, so it needs no second showing before you ask about it." };
   }
   const given = readPreview(payload);
   if (!given) return fail("Nothing to show: give `type` and `content`, `mount`, or the name of a `library` item.");

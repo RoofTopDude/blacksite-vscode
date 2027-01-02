@@ -9,6 +9,7 @@ import {
   toolDisplayName, toolChangePresentation, type ToolChange, type ToolFileChange, type ToolState,
 } from "./format";
 import { toolInputPreview, toolResultPresentation, parseToolResult } from "./tool-presentation";
+import { readShownPiece } from "./shown-piece";
 import { appendTerminalOutput, createTerminalOutput, settleTerminalOutput, terminalFromResult, type TerminalOutput } from "./terminal-output";
 import type { ApprovalDecision, ApprovalVerdict, ChatMessage, DiffPreview, QCardQuestion, QuestionAnswer, RunProblem, SessionRuntime, SteerState, ToolDiffInfo } from "./protocol";
 import type { BrowserProposal } from "../../../browser/approval-types";
@@ -980,9 +981,23 @@ export function answerQuestionCard(turn: Turn, toolCallId: string, questionIndex
  */
 const ARTIFACT_TOOLS = new Set(["transcript_document", "ui_show"]);
 
-/** Completed artifact-producing calls, in the order they were issued. */
+/** What a deliverable's card is of. Showing one piece twice, or a newer version of it, is the same card. */
+export function artifactKey(call: ToolCall): string {
+  const piece = call.toolName === "ui_show" ? readShownPiece(call.result) : null;
+  return piece ? `library/${piece.library}` : call.id;
+}
+
+/**
+ * Completed artifact-producing calls, in the order they were issued. Every card of a library item
+ * shows the item as it is now, so a piece shown more than once has one card: it stays where it
+ * first appeared, and says what the latest call said about it.
+ */
 export function artifactCallsOf(turn: Turn): ToolCall[] {
-  return turn.toolCallList.filter((call) => ARTIFACT_TOOLS.has(call.toolName) && call.result != null);
+  const cards = new Map<string, ToolCall>();
+  for (const call of turn.toolCallList) {
+    if (ARTIFACT_TOOLS.has(call.toolName) && call.result != null) cards.set(artifactKey(call), call);
+  }
+  return [...cards.values()];
 }
 
 export function questionCardResolved(card: QuestionCard): boolean {

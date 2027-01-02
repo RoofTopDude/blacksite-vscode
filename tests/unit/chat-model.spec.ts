@@ -4,6 +4,7 @@ import {
   createUserTurn,
   createAssistantTurn,
   artifactCallsOf,
+  artifactKey,
   ensureToolCall,
   applyToolResult,
   applyApprovalPending,
@@ -444,6 +445,33 @@ describe("artifactCallsOf", () => {
     applyToolResult(turn, second, { title: "Second" }, 10);
     applyToolResult(turn, first, { title: "First" }, 10);
     expect(artifactCallsOf(turn).map((c) => c.id)).toEqual(["d1", "d2"]);
+  });
+
+  describe("for pieces shown in the reply", () => {
+    const shown = (library: string, title = library) => ({ ok: true, shown: true, library, title, kind: "scene", type: "script" });
+    const turnShowing = (results: unknown[]) => {
+      const state = freshState();
+      const turn = createAssistantTurn(state, "t1");
+      results.forEach((result, index) => {
+        const call = ensureToolCall(state, turn, { toolCallId: `s${index}`, toolName: "ui_show", input: {} });
+        if (result) applyToolResult(turn, call, result, 10);
+      });
+      return turn;
+    };
+
+    it("gives one shown twice a single card, where it first appeared", () => {
+      const turn = turnShowing([shown("walk-v4"), shown("meadow"), shown("walk-v4", "Town walk, fitted")]);
+      expect(artifactCallsOf(turn).map((call) => [artifactKey(call), call.result.title])).toEqual([["library/walk-v4", "Town walk, fitted"], ["library/meadow", "meadow"]]);
+    });
+
+    it("keeps the card while it is being shown again, and when that fails", () => {
+      expect(artifactCallsOf(turnShowing([shown("walk-v4"), null])).map((call) => call.id)).toEqual(["s0"]);
+      expect(artifactCallsOf(turnShowing([shown("walk-v4"), { ok: false, error: "It was not shown." }])).map(artifactKey)).toEqual(["library/walk-v4", "s1"]);
+    });
+
+    it("knows a piece whose result came back as text", () => {
+      expect(artifactCallsOf(turnShowing([JSON.stringify(shown("walk-v4")), shown("walk-v4")]))).toHaveLength(1);
+    });
   });
 });
 

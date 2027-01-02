@@ -141,6 +141,8 @@ describe("end-of-turn continuations on the real Bedrock Converse wire", () => {
     const reminder = lastMessageText(fetchMock, 1);
     expect(reminder).toContain('The work of "First room" is done');
     expect(reminder).toContain('"Was it frightening?"');
+    // It may have been shown already, and then asking is all that is left.
+    expect(reminder).toContain("do not show it a second time");
     expect(reminder).not.toContain("workspace_refresh to re-sync");
   });
 

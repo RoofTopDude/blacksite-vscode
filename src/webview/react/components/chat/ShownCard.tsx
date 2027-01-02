@@ -4,41 +4,32 @@ import { LIBRARY_KIND_INFO, useLibraryPreview } from "@/components/library/Libra
 import { PreviewHostContext, type PreviewHost } from "@/components/question/preview-host";
 import { QuestionPreview } from "@/components/question/QuestionPreview";
 import { onMessage, post } from "@/lib/bridge";
+import { readShownPiece, type ShownPiece } from "@/lib/shown-piece";
 import { actions } from "@/lib/store";
-import { LIBRARY_KINDS, type LibraryItem, type LibraryKind } from "../../../../shared/library-item";
+import type { LibraryItem, LibraryKind } from "../../../../shared/library-item";
 
-interface Shown { library: string; title: string; kind: LibraryKind; about?: string }
 interface Card { item?: LibraryItem; picture?: string }
 
 /** Kinds that take a graphics context or a while to get ready. They wait, as a picture, to be asked for. */
 const ON_REQUEST: ReadonlySet<LibraryKind> = new Set(["scene", "model", "deck"]);
 
-function readShown(raw: unknown): Shown | null {
-  let value = raw;
-  if (typeof value === "string") {
-    try { value = JSON.parse(value); } catch { return null; }
-  }
-  const shown = value as (Partial<Shown> & { shown?: unknown }) | null;
-  return shown && typeof shown === "object" && shown.shown === true && typeof shown.library === "string" && typeof shown.title === "string" && LIBRARY_KINDS.includes(shown.kind as LibraryKind)
-    ? shown as Shown
-    : null;
-}
-
 /** Something the agent made and put in its reply, live: a chart, an interface, a scene, a presentation. */
 export function ShownCard({ result }: { result: unknown }) {
-  const shown = useMemo(() => readShown(result), [result]);
+  const shown = useMemo(() => readShownPiece(result), [result]);
   return shown ? <Card key={shown.library} shown={shown} /> : null;
 }
 
-function Card({ shown: { library: name, title, kind, about } }: { shown: Shown }) {
+function Card({ shown }: { shown: ShownPiece }) {
+  const { library: name, title, kind, about } = shown;
   const box = useRef<HTMLElement>(null);
   const [card, setCard] = useState<Card>();
   const [live, setLive] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState<{ text: string; version?: string }>();
   const waits = ON_REQUEST.has(kind);
   const { icon: Icon, label } = LIBRARY_KIND_INFO[kind];
 
-  // Asked for once it is about to be seen: a long chat holds many of these.
+  // Asked for once it is about to be seen: a long chat holds many of these. Asked for again when the
+  // agent shows it again, which may be a newer version of it.
   useEffect(() => {
     const stop = onMessage((message) => { if (message.type === "library_card" && message.name === name) setCard({ item: message.item, picture: message.picture }); });
     const seen = new IntersectionObserver((entries) => {
@@ -49,13 +40,13 @@ function Card({ shown: { library: name, title, kind, about } }: { shown: Shown }
     }, { rootMargin: "300px" });
     if (box.current) seen.observe(box.current);
     return () => { stop(); seen.disconnect(); };
-  }, [name, waits]);
+  }, [name, shown, waits]);
 
   const item = card?.item;
   const { shown: preview, projectCss } = useLibraryPreview(live ? name : "", item?.updated);
   const host = useMemo<PreviewHost>(() => ({ projectCss }), [projectCss]);
   const gone = !!card && !item;
-  const trouble = gone ? "It is no longer in the library." : problem || preview?.problem;
+  const trouble = gone ? "It is no longer in the library." : (problem?.version === preview?.updated && problem?.text) || preview?.problem;
   const opening = live && !preview;
 
   return (
@@ -78,12 +69,12 @@ function Card({ shown: { library: name, title, kind, about } }: { shown: Shown }
         : live && preview?.preview ? (
           <PreviewHostContext.Provider value={host}>
             <QuestionPreview
-              key={item?.updated}
+              key={preview.updated}
               preview={preview.preview}
               label={title}
               maxHeight={480}
               onMoment={(moment) => actions.injectContext(`This is about "${title}" (library/${name}), ${moment}.`, `${title}, ${moment}`)}
-              onProblem={setProblem}
+              onProblem={(text) => setProblem({ text, version: preview.updated })}
             />
           </PreviewHostContext.Provider>
         ) : (

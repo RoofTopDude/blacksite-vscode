@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Copy, Undo2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { countLabel, formatClock, formatDuration, liveElapsedMs } from "@/lib/format";
 import {
-  artifactCallsOf, currentActionOf, failuresNeedAttention, pendingItemsOf, placeholderText, rewindTargetFor, turnChrome, turnIsLive,
+  artifactCallsOf, artifactKey, currentActionOf, failuresNeedAttention, pendingItemsOf, placeholderText, rewindTargetFor, turnChrome, turnIsLive,
   type Turn as TurnModel,
 } from "@/lib/chat-model";
 import { callPhrase, callsIn, timelineOf, type TimelineEntry } from "@/lib/activity";
@@ -159,7 +159,7 @@ function AssistantBody({ turn }: { turn: TurnModel }) {
       {empty && !live && <p className="text-sm text-muted-foreground">{placeholderText(turn)}</p>}
       {problem && <ErrorCard problem={problem} resumable={steps > 0 || !!reply} interactive={actionable} />}
       {/* Reports land mid-run, so the user can start reading while the agent is still working. */}
-      {artifactCallsOf(turn).map((call) => (call.toolName === "ui_show" ? <ShownCard key={call.id} result={call.result} /> : <TranscriptDocumentCard key={call.id} result={call.result} />))}
+      {artifactCallsOf(turn).map((call) => (call.toolName === "ui_show" ? <ShownCard key={artifactKey(call)} result={call.result} /> : <TranscriptDocumentCard key={call.id} result={call.result} />))}
       {!live && !turn.isTile && <Changes turn={turn} />}
     </>
   );

@@ -81,7 +81,7 @@ describe("showing a piece in the reply", () => {
 
   it("shows what the library has by its name", async () => {
     new Library(root).save({ name: "review", title: "Search review", about: "For Thursday.", preview: { type: "deck", content: "# A\n\n---\n\n## B\n\ntext" } });
-    expect(await show({ library: "review" })).toMatchObject({ ok: true, shown: true, library: "review", title: "Search review", kind: "deck", type: "deck", about: "For Thursday." });
+    expect(await show({ library: "review" })).toMatchObject({ ok: true, shown: true, library: "review", title: "Search review", kind: "deck", type: "deck", about: "For Thursday.", note: expect.stringContaining("no second showing") });
     expect(await show({ library: "nobody" })).toMatchObject({ ok: false, error: expect.stringContaining("nobody") });
   });
 

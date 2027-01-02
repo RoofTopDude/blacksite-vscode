@@ -441,7 +441,7 @@ function completionReminderPrompt(
   }
   for (const { title, questions } of unasked) {
     lines.push(
-      `- The work of "${title}" is done and only the user can judge the rest, but nobody has asked them. Put the result in front of them (the build, page or recording, open), then ask with one question_card, word for word: ${questions.map((question) => `"${question}"`).join(" ")}`,
+      `- The work of "${title}" is done and only the user can judge the rest, but nobody has asked them. If this reply does not show the result yet, put it in front of them (the build, page or recording, open); do not show it a second time. Then ask with one question_card, word for word: ${questions.map((question) => `"${question}"`).join(" ")}`,
     );
   }
   if (notePaths?.length || verification?.paths.length) lines.push(debtHint);

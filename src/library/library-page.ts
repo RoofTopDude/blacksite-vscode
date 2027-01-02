@@ -29,9 +29,10 @@ export function libraryPageItem(webview: vscode.Webview, workspaceRoot: string, 
 /** Build the live version of an item. A module has nothing to run on its own, so it is its code. */
 export async function libraryPreview(workspaceRoot: string, name: string, runner?: BrowserRunner): Promise<LibraryPagePreview> {
   const item = new Library(workspaceRoot).read(name);
+  const built = { name, ...(item ? { updated: item.updated } : {}) };
   if (item?.kind === "kit" && item.source) {
     const content = fs.readFileSync(path.resolve(workspaceRoot, item.source), "utf8").slice(0, MAX_CODE_CHARS);
-    return { name, preview: { type: "code", content, language: path.extname(item.source).slice(1) } };
+    return { ...built, preview: { type: "code", content, language: path.extname(item.source).slice(1) } };
   }
   const preview: QCardPreview = { library: name };
   // The browser is for what a deck draws and cuts on its way. The item itself was looked at when it was kept.
@@ -40,7 +41,7 @@ export async function libraryPreview(workspaceRoot: string, name: string, runner
   if (item?.picture?.endsWith(".jpg") && !preview.direction && preview.code?.includes("__previewStage")) {
     preview.poster = `data:image/jpeg;base64,${fs.readFileSync(path.resolve(workspaceRoot, item.picture), "base64")}`;
   }
-  return problem ? { name, problem } : { name, preview };
+  return problem ? { ...built, problem } : { ...built, preview };
 }
 
 /** What a card in the chat shows before it is opened: the item, and how it looked, as a picture that travels with it. */

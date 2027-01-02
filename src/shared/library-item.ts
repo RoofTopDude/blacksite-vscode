@@ -52,4 +52,10 @@ export interface LibraryPageItem extends LibraryItem {
 }
 
 /** The live version of an item, ready to draw, or why there is none. */
-export interface LibraryPagePreview { name: string; preview?: QCardPreview; problem?: string }
+export interface LibraryPagePreview {
+  name: string;
+  /** The version of the item this was built from: its `updated`. */
+  updated?: string;
+  preview?: QCardPreview;
+  problem?: string;
+}
