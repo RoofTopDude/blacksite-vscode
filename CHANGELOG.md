@@ -3,10 +3,34 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
-## Unreleased
+## 2.6.0
 
-The agent can watch and listen to what it makes, remembers how each project is run, and understands Godot
+Connect your own PostgreSQL databases, browse them beside your code, and choose what the agent may read. The
+agent can also watch and listen to what it makes, remembers how each project is run, and understands Godot
 projects. Several things that wasted usage or hid results are fixed.
+
+### External Data
+
+- **A new page for your own databases**, under Library. Paste a connection string, or use the one in your
+  project's `.env`, and you are looking at your tables. Sort, filter, follow links between tables, open a row,
+  write SQL with suggestions, draft a query from a question, and save to CSV. Nothing in Browse or Query can
+  change your data.
+- **The agent sees a database only when you share it, and only the tables and columns you tick.** Blacksite
+  makes it a login of its own with just those rights, so your database enforces the limit. It can only read, it
+  never sees an address or a password, and an administrator's login is refused. You choose whether it asks once
+  per chat.
+- **Passwords are kept in VS Code's secure storage**, and belong to one server. Rows the agent reads go to your
+  model provider, as everything in a chat does, and are left out of saved chats, logs and semantic memory. Its
+  own answers can still repeat them.
+- **View as agent** shows exactly what it sees, and **Activity** lists what ran.
+- Works with PostgreSQL 14 to 18. Letting the agent make changes, with your approval each time, is planned.
+
+### Data
+
+- **The Data page is rebuilt**: an overview of what Blacksite stores, browsing, queries, and a search over the
+  files it has read that works without an embedding model.
+- **The pgvector option is removed.** It did not work in an installed copy. Search uses the built-in store, and
+  `blacksite.data.backendMode` no longer does anything.
 
 ### Making things
 
@@ -56,6 +80,9 @@ projects. Several things that wasted usage or hid results are fixed.
   vectors are stored compactly, and the oldest entries are dropped past a fixed size.
 - **It moved to `.blacksite/memory-index/`**, which git ignores. An existing `memory-index.json` is read into it
   and removed the first time it is used.
+- **If VS Code has been crashing on your Mac while a chat is compacted**, this removes one possible cause: that
+  index. We have not been able to confirm that it is the cause. If it still happens, please send us the
+  "Code Helper" report from Console > Crash Reports.
 
 ### Fixed
 
