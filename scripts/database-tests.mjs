@@ -2,6 +2,7 @@
    servers down again. Five at once took Docker's whole virtual machine down with them. Usage: node scripts/database-tests.mjs [versions, such as 15,18] [filter] */
 import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,7 +20,7 @@ const work = mkdtempSync(join(tmpdir(), "blacksite-dbtest-"));
 const id = `blacksite-dbtest-${process.pid}`;
 const containers = [];
 // Only ever used by these servers, which listen on this computer and last a minute.
-const password = "owner-password-for-tests";
+const password = randomUUID();
 
 async function certificates() {
   const openssl = process.platform === "win32" ? "C:/Program Files/Git/usr/bin/openssl.exe" : "openssl";

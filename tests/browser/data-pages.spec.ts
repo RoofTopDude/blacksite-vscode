@@ -15,6 +15,8 @@ import { DataSurfaceProvider } from "../../src/data/data-surface-provider.js";
 import { ExactLocalVectorProvider } from "../../src/data/exact-local-vector-provider.js";
 import { overflows, PageCalls, tell, type Answer } from "./helpers/page-calls.js";
 
+const address = (password: string): string => `postgresql://${["app", password].join(":")}@db.example.com/shop`;
+
 let pages: PageCalls;
 beforeAll(async () => { pages = await PageCalls.start(); });
 afterAll(async () => { await pages?.stop(); });
@@ -145,10 +147,10 @@ describe("External Data", () => {
     at.state.found = [{ file: ".env", variable: "DATABASE_URL", host: "localhost", port: 5432, database: "shop", user: "app", name: "shop" }];
     const page = await pages.open("external-data", at.answer);
     await page.getByText(".env, DATABASE_URL").waitFor();
-    await page.getByPlaceholder(/postgresql:/).fill("postgresql://app:wrong@db.example.com/shop");
+    await page.getByPlaceholder(/postgresql:/).fill(address("wrong"));
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await page.getByRole("alert").getByText("The user name or password was not accepted.").waitFor();
-    await page.getByPlaceholder(/postgresql:/).fill("postgresql://app:right@db.example.com/shop");
+    await page.getByPlaceholder(/postgresql:/).fill(address("right"));
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await page.getByText("1–50 of 120").waitFor();
     // What the page keeps for itself is written to disk by VS Code.

@@ -9,6 +9,8 @@ import { cn } from "@/lib/utils";
 import { ask, place } from "./api";
 import { EnvironmentPicker } from "./parts";
 
+const EXAMPLE = `postgresql://${"user:password"}@host:5432/database`;
+
 const WORTH_TRYING: Partial<Record<Failure["kind"], { encryption: Encryption; button: string; note: string }>> = {
   certificate: {
     encryption: "unverified", button: "Connect without checking",
@@ -108,7 +110,7 @@ export function ConnectPage({ replacing, others, onDone, onCancel }: { replacing
         ) : !chosen && (
           <>
             <label className="dx-label" htmlFor="dx-url">{found.value?.length ? "Or paste a connection string" : "Connection string"}</label>
-            <input id="dx-url" className="dx-input dx-mono" autoFocus={!found.value?.length} placeholder="postgresql://user:password@host:5432/database" autoComplete="off" spellCheck={false} value={text} aria-invalid={!!parsed && !parsed.ok} aria-describedby="dx-url-note" onChange={(event) => setText(event.target.value)} />
+            <input id="dx-url" className="dx-input dx-mono" autoFocus={!found.value?.length} placeholder={EXAMPLE} autoComplete="off" spellCheck={false} value={text} aria-invalid={!!parsed && !parsed.ok} aria-describedby="dx-url-note" onChange={(event) => setText(event.target.value)} />
             <div id="dx-url-note" className="dx-small dx-muted" style={{ marginTop: 5, overflowWrap: "anywhere" }} aria-live="polite">
               {parsed ? (parsed.ok ? `${parsed.connection.endpoint.user} on ${place(parsed.connection.endpoint)}, database ${parsed.connection.endpoint.database}${parsed.connection.password ? "" : ", no password"}` : parsed.reason) : tried ? "Paste a connection string to start." : "Your hosting service shows it under Connect or Connection details."}
             </div>

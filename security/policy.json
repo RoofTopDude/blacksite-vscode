@@ -20,6 +20,46 @@
           "scripts/site-chrome.mjs",
           "security/policy.json"
         ]
+      },
+      {
+        "value": "bvdrucker@gmail.com",
+        "purpose": "Author's address in a licence text that has to be reproduced as it is",
+        "paths": [
+          "THIRD-PARTY-NOTICES.md",
+          "security/policy.json"
+        ]
+      },
+      {
+        "value": "hello@matteocollina.com",
+        "purpose": "Author's address in a licence text that has to be reproduced as it is",
+        "paths": [
+          "THIRD-PARTY-NOTICES.md",
+          "security/policy.json"
+        ]
+      },
+      {
+        "value": "pyramation@gmail.com",
+        "purpose": "Author's address in a licence text that has to be reproduced as it is",
+        "paths": [
+          "THIRD-PARTY-NOTICES.md",
+          "security/policy.json"
+        ]
+      },
+      {
+        "value": "developers@constructive.io",
+        "purpose": "Author's address in a licence text that has to be reproduced as it is",
+        "paths": [
+          "THIRD-PARTY-NOTICES.md",
+          "security/policy.json"
+        ]
+      },
+      {
+        "value": "marijn@haverbeke.berlin",
+        "purpose": "Author's address in a licence text that has to be reproduced as it is",
+        "paths": [
+          "THIRD-PARTY-NOTICES.md",
+          "security/policy.json"
+        ]
       }
     ],
     "ignoredEmailDomains": [

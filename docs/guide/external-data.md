@@ -11,7 +11,7 @@ sidebar.
 ## Connect
 
 1. Choose **Connect a database**.
-2. Paste a connection string, such as `postgresql://user:password@host:5432/shop`. Your hosting service
+2. Paste a connection string, such as `postgresql://<user>:<password>@<host>:5432/shop`. Your hosting service
    shows it under **Connect** or **Connection details**. If your project has one in a `.env` file,
    Blacksite offers it. You can also enter the details one by one.
 3. Say what it is: **Development**, **Staging** or **Production**. Blacksite never guesses, because a

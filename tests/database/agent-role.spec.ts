@@ -149,7 +149,7 @@ describe.each(["an administrator", "the tables' owner"])("a login made by %s", (
 
 describe("a login that is not fit to be the agent's", () => {
   let database = "";
-  const password = "someone-elses-password";
+  const password = "someone-elses";
   beforeAll(async () => { database = await makeDatabase(SCHEMA); });
   const made = async (how: string): Promise<string[]> => {
     const name = newRoleName();

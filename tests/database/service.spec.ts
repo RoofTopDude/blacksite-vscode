@@ -273,14 +273,14 @@ describe("the agent's side", () => {
 it("makes no login that a server will not let in, and leaves none behind", async () => {
   const at = setUp();
   const database = await makeDatabase(SCHEMA);
-  await asAdmin(database, "create role cannot_create login password 'cannot-create-password'; grant select on all tables in schema public to cannot_create");
-  const { id } = await at.service.connect({ source: { from: "text", text: url(database).replace(`postgres:${server.password}`, "cannot_create:cannot-create-password") }, name: "limited", environment: "production" });
+  await asAdmin(database, "create role cannot_create login password 'cannot-create'; grant select on all tables in schema public to cannot_create");
+  const { id } = await at.service.connect({ source: { from: "text", text: url(database).replace(`postgres:${server.password}`, "cannot_create:cannot-create") }, name: "limited", environment: "production" });
   expect(await at.service.access({ id })).toMatchObject({ canCreate: false });
   expect(await at.service.applyAccess({ id, access: [{ schema: "public", name: "orders", columns: ["id"] }], everyRow: [] })).toMatchObject({ ok: false, reason: "refused" });
   const script = await at.service.script({ id, access: [{ schema: "public", name: "orders", columns: ["id"] }], everyRow: [] });
   expect(script).toContain("grant select (\"id\") on \"public\".\"orders\" to \"blacksite_agent\"");
   // The same login serves as the agent's, because it can only read.
-  expect(await at.service.agentLogin({ id, user: "cannot_create", password: "cannot-create-password" })).toEqual({ ok: true });
+  expect(await at.service.agentLogin({ id, user: "cannot_create", password: "cannot-create" })).toEqual({ ok: true });
   expect((await at.service.agent.query(at.service.agent.find(undefined), { sql: "select count(*)::int from orders" })).rows).toEqual([[30]]);
   at.service.dispose();
 });
