@@ -7,6 +7,8 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { memoryIndexPaths } from "../agent-memory-index.js";
+import { readLegacyVectorFile, readVectorFile, type StoredVector } from "../vector-store.js";
 import type { DatabaseManager } from "./database-manager.js";
 import type { VectorRecord } from "./vector-provider.js";
 
@@ -136,7 +138,7 @@ export function parseMemoryMarkdown(markdown: string): ImportRecords {
   return records;
 }
 
-/** memory-index.json (VectorStore format) → embedding records. */
+/** Semantic memory index entries → embedding records. */
 export function parseMemoryIndex(json: unknown): ImportRecords {
   const records = emptyRecords();
   if (!json || typeof json !== "object") return records;
@@ -147,7 +149,7 @@ export function parseMemoryIndex(json: unknown): ImportRecords {
   records.sources.push({
     id: sourceId,
     kind: "import",
-    uri: `${BLACKSITE_DIR}/memory-index.json`,
+    uri: `${BLACKSITE_DIR}/memory-index`,
     title: "Legacy Memory Index",
     metadata: { entries: entries.length },
   });
@@ -214,6 +216,18 @@ export function parsePlanning(json: unknown): ImportRecords {
 
 // ── IO + apply ───────────────────────────────────────────────────────────────
 
+/** The semantic memory index, in either the current file or the one before it. */
+function readMemoryIndex(workspaceRoot: string): { entries: unknown[] } {
+  const paths = memoryIndexPaths(workspaceRoot);
+  const entries = new Map<string, unknown>();
+  const add = (entry: StoredVector): void => { entries.set(entry.id, { ...entry, vec: Array.from(entry.vec) }); };
+  try {
+    if (fs.existsSync(paths.legacyFile)) readLegacyVectorFile(paths.legacyFile, add);
+    readVectorFile(paths.file, add, (id) => entries.delete(id));
+  } catch { /* import what could be read */ }
+  return { entries: [...entries.values()] };
+}
+
 function readJson(filePath: string): unknown {
   try {
     return JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
@@ -237,7 +251,7 @@ export function collectLegacyRecords(workspaceRoot: string): ImportRecords {
   mergeRecords(records, parseBaseContext(readJson(path.join(dir, "base-context.json"))));
   mergeRecords(records, parsePlanning(readJson(path.join(dir, "planning.json"))));
   mergeRecords(records, parseMemoryMarkdown(readText(path.join(dir, "memory.md"))));
-  mergeRecords(records, parseMemoryIndex(readJson(path.join(dir, "memory-index.json"))));
+  mergeRecords(records, parseMemoryIndex(readMemoryIndex(workspaceRoot)));
   return records;
 }
 

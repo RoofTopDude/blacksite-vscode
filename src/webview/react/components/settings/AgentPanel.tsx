@@ -156,7 +156,8 @@ export function AgentPanel() {
 
       <Field label="Agent Memory">
         <Note>
-          Builds a local vector index over past tool calls, compressed history, and notes for semantic recall.
+          Builds a local vector index over past tool calls, compressed history, and notes for semantic recall. On unless
+          you turn it off. That text is sent to your embedding provider; without a key for one, it is matched locally.
           Enables the <code className="rounded bg-primary/15 px-1 text-xs text-primary">memory_search</code> tool.
         </Note>
         <Row label="Enable memory index">

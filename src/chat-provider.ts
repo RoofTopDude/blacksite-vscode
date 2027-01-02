@@ -128,9 +128,8 @@ import { ChatGptService, DEFAULT_CHATGPT_OPTIONS } from "@blacksite-agent/llm/no
 import { CodexAppServer, locateCodex } from "@blacksite-agent/llm/node";
 import { PlanningStore, type PlanningProvider } from "./planning-store.js";
 import type { TicketToolProvider } from "./ticket-store.js";
-import { VectorStore } from "./vector-store.js";
 import { EmbeddingService, sparseEmbed } from "./embedding-service.js";
-import { AgentMemoryIndex } from "./agent-memory-index.js";
+import { AgentMemoryIndex, openMemoryStore } from "./agent-memory-index.js";
 import { ExecutionLogger } from "./execution-logger.js";
 import type { LogStats } from "./execution-logger.js";
 import { readChatGptChatUsage, readSessionTokenTotals } from "./session-state.js";
@@ -509,7 +508,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   // Executables already offered for install this session — see _offerMissingCommandInstall.
   private readonly _offeredInstalls = new Set<string>();
   private _editApprovalSeq = 0;
-  // Semantic memory index (initialized when agentMemory.enabled = true)
+  // Semantic memory index (on unless the user turns it off)
   private _memoryIndex: AgentMemoryIndex | null = null;
   // Execution logger — always active; writes to OutputChannel + .blacksite/execution.log
   private _logger: ExecutionLogger;
@@ -665,18 +664,17 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._context.subscriptions.push({ dispose: () => this._memoryIndex?.dispose() });
     this._context.subscriptions.push(this._questionPanel);
 
-    // Initialize memory index if it was previously enabled
     if (this._readSettings().agentMemory?.enabled) {
       this._initMemoryIndex();
     }
   }
 
   private _initMemoryIndex(): void {
+    // With no folder open the root is wherever the editor was started from: nothing to index there.
+    if (!vscode.workspace.workspaceFolders?.length) return;
     try {
       const settings = this._readSettings();
-      const store = new VectorStore(
-        path.join(this._workspaceRoot, ".blacksite", "memory-index.json"),
-      );
+      const store = openMemoryStore(this._workspaceRoot);
       const embedding = this._buildEmbeddingService(settings);
       const idx = new AgentMemoryIndex(store, embedding);
       idx.init();
@@ -3918,7 +3916,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         this._writeSettings(s);
         if (enabled && !this._memoryIndex) {
           const choice = await vscode.window.showInformationMessage(
-            `Agent Memory Index will create a local vector database at .blacksite/memory-index.json ` +
+            `Agent Memory Index will create a local vector database in .blacksite/memory-index/ ` +
             `to enable semantic search over past agent actions and conversation history. ` +
             `Embedding API calls will be made using your configured provider key.`,
             "Enable",
@@ -4968,6 +4966,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
         providerSettings: {},
         maxIterations: 40,
         disabledTools: [],
+        agentMemory: { enabled: true },
         bedrockApi: cfgBedrockApi,
         bedrockLatestDefaultModel: this._readCfgBedrockLatestDefaultModel(),
       };
@@ -4982,7 +4981,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       maxIterations: typeof stored.maxIterations === "number" && isFinite(stored.maxIterations) ? stored.maxIterations : 40,
       disabledTools: Array.isArray(stored.disabledTools) ? stored.disabledTools : [],
       compression: stored.compression,
-      agentMemory: stored.agentMemory,
+      agentMemory: { ...stored.agentMemory, enabled: stored.agentMemory?.enabled ?? true },
       embedding: stored.embedding,
       visionFallback: stored.visionFallback,
       // Every handler writes back what this returns, so a field left out here is not just

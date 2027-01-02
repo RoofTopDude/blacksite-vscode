@@ -57,6 +57,18 @@ describe("ChatProvider settings — stored preferences survive other writes", ()
   });
 });
 
+describe("ChatProvider settings — semantic memory", () => {
+  it("is on until the user turns it off, and then stays off", async () => {
+    expect(makeHost().host._readSettings().agentMemory?.enabled).toBe(true);
+    expect(makeHost({}).host._readSettings().agentMemory?.enabled).toBe(true);
+
+    const { host } = makeHost({ agentMemory: { enabled: false } });
+    expect(host._readSettings().agentMemory?.enabled).toBe(false);
+    await host._onSettingsMessage("set_temperature", { provider: "anthropic", temperature: 0.5 });
+    expect(host._readSettings().agentMemory?.enabled).toBe(false);
+  });
+});
+
 describe("ChatProvider settings — switches that must not reset the model", () => {
   it("ignores a click on the Bedrock API that is already active", async () => {
     const picked = "us.anthropic.claude-opus-4-8-v1:0";

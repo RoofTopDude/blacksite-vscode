@@ -3,6 +3,20 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Semantic memory
+
+- **On by default.** It stays off if you turned it off. With a key for an embedding provider, short summaries of
+  edits and commands, compacted history and memory notes are sent to that provider. For a chat provider with no
+  embeddings (Anthropic), that is your OpenAI or OpenRouter key, if you have saved one. Without a key, matching
+  is done on your computer.
+- **The index no longer grows into a problem.** The whole file was rewritten after each change, and at a few
+  thousand entries that was hundreds of megabytes written from the extension host. A save now adds one line,
+  vectors are stored compactly, and the oldest entries are dropped past a fixed size.
+- **It moved to `.blacksite/memory-index/`**, which git ignores. An existing `memory-index.json` is read into it
+  and removed the first time it is used.
+
 ## 2.5.0
 
 Stable release. The agent can keep working while something slow runs, plans are checked before you read
