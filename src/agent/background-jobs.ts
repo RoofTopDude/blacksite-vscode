@@ -206,11 +206,14 @@ const sofar = (ms: number): string => (ms < 60_000 ? "started less than a minute
 
 export interface RunningProcess { handleId: string; what: string; startedAt: number }
 
+/** How many processes of other chats the live list names. */
+const MAX_OTHER_PROCESSES = 5;
+
 const tilde = (paths: readonly string[], max = 6): string =>
   `${paths.slice(0, max).join(", ")}${paths.length > max ? ` (+${paths.length - max} more)` : ""}`;
 
 /** The live list, attached to every request while there is something on it. */
-export function backgroundSection(running: readonly BackgroundJob[], processes: readonly RunningProcess[], now = Date.now()): string {
+export function backgroundSection(running: readonly BackgroundJob[], processes: readonly RunningProcess[], now = Date.now(), others: readonly RunningProcess[] = []): string {
   const lines: string[] = [];
   if (running.length) {
     lines.push(
@@ -229,6 +232,15 @@ export function backgroundSection(running: readonly BackgroundJob[], processes: 
       "# Processes you left running",
       "Started with process_start. You are told if one ends by itself; process_stop ends one you no longer need.",
       ...processes.map((process) => `- ${process.handleId}, ${sofar(now - process.startedAt)}: ${process.what}`),
+    );
+  }
+  if (others.length) {
+    lines.push(
+      ...(lines.length ? [""] : []),
+      "# Also running in this window",
+      "Started by another chat or a saved sequence, not by you. They may hold a port or a file you need; ask before stopping one.",
+      ...others.slice(0, MAX_OTHER_PROCESSES).map((process) => `- ${process.handleId}, ${sofar(now - process.startedAt)}: ${process.what}`),
+      ...(others.length > MAX_OTHER_PROCESSES ? [`- and ${others.length - MAX_OTHER_PROCESSES} more`] : []),
     );
   }
   return lines.join("\n");

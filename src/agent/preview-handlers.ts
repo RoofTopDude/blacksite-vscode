@@ -12,7 +12,7 @@ import { recordUiPreferenceFromAnswer } from "./question-card.js";
 import type { Payload, ToolCall, ToolHandler, ToolHost } from "./tool-host.js";
 
 /** Drawn by the card without a sandbox, and still worth looking at first. */
-const LOOKED_AT: ReadonlySet<string> = new Set(["video", "chart", "diagram"]);
+const LOOKED_AT: ReadonlySet<string> = new Set(["video", "image", "chart", "diagram"]);
 /** Says how far a long job is, in the row of its call. */
 const teller = (host: ToolHost, { tc }: ToolCall) => (said: string): void => { host.opts.onToolOutput?.({ toolCallId: tc.id, toolName: tc.name, stream: "stdout", text: `${said}\n` }); };
 
@@ -46,6 +46,8 @@ export const renderUiPreview: ToolHandler = async (host, call) => {
     settleMs: number(payload["settleMs"]),
     ...(at?.length ? { moments: at } : {}),
     ...(Array.isArray(payload["close"]) && payload["close"].length ? { close: payload["close"] as CloseLook[] } : {}),
+    ...(text(payload["against"]) ? { against: text(payload["against"]) } : {}),
+    ...(number(payload["fps"]) ? { fps: number(payload["fps"]) } : {}),
     listen: host.takes("audio", "audio/wav"),
   }, { workspaceRoot: host.opts.workspaceRoot, projectCss: host.projectCss().css, signal: host.signal, onProgress: teller(host, call) });
   host.noteBrowserResult(rendered);

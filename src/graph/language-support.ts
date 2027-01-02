@@ -16,7 +16,7 @@ const SOURCE_LANGS = new Set([
   "ts", "tsx", "js", "jsx", "py", "go", "rs", "java", "kt", "kts", "scala", "sc", "dart",
   "rb", "php", "cs", "lua", "ex", "exs", "sh", "bash", "zsh", "ksh", "fish",
   "c", "h", "cpp", "hpp", "cc", "cxx", "hxx", "hh",
-  "vue", "svelte", "cshtml", "razor",
+  "vue", "svelte", "cshtml", "razor", "gd",
 ]);
 
 const RECOMMENDATIONS: Record<string, string> = {
@@ -37,6 +37,7 @@ const RECOMMENDATIONS: Record<string, string> = {
   hh: "ms-vscode.cpptools",
   rb: "Shopify.ruby-lsp",
   php: "bmewburn.vscode-intelephense-client",
+  gd: "geequlim.godot-tools",
   vue: "Vue.volar",
   svelte: "svelte.svelte-vscode",
   /* Previously tracked in SOURCE_LANGS but absent here, which meant these

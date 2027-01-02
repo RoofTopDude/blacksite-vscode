@@ -5,6 +5,8 @@ import { buildSanitizedProcessEnv } from "./process-env.js";
 import { runShellCommand, type OutputListener, type ProcessResult } from "./run-process.js";
 import { planSpawn } from "./security.js";
 import { findProjectVenv, venvExecutable } from "./project-interpreter.js";
+import { detectMissingCommand } from "./missing-command.js";
+import { projectKindOf } from "./project-kinds/index.js";
 
 /**
  * Extract the reporter JSON object from mixed stdout. With `--reporter=json` and
@@ -39,7 +41,7 @@ function sliceBalancedObject(s: string, start: number): string | null {
   return null;
 }
 
-export type TestFramework = "jest" | "vitest" | "pytest" | "go" | "unknown";
+export type TestFramework = "jest" | "vitest" | "pytest" | "go" | "godot" | "unknown";
 
 export interface TestFailure {
   test: string;
@@ -60,9 +62,13 @@ export interface TestResult {
   exitCode?: number | null;
   timedOut?: boolean;
   cancelled?: boolean;
+  /** What a pass does and does not show, when it is not a suite of tests that ran. */
+  note?: string;
 }
 
 export interface TestRunOptions {
+  /** Where the program of a kind of project was found before, by kind id. */
+  knownProgram?: (kind: string) => string | undefined;
   filter?: string;
   timeoutMs?: number;
   cwd?: string;
@@ -108,6 +114,10 @@ export function detectFramework(root: string): TestFramework {
     } catch { /* ignore */ }
   }
 
+  // A project kind that can check itself, after any suite of real tests.
+  const found = projectKindOf(root);
+  if (found?.kind.check) return found.kind.id as TestFramework;
+
   return "unknown";
 }
 
@@ -142,6 +152,7 @@ export async function runTests(root: string, opts: TestRunOptions = {}): Promise
     case "vitest":  return runVitest(run, opts.filter);
     case "pytest":  return runPytest(run, opts.filter);
     case "go":      return runGo(run, opts.filter);
+    case "godot":   return runKindCheck(run, opts);
     default:        return unknownFramework(root, run.start);
   }
 }
@@ -210,6 +221,26 @@ function finish(run: Run, tool: string, res: ProcessResult, report: Report): Tes
     ...(res.cancelled ? { cancelled: true } : {}),
   };
 }
+
+// ── Project kinds that check themselves ────────────────────────────────────────
+
+async function runKindCheck(run: Run, opts: TestRunOptions): Promise<TestResult> {
+  const { kind, info } = projectKindOf(run.root)!;
+  const known = opts.knownProgram?.(kind.id);
+  for (const program of [...(known ? [known] : []), ...kind.programs()]) {
+    const { result, report } = await kind.check!(info, program, (command, args) => spawnRunner(run, command, args), opts.filter);
+    if (result.spawnError || isMissing(result)) continue;
+    const done = finish(run, program, result, report ? { passed: report.checked - report.failures.length, failed: report.failures.length, skipped: 0, failures: report.failures } : EMPTY);
+    return report ? { ...done, note: report.note } : { ...done, ok: false };
+  }
+  return {
+    ok: false, framework: run.framework, passed: 0, failed: 0, skipped: 0, rawOutput: "", durationMs: Date.now() - run.start,
+    failures: [{ test: "(runner)", message: `The ${kind.label} program was not found, so nothing was checked. Run it once by its full path with shell_run (\`--version\` will do) and test_run will use it from then on.` }],
+  };
+}
+
+/** A shell on Windows starts, and only then finds that the program does not exist. */
+const isMissing = (result: ProcessResult): boolean => (result.exitCode === 1 || result.exitCode === 127 || result.exitCode === 9009) && !!detectMissingCommand(result.stderr);
 
 // ── Jest and Vitest ────────────────────────────────────────────────────────────
 
@@ -374,7 +405,7 @@ export function parseGoTestOutput(raw: string, fw: TestFramework, start: number)
 function unknownFramework(root: string, start: number): TestResult {
   return {
     ok: false, framework: "unknown", passed: 0, failed: 0, skipped: 0,
-    failures: [{ test: "(detection)", message: `No known test framework detected in ${root}. Add jest.config.*, vitest.config.*, pytest.ini, or go.mod.` }],
+    failures: [{ test: "(detection)", message: `No tests were found in ${root}, so nothing was run. test_run knows Jest, Vitest, pytest, Go and Godot; run any other kind of check with shell_run.` }],
     rawOutput: "",
     durationMs: Date.now() - start,
   };

@@ -44,9 +44,9 @@ export interface DiagnosticBaseline {
  *   matches the content the document holds now.
  * - `timed_out`: the file has a checker, but its last publish describes older content and no new
  *   one arrived in time.
- * - `no_checker`: nothing has ever published diagnostics for this file since the tracker started.
- *   For a file the session edited, that means no language server or linter covers it (Markdown,
- *   most YAML/TOML), so an empty result is not evidence either way.
+ * - `no_checker`: nothing is known to check this kind of file: it has no usual language server, and
+ *   nothing has reported a problem in one since the tracker started (Markdown, most YAML/TOML, a
+ *   game engine's scripts). An empty result is then not evidence either way.
  */
 export type FileDiagnosticStatus = "ready" | "timed_out" | "no_checker";
 
@@ -127,6 +127,13 @@ interface PublishRecord {
 const publishes = new Map<string, PublishRecord>();
 /** File extensions something has published diagnostics for since the tracker started: evidence that a language server for them is running. */
 const publishedExtensions = new Set<string>();
+/** Extensions something has reported an actual problem in. An editor extension may publish an empty list
+ *  for a file it never checks, so for a type without a usual language server only a problem is evidence. */
+const reportedExtensions = new Set<string>();
+/** Times a wait for a file of this extension ended with nothing published, while nothing was known to check it. */
+const silentWaits = new Map<string, number>();
+/** Waits that may pass in silence before the next one is skipped. */
+const SILENT_WAITS = 2;
 let trackerStarted = false;
 
 /** Languages that normally have a language server. A file in one of them that nothing has published for
@@ -136,6 +143,13 @@ const CODE_EXTENSIONS = new Set([
   ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".swift", ".rb", ".php", ".vue", ".svelte",
 ]);
 
+const extensionOf = (uri: vscode.Uri): string => path.extname(uri.path).toLowerCase();
+
+/** Whether anything is known to check this kind of file. */
+function hasChecker(extension: string): boolean {
+  return CODE_EXTENSIONS.has(extension) || reportedExtensions.has(extension);
+}
+
 function recordPublishes(uris: readonly vscode.Uri[]): void {
   const now = Date.now();
   const openVersions = new Map<string, number>();
@@ -144,7 +158,9 @@ function recordPublishes(uris: readonly vscode.Uri[]): void {
     const key = uri.toString();
     publishes.delete(key);
     publishes.set(key, { at: now, version: openVersions.get(key) });
-    publishedExtensions.add(path.extname(uri.path).toLowerCase());
+    const extension = extensionOf(uri);
+    publishedExtensions.add(extension);
+    if (!hasChecker(extension) && vscode.languages.getDiagnostics(uri).length > 0) reportedExtensions.add(extension);
   }
   while (publishes.size > MAX_TRACKED_URIS) {
     const oldest = publishes.keys().next().value;
@@ -163,15 +179,18 @@ export function startDiagnosticPublishTracker(): vscode.Disposable {
       trackerStarted = false;
       publishes.clear();
       publishedExtensions.clear();
+      reportedExtensions.clear();
+      silentWaits.clear();
     },
   };
 }
 
 /** Read whether the diagnostics VS Code holds for `uri` describe the content it has now. */
 function fileStatusFromHistory(uri: vscode.Uri, currentVersion: number | undefined): FileDiagnosticStatus {
+  const extension = extensionOf(uri);
+  if (!hasChecker(extension)) return "no_checker";
   const record = publishes.get(uri.toString());
   if (!record) {
-    const extension = path.extname(uri.path).toLowerCase();
     if (!CODE_EXTENSIONS.has(extension)) return "no_checker";
     // A code file with no publish: if the language's server has reported on other files it has seen this one
     // (a clean file may publish nothing); if none has, the server may simply not be up yet, which is not a pass.
@@ -247,13 +266,22 @@ export async function collectDiagnosticSnapshot(
     }
   }
 
-  const wait = opts.waitForChange && uris?.length
+  // Waiting has a price on every edit, and a kind of file nothing has ever reported on twice over is
+  // not about to start. Anything that does report one day is heard by the tracker, and waited for.
+  const unheard = trackerStarted ? uris?.filter((uri) => !hasChecker(extensionOf(uri))) ?? [] : [];
+  const pointless = !!uris?.length && unheard.length === uris.length
+    && unheard.every((uri) => (silentWaits.get(extensionOf(uri)) ?? 0) >= SILENT_WAITS && vscode.languages.getDiagnostics(uri).length === 0);
+  const wait = opts.waitForChange && uris?.length && !pointless
     ? await waitForDiagnosticQuiescence(uris, {
         timeoutMs: opts.timeoutMs ?? 1_500,
         quietMs: opts.quietMs ?? 180,
         signal: opts.signal,
       })
     : { observed: false, timedOut: false, cancelled: false, waitedMs: 0, changed: new Set<string>() };
+
+  if (!pointless && !wait.cancelled) {
+    for (const extension of new Set(unheard.filter((uri) => !wait.changed.has(uri.toString())).map(extensionOf))) silentWaits.set(extension, (silentWaits.get(extension) ?? 0) + 1);
+  }
 
   /* Per file, for an explicit file request: a publish during the wait settles it, and otherwise the
      publish history says whether what VS Code holds is current. Only with the tracker running —
@@ -262,7 +290,7 @@ export async function collectDiagnosticSnapshot(
   if (trackerStarted && opts.scope === "file" && opts.waitForChange && opened.length > 0 && !wait.cancelled) {
     files = {};
     for (const entry of opened) {
-      files[entry.key] = wait.changed.has(entry.uri.toString())
+      files[entry.key] = wait.changed.has(entry.uri.toString()) && hasChecker(extensionOf(entry.uri))
         ? (wait.timedOut ? "timed_out" : "ready")
         : fileStatusFromHistory(entry.uri, entry.version);
     }

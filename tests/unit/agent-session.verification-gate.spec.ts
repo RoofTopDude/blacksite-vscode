@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSession, type AgentEvent } from "../../src/agent-session.js";
 import type { ToolUseBlock } from "@blacksite-agent/llm";
@@ -76,6 +79,60 @@ describe("post-edit verification gate", () => {
     expect(session.runtimeState.verification.status).toBe("skipped");
   });
 
+  it("counts a run that found no tests as no check at all, not as a failure", async () => {
+    const { scripted, session } = await eventsFor(({ turnIndex }) => {
+      if (turnIndex === 0) return { toolCalls: [edit], stopReason: "tool_use", usage };
+      if (turnIndex === 1) return { toolCalls: [test], stopReason: "tool_use", usage };
+      return { text: "done", stopReason: "end_turn", usage };
+    }, { ok: false, framework: "unknown", passed: 0, failed: 0, skipped: 0 } as never);
+    const reminder = scripted.userTexts.find((text) => text.includes("not verified yet"));
+    expect(reminder).toContain("settled nothing: No tests were found");
+    expect(scripted.userTexts.join("\n")).not.toMatch(/tests failed|verification failed/);
+    expect(session.runtimeState.verification.status).not.toBe("passed");
+  });
+
+  it("does not call a file failed because its language server was slow, but does when it has an error", async () => {
+    const run = (lsp: Record<string, unknown>) => eventsFor(({ turnIndex }) => {
+      if (turnIndex === 0) return { toolCalls: [edit], stopReason: "tool_use", usage };
+      if (turnIndex === 1) return { toolCalls: [diagnostics], stopReason: "tool_use", usage };
+      return { text: "done", stopReason: "end_turn", usage };
+    }, undefined, lsp);
+    const slow = await run({ ok: true, status: "timed_out", counts: { error: 0 }, problems: [] });
+    expect(slow.scripted.userTexts.join("\n")).not.toContain("The last verification failed");
+    const broken = await run({ ok: true, status: "timed_out", counts: { error: 1 }, problems: [{ severity: "error", path: "src/a.ts" }] });
+    expect(broken.scripted.userTexts.join("\n")).toContain("The last verification failed: 1 diagnostic error remains.");
+  });
+
+  describe("a file nothing here can check", () => {
+    const script: ToolUseBlock = { type: "tool_use", id: "edit", name: "file_edit", input: { path: "player.zzz", oldString: "a", newString: "b" } };
+    async function endsAfter(files: string[], state: string) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "bs-gate-"));
+      for (const file of files) fs.writeFileSync(path.join(root, file), "{}");
+      const scripted = new ScriptedProviderSession(({ turnIndex }) => (turnIndex === 0
+        ? { toolCalls: [script], stopReason: "tool_use", usage } : { text: "done", stopReason: "end_turn", usage }));
+      const session = new AgentSession({
+        apiKey: "key", model: "claude-sonnet-4-6", systemPrompt: "test", workspaceRoot: root,
+        runtime: { handleMessage: vi.fn(async () => ({ result: { ok: true } })) } as any, context: context() as any, provider: "anthropic", maxIterations: 12,
+        checkpointingEnabled: false, mapNotes: "off",
+        editProvider: { applyEdit: async (input: { path: string }) => ({ ok: true, path: input.path, replacements: 1, diagnostics: { freshness: { files: { [`root:${input.path}`]: state } } } }) } as any,
+        memoryProvider: { append: () => undefined, readMemory: () => "", readContext: () => "" },
+        providerTurnSessionFactory: () => scripted,
+      });
+      try { for await (const _ of session.send("go")) { /* run it */ } } finally { fs.rmSync(root, { recursive: true, force: true }); }
+      return { reminders: scripted.userTexts.filter((text) => text.includes("not verified yet")).length, verification: session.runtimeState.verification };
+    }
+
+    it("ends the turn without another step, recorded as unchecked", async () => {
+      const { reminders, verification } = await endsAfter(["project.zzz"], "no_checker");
+      expect(reminders).toBe(0);
+      expect(verification).toMatchObject({ status: "skipped", uncheckedFiles: ["player.zzz"] });
+    });
+
+    it.each([["the project has a build or tests", ["package.json"], "no_checker"], ["a language server covers it", [], "timed_out"]] as const)("still asks when %s", async (_why, files, state) => {
+      expect((await endsAfter([...files], state)).reminders).toBeGreaterThan(0);
+    });
+  });
+
   it("tracks the target path of an LSP rename even when its result only reports a file count", async () => {
     const { session } = await eventsFor(({ turnIndex }) => {
       if (turnIndex === 0) return { toolCalls: [rename], stopReason: "tool_use", usage };
@@ -150,6 +207,25 @@ describe("verification across several projects", () => {
     const reminder = scripted.userTexts.find((text) => text.includes("not verified yet"))!;
     expect(reminder).toContain("services/billing: services/billing/app.py");
     expect(reminder).toContain("apps/web: apps/web/main.ts");
+  });
+
+  it("does not count a run that printed errors as passed, whatever its exit code", async () => {
+    const run = (shell: Record<string, unknown>, ...args: string[]) => multiProject(({ turnIndex }) => {
+      if (turnIndex === 0) return { toolCalls: [editAt("e1", "game/a.gd"), editAt("e2", "game/b.gd")], stopReason: "tool_use", usage };
+      if (turnIndex === 1) return { toolCalls: [shellAt("t", "C:/Tools/Godot_v4.8_console.exe", ["--headless", "--path", "game", ...args])], stopReason: "tool_use", usage };
+      return { text: "done", stopReason: "end_turn", usage };
+    }, { shell: { ok: true, stdout: "", stderr: "", ...shell } });
+
+    const printed = await run({ exitCode: 0, problems: ["SCRIPT ERROR: nope (res://a.gd:4)"] }, "--quit-after", "60");
+    expect(printed.scripted.userTexts.find((text) => text.includes("not verified yet"))).toContain("SCRIPT ERROR: nope");
+    expect(printed.session.runtimeState.verification.status).not.toBe("passed");
+    expect((await run({ exitCode: 0 }, "--quit-after", "60")).session.runtimeState.verification.status).toBe("passed");
+    // One script parsed says nothing of the other, and a failure the tool caused itself says nothing at all.
+    const one = await run({ exitCode: 0 }, "--check-only", "--script", "res://a.gd");
+    expect(one.scripted.userTexts.find((text) => text.includes("not verified yet"))).toMatch(/b\.gd/);
+    expect(one.scripted.userTexts.find((text) => text.includes("not verified yet"))).not.toMatch(/a\.gd/);
+    const doubted = await run({ exitCode: 1, problems: ["x"], doubt: "It does not load autoloads." }, "--check-only", "--script", "res://a.gd");
+    expect(doubted.session.runtimeState.verification.status).not.toBe("failed");
   });
 
   it("lets a check run from the workspace root cover everything", async () => {

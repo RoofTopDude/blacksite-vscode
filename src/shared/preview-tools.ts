@@ -5,6 +5,7 @@
  * Types only, shared so the two sides cannot disagree across a call that carries plain JSON.
  */
 import type { DiagramInk, DiagramTheme } from "./diagram-theme.js";
+import type { MotionFacts } from "./motion-analysis.js";
 import type { SoundFacts } from "./sound-analysis.js";
 
 export interface MomentPicture { url: string; label: string }
@@ -83,6 +84,12 @@ export interface DrawingApi {
 /** What a video file holds. */
 export interface VideoFacts { duration: number; width: number; height: number; fps: number; video: string; audio?: string }
 
+/** Numbered pictures served at `url`/0, `url`/1…, read as one video from then on. */
+export interface SeriesRequest { url: string; count: number; fps: number; sound?: string }
+
+/** Part of a picture, as shares of it. `height` is the same share as `width` unless given. */
+export interface PicturePart { x: number; y: number; width: number; height?: number }
+
 export interface ClipPart { url: string; from?: number; to?: number }
 
 /** One file made of these parts, one after another. */
@@ -93,8 +100,11 @@ export interface ClipMade { size: number; seconds: number; width: number; height
 /** Offered by the encoder's page for files it is served (webview/react/preview-runtime/clip.ts). */
 export interface ClipApi {
   facts(request: { url: string }): Promise<VideoFacts>;
-  /** JPEG data URLs, one for each time. */
-  frames(request: { url: string; times: number[]; width: number }): Promise<string[]>;
+  series(request: SeriesRequest): Promise<VideoFacts>;
+  /** JPEG data URLs, one for each time: the whole picture at most its own size, or a part of it large. */
+  frames(request: { url: string; times: number[]; width: number; part?: PicturePart }): Promise<string[]>;
+  /** What moves, stops, jumps and flashes, from at most `most` frames. */
+  motion(request: { url: string; most: number }): Promise<MotionFacts>;
   sound(request: { url: string }): Promise<{ sampleRate: number; channels: number; data: string } | null>;
   /** The finished file is read with {@link EncodeApi.read}. */
   cut(request: ClipRequest): Promise<ClipMade>;

@@ -13,15 +13,15 @@ import { RELATIONSHIP_CACHE_VERSION } from "../src/relationship-job.js";
    Comments and blank lines do not count, so rewording a comment needs no bump. */
 
 const RECORDED = {
-  relationships: { version: 4, fingerprint: "154f479ea423d11472051cb7a5dc" },
-  fileFacts: { version: 3, fingerprint: "1502ee116c3f361b704d9d94e9d8" },
-  graphSchema: { version: 17, fingerprint: "123429a2e417da0ac05c06a311d6" },
+  relationships: { version: 5, fingerprint: "1818485b7acd570e791a82e7d1a0" },
+  fileFacts: { version: 4, fingerprint: "07c7a3f332deef1fa99bc07775ea" },
+  graphSchema: { version: 18, fingerprint: "1bca8e0f93705b16b954e6f50073" },
 };
 
 const SOURCES = {
   relationships: ["relationship-indexer.ts", "client-config.ts", "datastores.ts", "relationship-job.ts", "source-mask.ts"],
-  fileFacts: ["import-scan.ts", "file-facts.ts", "python-reexports.ts", "tsconfig-paths.ts", "go-modules.ts", "workspace-packages.ts", "source-mask.ts"],
-  graphSchema: ["file-discovery.ts", "resolve-imports.ts"],
+  fileFacts: ["import-scan.ts", "file-facts.ts", "python-reexports.ts", "tsconfig-paths.ts", "go-modules.ts", "workspace-packages.ts", "source-mask.ts", "godot.ts"],
+  graphSchema: ["file-discovery.ts", "resolve-imports.ts", "godot.ts"],
 } as const;
 
 function graphSchemaVersion(): number {

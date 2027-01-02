@@ -8,6 +8,7 @@ import { aliasCandidates, type TsAliasTable } from "./tsconfig-paths.js";
 import { resolveGoImport, type GoModule } from "./go-modules.js";
 import type { CSharpIndex } from "./csharp-index.js";
 import type { PhpIndex } from "./php-index.js";
+import { GODOT_LANGS, resolveGodot, type GodotIndex } from "./godot.js";
 import { workspacePackageCandidates, type WorkspacePackageIndex } from "./workspace-packages.js";
 
 export { joinPosix };
@@ -744,6 +745,8 @@ export interface ResolveContext {
   /** Namespace/type index for resolving PHP PSR-4 `use` references back to
       files — see graph/php-index.ts. */
   php?: PhpIndex;
+  /** Global names and uids of each Godot project — see godot.ts. */
+  godot?: GodotIndex;
   /** Python package re-export index: `packageDir -> (exportedName -> files)`,
       so `from pkg import Name` can resolve to the concrete submodule that
       declares Name rather than stopping at pkg/__init__.py. */
@@ -821,6 +824,7 @@ export function resolveSpecifier(
     if (trimmed.startsWith("use:")) return resolveRustUse(from, trimmed.slice(4), files, ctx);
     return null;
   }
+  if (GODOT_LANGS.has(lang)) return resolveGodot(from, trimmed, files, ctx?.godot);
   if (lang === "rb") return resolveRuby(from, trimmed, files);
   if (lang === "php") {
     if (trimmed.startsWith("php-type:") || trimmed.startsWith("php-ns:")) {

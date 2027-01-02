@@ -7,7 +7,7 @@
       "x-goog-api-client": "blacksite-vscode/1.0",
       "x-goog-api-key": "test-key"
     },
-    "bodySha256": "d73a094fc2ba15b6",
+    "bodySha256": "cd4a295ff3ec56bf",
     "body": {
       "model": "gemini-helium",
       "store": false,
@@ -42,7 +42,7 @@
           "question_card",
           "tool_search"
         ],
-        "sha256": "cf027f27694ff9e3"
+        "sha256": "11fc3ef02fb0f66a"
       },
       "generation_config": {
         "max_output_tokens": 32768,

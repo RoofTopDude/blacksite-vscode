@@ -1,11 +1,13 @@
+import fs from "fs";
 import path from "path";
 import type { ConfirmationRequired, ShellPayload, ShellResult } from "./types.js";
 import {
   inspectCommand, validateArgs, planSpawn, resolveCommandForSpawn, resolveShellConfirmation,
   type CommandConfirmation, type CommandPolicy,
 } from "./security.js";
-import { describeMissingCommand, detectMissingCommand, findInstalledAlternative, installHintFor, type InstallHint } from "./missing-command.js";
+import { describeMissingCommand, detectMissingCommand, missingCommandAsTyped, findInstalledAlternative, installHintFor, type InstallHint } from "./missing-command.js";
 import { ProcessManager } from "./process-manager.js";
+import { printedProblems } from "./project-kinds/index.js";
 import { resolveWorkspaceCwd } from "./path-policy.js";
 import { buildCommandEnv, buildSanitizedProcessEnv } from "./process-env.js";
 import { resolveProjectPythonTool } from "./project-interpreter.js";
@@ -128,7 +130,7 @@ export async function handleShell(
 ): Promise<ShellResult | ShellFailure | ConfirmationRequired> {
   const prepared = prepareShell(payload, workspaceRoot, policy, toolchains);
   if ("reply" in prepared) return prepared.reply;
-  const { args, cwd, env, resolvedCommand, projectEnvironment } = prepared;
+  const { command, args, cwd, env, resolvedCommand, projectEnvironment } = prepared;
   const [usual, most] = payload.longRunning === true ? [LONG_TIMEOUT_MS, LONG_TIMEOUT_MAX_MS] : [SHELL_TIMEOUT_MS, SHELL_TIMEOUT_MAX_MS];
   const timeoutMs = Math.min(Math.max(Number(payload.timeout) || usual, 1000), most);
 
@@ -154,10 +156,21 @@ export async function handleShell(
      The reported name is preferred over the spawned one because the miss is usually nested
      (cmd.exe on Windows, or an explicit `bash -lc`), where the spawned binary is the shell,
      rather than the tool that is actually absent. */
-  const missing = !result.timedOut && isCommandNotFoundExit(result.exitCode)
+  const named = missingCommandAsTyped(result.stderr);
+  // cmd.exe exits 1, not 9009, when it is the quoted program itself that could not be started.
+  const itself = named !== null && result.exitCode !== 0 && path.resolve(cwd, named) === path.resolve(cwd, resolvedCommand);
+  const missing = !result.timedOut && (itself || isCommandNotFoundExit(result.exitCode))
     ? detectMissingCommand(result.stderr)
     : null;
   if (missing) {
+    // A path that is wrong says nothing about whether the program is installed.
+    const typed = named!;
+    if (/[\\/]/.test(typed)) {
+      const stat = fs.statSync(path.resolve(cwd, typed), { throwIfNoEntry: false });
+      return { ok: false, error: stat?.isDirectory()
+        ? `${typed} is a folder, not a program, so nothing ran. List it to find the executable inside.`
+        : stat ? `${typed} exists but could not be started as a program.` : `There is no file at ${typed}, so nothing ran. The program may be installed somewhere else.` };
+    }
     const base = installHintFor(missing);
     // Often nothing is missing at all, just named differently here: `python` on a Mac that only
     // has `python3`, or on Windows where `py` is the launcher.
@@ -174,6 +187,7 @@ export async function handleShell(
     timedOut: result.timedOut,
     tier: prepared.tier,
     cwd,
+    ...printedProblems(command, args, cwd, `${result.stdout}\n${result.stderr}`),
     ...(projectEnvironment ? { projectEnvironment } : {}),
   };
 }

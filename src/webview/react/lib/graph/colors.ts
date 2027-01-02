@@ -233,6 +233,7 @@ const LANG_BUCKET_BY_EXT: Record<string, LangBucket> = {
   ts: "code", tsx: "code", js: "code", jsx: "code", mjs: "code", cjs: "code",
   py: "code", go: "code", rs: "code", java: "code", kt: "code", swift: "code",
   cs: "code", c: "code", cpp: "code", cc: "code", cxx: "code", h: "code", hpp: "code", hxx: "code", hh: "code",
+  gd: "code", gdshader: "code", gdshaderinc: "code", tscn: "markup", tres: "data", godot: "data",
   rb: "code", php: "code", scala: "code", sh: "code", bash: "code", ps1: "code",
   html: "markup", htm: "markup", xml: "markup", svg: "markup", vue: "markup", svelte: "markup", cshtml: "markup", razor: "markup",
   css: "style", scss: "style", less: "style", sass: "style",

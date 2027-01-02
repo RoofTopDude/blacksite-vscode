@@ -34,6 +34,7 @@ export { computeToolchainRoots, isInsideToolchainRoot } from "./toolchain-roots.
 export type { ToolchainRoots, ToolchainRootOptions } from "./toolchain-roots.js";
 export {
   isPhysicallyWithinWorkspace, isProtectedPath, isWithinWorkspace, normalizeWorkspaceRoot, resolveReadPath, resolveWorkspaceCwd, resolveWorkspacePath,
+  SCRATCH_FOLDER,
 } from "./path-policy.js";
 export { detectMissingCommand, installHintFor, describeMissingCommand } from "./missing-command.js";
 export type { InstallHint, InstallOption } from "./missing-command.js";
@@ -52,3 +53,5 @@ export type {
 } from "./types.js";
 export type { TestFramework, TestFailure, TestResult, TestRunOptions } from "./test-harness.js";
 export type { WorktreeInfo, WorktreeListEntry } from "./subagent-runner.js";
+export { commandWords, kindRunBy, PROJECT_KINDS, projectKindOf } from "./project-kinds/index.js";
+export type { ProjectInfo, ProjectKind, RunScope } from "./project-kinds/index.js";

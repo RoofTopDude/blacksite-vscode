@@ -10,6 +10,7 @@ const SOURCE_EXTENSIONS = new Set([
   "ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts",
   "py", "go", "rs", "java", "kt", "kts", "scala", "sc", "dart", "swift",
   "rb", "php", "cs", "c", "h", "cpp", "hpp", "cc", "cxx", "hxx", "hh",
+  "gd", "tscn", "tres", "gdshader", "gdshaderinc",
   "lua", "ex", "exs", "sh", "bash", "zsh", "ksh", "fish",
   "css", "scss", "less", "html", "htm", "vue", "svelte", "astro", "cshtml", "razor",
   "json", "jsonc", "webmanifest", "md", "yaml", "yml", "toml", "mk",
@@ -39,6 +40,7 @@ const MANIFEST_NAMES = new Set([
      and inter-package edges (Makefile includes, requirements editable installs)
      that were previously never surfaced. */
   "makefile", "gnumakefile",
+  "project.godot",
 ]);
 
 const VARIABLE_MANIFEST_RE = /(?:^|\/)(?:dockerfile(?:\.[^/]+)?|requirements[\w.-]*\.(?:txt|in)|[^/]+\.(?:csproj|sln|rockspec))$/i;
@@ -53,6 +55,19 @@ function basename(relPath: string): string {
 export function isGraphManifestPath(relPath: string): boolean {
   const normalized = normalizeGraphPath(relPath);
   return MANIFEST_NAMES.has(basename(normalized)) || VARIABLE_MANIFEST_RE.test(normalized);
+}
+
+/* Source the map does not read. Named so a project written in it is not mistaken for an empty one. */
+const UNREAD_SOURCE = new Set([
+  "adb", "ads", "asm", "bat", "clj", "cljs", "cob", "coffee", "cr", "d", "elm", "erl", "f", "f90", "f95", "for", "fs", "fsx", "gleam",
+  "groovy", "gml", "hs", "hx", "jl", "lisp", "lsp", "m", "mm", "ml", "mli", "move", "nim", "nix", "odin", "pas", "pl", "pm", "ps1", "pyx",
+  "r", "rkt", "scm", "shader", "hlsl", "glsl", "wgsl", "metal", "sol", "sv", "tcl", "v", "vb", "vhd", "vhdl", "zig",
+]);
+
+/** The extension of a source file the map cannot read, or undefined. */
+export function unreadSourceKind(relPath: string): string | undefined {
+  const lang = langOf(relPath);
+  return UNREAD_SOURCE.has(lang) ? lang : undefined;
 }
 
 /** Whether a workspace file contributes to the graph corpus. Client-config

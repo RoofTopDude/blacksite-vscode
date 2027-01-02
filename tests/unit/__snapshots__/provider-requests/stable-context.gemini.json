@@ -7,7 +7,7 @@
       "x-goog-api-client": "blacksite-vscode/1.0",
       "x-goog-api-key": "test-key"
     },
-    "bodySha256": "2dae5dff13f1c586",
+    "bodySha256": "441bfa9fbeb2c548",
     "body": {
       "model": "gemini-helium",
       "store": false,
@@ -104,7 +104,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8b07dc1df767b7d5"
+        "sha256": "6100c4156a410797"
       },
       "generation_config": {
         "max_output_tokens": 32768,
@@ -121,7 +121,7 @@
       "x-goog-api-client": "blacksite-vscode/1.0",
       "x-goog-api-key": "test-key"
     },
-    "bodySha256": "c5ede6cadfed3c3a",
+    "bodySha256": "a7cd13c9078b6b26",
     "body": {
       "model": "gemini-helium",
       "store": false,
@@ -248,7 +248,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8b07dc1df767b7d5"
+        "sha256": "6100c4156a410797"
       },
       "generation_config": {
         "max_output_tokens": 32768,

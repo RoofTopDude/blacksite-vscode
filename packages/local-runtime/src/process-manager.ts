@@ -1,14 +1,17 @@
 import { spawn, type ChildProcess } from "child_process";
-import { killProcessTree, OWN_PROCESS_GROUP } from "./kill-tree.js";
+import { killProcessTree, killProcessTreesNow, OWN_PROCESS_GROUP } from "./kill-tree.js";
+import { chooseWindow, type WindowState } from "./program-window.js";
 import type { ProcessOutputEntry, ProcessOutputPage, ProcessSummary } from "./types.js";
 import { resolveWorkspaceCwd } from "./path-policy.js";
 import { validateArgs, planSpawn, resolveCommandForSpawn, type CommandPolicy } from "./security.js";
 import { buildCommandEnv } from "./process-env.js";
+import { kindRunBy } from "./project-kinds/index.js";
 import { resolveProjectPythonTool } from "./project-interpreter.js";
 
 const OUTPUT_MAX_ENTRIES = 400;
 const OUTPUT_MAX_CHARS = 200_000;
 const FINISHED_LIMIT = 24;
+const PROBLEMS_MAX = 12;
 
 interface ProcessRecord {
   handleId: string;
@@ -27,6 +30,10 @@ interface ProcessRecord {
   nextCursor: number;
   outputEntries: ProcessOutputEntry[];
   outputTruncated: boolean;
+  window: WindowState;
+  /** It was started for the user to use, so closing VS Code does not end it. */
+  forUser: boolean;
+  problems: Set<string>;
   child: ChildProcess;
 }
 
@@ -62,7 +69,7 @@ export class ProcessManager {
     }
   }
 
-  launch(options: { command: string; args: string[]; cwd: string; allowStdin?: boolean }): ProcessRecord {
+  launch(options: { command: string; args: string[]; cwd: string; allowStdin?: boolean; visible?: boolean }): ProcessRecord {
     const { command, args, cwd, allowStdin = false } = options;
     validateArgs(command, args, { policy: this.policy });
     const env = buildCommandEnv(command, args);
@@ -70,9 +77,10 @@ export class ProcessManager {
     const resolvedCommand = resolveProjectPythonTool(command, args, cwd, this.workspaceRoot)?.executable
       ?? resolveCommandForSpawn(command, cwd, this.workspaceRoot, env);
     const plan = planSpawn(resolvedCommand, args);
+    const { window, windowsHide } = chooseWindow(plan, options.visible, env);
     const child = spawn(plan.command, plan.args, {
       cwd, env, shell: plan.shell,
-      stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...OWN_PROCESS_GROUP,
+      stdio: ["pipe", "pipe", "pipe"], windowsHide, ...OWN_PROCESS_GROUP,
     });
 
     const record: ProcessRecord = {
@@ -81,11 +89,26 @@ export class ProcessManager {
       allowStdin, status: "running", exitCode: null,
       startedAt: nowIso(), startedAtMs: Date.now(),
       finishedAt: null, finishedAtMs: null, cancelRequested: false,
-      nextCursor: 0, outputEntries: [], outputTruncated: false, child,
+      nextCursor: 0, outputEntries: [], outputTruncated: false, window, child,
+      forUser: window === "shown" && (options.visible ?? process.platform === "win32"),
+      problems: new Set(),
     };
     this.processes.set(record.handleId, record);
 
+    const kind = kindRunBy(command, args)?.kind;
+    const unread = { stdout: "", stderr: "" };
+    /** Read as it comes: a program that runs for an hour pushes its first errors out of the kept output. */
+    const scan = (stream: "stdout" | "stderr", text: string): void => {
+      if (!kind || record.problems.size >= PROBLEMS_MAX) return;
+      const seen = unread[stream] + text;
+      const end = seen.lastIndexOf("\n") + 1;
+      // The last whole line waits for the one after it, which says where the error was.
+      const from = seen.lastIndexOf("\n", end - 2) + 1;
+      unread[stream] = seen.slice(from).slice(-8_000);
+      for (const problem of kind.problems(seen.slice(0, from))) if (record.problems.size < PROBLEMS_MAX) record.problems.add(problem);
+    };
     const append = (stream: "stdout" | "stderr", text: string) => {
+      scan(stream, text);
       record.outputEntries.push({ cursor: record.nextCursor++, stream, text, timestamp: nowIso() });
       while (record.outputEntries.length > OUTPUT_MAX_ENTRIES || totalChars(record.outputEntries) > OUTPUT_MAX_CHARS) {
         record.outputEntries.shift();
@@ -106,12 +129,39 @@ export class ProcessManager {
     child.stderr?.on("data", (chunk: Buffer) => append("stderr", chunk.toString("utf8")));
     child.on("error", (err: Error) => { append("stderr", err.message); finish(null); });
     child.on("exit", (code: number | null) => finish(code));
+    child.on("close", () => { scan("stdout", "\n\n"); scan("stderr", "\n\n"); });
 
     return record;
   }
 
   get(handleId: string): ProcessRecord | null {
     return this.processes.get(handleId) ?? null;
+  }
+
+  /** Waits up to `ms` for a process that may end at once: a port in use, a missing file. */
+  async settle(handleId: string, ms: number): Promise<void> {
+    const child = this.get(handleId)?.child;
+    if (!child || child.exitCode !== null) return;
+    await new Promise<void>((resolve) => {
+      const done = (): void => { clearTimeout(timer); child.off("close", done).off("error", done); resolve(); };
+      const timer = setTimeout(done, ms);
+      child.on("close", done).on("error", done);
+    });
+  }
+
+  running(): ProcessSummary[] {
+    return [...this.processes.values()].filter((record) => record.status === "running").map((record) => this.serialize(record.handleId)!);
+  }
+
+  /**
+   * For when this window closes. A process nobody can see is stopped, or it would run on with no
+   * way to find it. A program started for the user stays: they may be using it, and can close it.
+   * Outside Windows nothing tells the two apart unless the agent did, so the rest is stopped.
+   */
+  stopHidden(): void {
+    const hidden = [...this.processes.values()].filter((record) => record.status === "running" && !record.forUser);
+    for (const record of hidden) record.cancelRequested = true;
+    killProcessTreesNow(hidden.map((record) => record.child));
   }
 
   kill(handleId: string): boolean {
@@ -165,7 +215,8 @@ export class ProcessManager {
       displayCommand: record.displayCommand, status: record.status,
       exitCode: record.exitCode, startedAt: record.startedAt,
       finishedAt: record.finishedAt ?? undefined,
-      allowStdin: record.allowStdin, cancelled: record.cancelRequested,
+      allowStdin: record.allowStdin, cancelled: record.cancelRequested, window: record.window,
+      ...(record.problems.size ? { problems: [...record.problems] } : {}),
     };
   }
 

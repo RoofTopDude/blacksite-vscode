@@ -53,7 +53,15 @@ function shownStatus(status: string | undefined): string {
   return !status || status === "pending" ? "not_started" : status;
 }
 
+/** What the agent has asked, or is about to ask, about a phase whose work is done. */
+function waitingQuestions(phase: Phase): string[] {
+  return phase.status === "completed" ? (phase.userChecks ?? []).filter((question) => !phase.criteriaResults?.some((result) => result.criterion === question)) : [];
+}
+
 type DocContentState = { status: "loading" | "loaded" | "error"; body?: string };
+
+/** From here on a run is offered in words and not only as a button. */
+const LONG_PLAN_STEPS = 8;
 
 const EMPTY: PlanningDoc = { plans: [], todoRuns: [] };
 
@@ -271,7 +279,7 @@ function DocAddRow({ planId, phaseId }: { planId: string; phaseId?: string }) {
  *  every field here is optional, so this renders nothing extra for plans that don't use them. */
 function PhaseExtras({ phase }: { phase: Phase }) {
   const hasAny = phase.rationale || phase.risks || phase.complexity
-    || phase.dependsOn?.length || phase.acceptanceCriteria?.length || phase.files?.length;
+    || phase.dependsOn?.length || phase.acceptanceCriteria?.length || phase.userChecks?.length || phase.files?.length;
   if (!hasAny) return null;
   return (
     <div className="flex flex-col gap-1 border-t border-border/60 pt-1.5">
@@ -303,13 +311,30 @@ function PhaseExtras({ phase }: { phase: Phase }) {
           onRevealOnMap={(path) => post({ type: "show_phase_file_on_map", path })}
         />
       )}
-      {!!phase.acceptanceCriteria?.length && (
-        <ul className="list-disc pl-4 text-xs text-muted-foreground">
-          {/* Phase-level criteria are normalized with the store's cleanText (one collapsed
-              line each), so they get the inline renderer — no block structure to honour. */}
-          {phase.acceptanceCriteria.map((line, i) => <li key={i}><PlanMarkdown raw={line} variant="inline" /></li>)}
-        </ul>
-      )}
+      {/* Phase-level criteria are normalized with the store's cleanText (one collapsed
+          line each), so they get the inline renderer — no block structure to honour. */}
+      <CriteriaList phase={phase} title="Checked by the agent" criteria={phase.acceptanceCriteria} />
+      <CriteriaList phase={phase} title="For you to judge" criteria={phase.userChecks} />
+    </div>
+  );
+}
+
+function CriteriaList({ phase, title, criteria }: { phase: Phase; title: string; criteria?: string[] }) {
+  if (!criteria?.length) return null;
+  return (
+    <div className="text-xs text-muted-foreground">
+      <span className="opacity-70">{title}:</span>
+      <ul className="list-disc pl-4">
+        {criteria.map((line) => {
+          const result = phase.criteriaResults?.find((entry) => entry.criterion === line);
+          return (
+            <li key={line}>
+              <PlanMarkdown raw={line} variant="inline" />
+              {result && <span className={result.met ? "text-[color:var(--s-ok)]" : "text-[color:var(--s-err)]"}> {result.by === "user" ? "You:" : result.met ? "Met:" : "Not met:"} {result.evidence}</span>}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -492,7 +517,7 @@ function AgentArchiveToggle({ planId, allowed }: { planId: string; allowed: bool
  * advance any step/phase. Approving lifts the gate. Once approved, this disappears and the
  * compact ExecutionToggle chip in the header carries the pause/resume control instead.
  */
-function ExecutionGate({ planId, approved, status, ready }: { planId: string; approved: boolean; status: string; ready?: PlanReadiness }) {
+function ExecutionGate({ planId, approved, status, ready, steps }: { planId: string; approved: boolean; status: string; ready?: PlanReadiness; steps: number }) {
   const terminal = status === "completed" || status === "cancelled" || status === "archived";
   if (approved || terminal) return null;
   return (
@@ -502,6 +527,11 @@ function ExecutionGate({ planId, approved, status, ready }: { planId: string; ap
         {ready ? <Readiness ready={ready} /> : (
           <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
             The agent will keep planning, researching, and asking questions — but won&apos;t start implementing until you approve.
+          </div>
+        )}
+        {steps >= LONG_PLAN_STEPS && (
+          <div className="mt-1 text-xs leading-snug text-muted-foreground">
+            With {steps} steps, this is longer than one turn usually gets through. Run plan keeps going until it is done, with a restore point for each step, and ends with a report.
           </div>
         )}
       </div>
@@ -605,7 +635,7 @@ function PhaseCard(
           {phase.objective && <span className={open ? "block text-xs text-muted-foreground" : "line-clamp-1 text-xs text-muted-foreground"}>{phase.objective}</span>}
         </span>
         <span className="plan-phase-status">
-          <StatusBadge status={shownStatus(phase.status)} />
+          <StatusBadge status={waitingQuestions(phase).length ? "waiting_for_you" : shownStatus(phase.status)} />
           {progress.total > 0 && <span aria-label={`${progress.done} of ${progress.total} steps complete`}>{progress.done}/{progress.total}</span>}
           {progress.blocked > 0 && <span className="text-[color:var(--s-err)]">{progress.blocked} blocked</span>}
         </span>
@@ -708,7 +738,7 @@ function PlanCard(
       </div>
       {!approved && !terminal && (
         <div className="pb-3">
-          <ExecutionGate planId={plan.id} approved={approved} status={plan.status} ready={plan.ready} />
+          <ExecutionGate planId={plan.id} approved={approved} status={plan.status} ready={plan.ready} steps={progress.total - progress.done} />
         </div>
       )}
       <div className="flex flex-col gap-2 pb-3">

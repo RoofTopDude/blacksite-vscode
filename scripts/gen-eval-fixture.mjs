@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { madeThings } from "./eval-made-things.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const fixturesDir = path.join(repo, "tests", "eval", "fixtures");
@@ -40,7 +41,7 @@ const NESTED_PACKAGES = {
   "services/checkout/test/cart.test.js": "import assert from \"node:assert/strict\";\nimport { test } from \"node:test\";\nimport { cartTotalCents } from \"../src/cart.js\";\n\ntest(\"cartTotalCents\", () => {\n  assert.equal(cartTotalCents([{ price: 1.25 }, { price: 3 }]), 425);\n});\n",
 };
 
-const LAYOUTS = { "nested-packages": NESTED_PACKAGES };
+const LAYOUTS = { "nested-packages": () => NESTED_PACKAGES, "made-things": madeThings };
 
 function seedTickets(scenario, dir) {
   const now = "2026-01-01T00:00:00.000Z";
@@ -100,7 +101,7 @@ export function readScenario(name) {
 
 export function generateFixture(name, dir) {
   const scenario = readScenario(name);
-  const layout = LAYOUTS[scenario.workspace];
+  const layout = LAYOUTS[scenario.workspace]?.();
   if (!layout) throw new Error(`Unknown workspace layout "${scenario.workspace}" in ${name}`);
   if (existsSync(dir) && readdirSync(dir).length > 0) throw new Error(`${dir} is not empty`);
   for (const [relative, content] of Object.entries(layout)) {

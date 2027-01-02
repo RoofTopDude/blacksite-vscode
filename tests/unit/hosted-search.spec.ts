@@ -117,6 +117,9 @@ describe("provider-native blocks on the wire", () => {
   it("keeps a turn that held only search blocks wire-valid when they are stripped", () => {
     const only: AgentMessage[] = [{ role: "user", content: "q" }, { role: "assistant", content: [{ type: "provider_native", provider: "anthropic", block: serverUse }] }];
     expect(resolveAnthropicNativeBlocks(only, false)[1]!.content).toEqual([{ type: "text", text: "(no response)" }]);
+    // The API refuses a field it does not know, so which call a picture came from stays here.
+    const source = { type: "base64" as const, media_type: "image/png", data: "AAAA" };
+    expect(resolveAnthropicNativeBlocks([{ role: "user", content: [{ type: "image", source, toolUseId: "c1" }] }], false)).toEqual([{ role: "user", content: [{ type: "image", source }] }]);
   });
 
   it("replays a Codex search cell after the reasoning it followed, for Codex only", () => {

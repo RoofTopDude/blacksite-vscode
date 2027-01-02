@@ -86,6 +86,74 @@ chest.animations = [new THREE.AnimationClip("Open", -1, [
 await showModels({ Crate: chest });
 ```
 
+## A creature with a skeleton
+
+Loose parts make a doll. `rig` puts joints into one sculpted skin, so that it bends, and `animate`
+writes a clip from a function of time. Say where each joint is in the shape and what it hangs from;
+`end` is how far the last one of a chain reaches. Turns are in degrees.
+
+```ts
+// .blacksite/library/stalker.ts
+/** A gaunt thing that goes on long arms, 1.9 m, facing +z, standing on y = 0. Clips: "Idle", "Stalk". Joints: Hips, Chest, Neck, Head, ArmL/R, HandL/R, LegL/R, FootL/R. */
+import * as THREE from "three";
+import { ball, blend, limb, lumps, mirror, rough, sculpt } from "blacksite/look";
+import { animate, rig, type Joint } from "blacksite/models";
+
+const torso = blend(0.12, ball([0, 1.02, -0.12], [0.15, 0.14, 0.13]), limb([0, 1.05, -0.1], [0, 1.45, 0.1], 0.1, 0.16), ball([0, 1.45, 0.08], [0.21, 0.2, 0.17]), limb([0, 1.5, 0.12], [0, 1.68, 0.34], 0.07, 0.06));
+const skull = blend(0.06, ball([0, 1.74, 0.42], [0.1, 0.13, 0.14]), limb([0, 1.68, 0.48], [0, 1.62, 0.6], 0.07, 0.045));
+const limbs = mirror(blend(0.06,
+  limb([0.2, 1.5, 0.08], [0.36, 0.95, 0.12], 0.065, 0.045), limb([0.36, 0.95, 0.12], [0.34, 0.3, 0.42], 0.045, 0.03), limb([0.34, 0.3, 0.42], [0.33, 0.08, 0.56], 0.035, 0.012),
+  limb([0.1, 0.98, -0.12], [0.15, 0.5, 0.06], 0.08, 0.05), limb([0.15, 0.5, 0.06], [0.14, 0.06, -0.06], 0.045, 0.032), limb([0.14, 0.05, -0.08], [0.14, 0.03, 0.14], 0.035, 0.02)));
+
+const side = (name: string, x: number): Record<string, Joint> => ({
+  [`Arm${name}`]: { at: [0.2 * x, 1.5, 0.08], parent: "Chest" },
+  [`Hand${name}`]: { at: [0.36 * x, 0.95, 0.12], parent: `Arm${name}`, end: [0.33 * x, 0.08, 0.56] },
+  [`Leg${name}`]: { at: [0.1 * x, 0.98, -0.12], parent: "Hips" },
+  [`Foot${name}`]: { at: [0.15 * x, 0.5, 0.06], parent: `Leg${name}`, end: [0.14 * x, 0.04, 0.05] },
+});
+
+export function stalker({ color = "#8d8378" }: { color?: string } = {}): THREE.SkinnedMesh {
+  const skin = sculpt(rough(0.006, blend(0.05, torso, skull, limbs), (x, y, z) => lumps(x * 14, y * 9, z * 14)), {
+    detail: 150,
+    paint: (x, y, z, facing) => new THREE.Color(color).multiplyScalar(0.75 + 0.3 * facing[1] + 0.2 * lumps(x * 8, y * 8, z * 8)).lerp(new THREE.Color("#2a1512"), THREE.MathUtils.smoothstep(z, 0.5, 0.58) * (y > 1.5 ? 1 : 0)),
+  });
+  const body = rig(skin, {
+    Hips: { at: [0, 1.02, -0.12] }, Chest: { at: [0, 1.25, 0], parent: "Hips" },
+    Neck: { at: [0, 1.52, 0.14], parent: "Chest" }, Head: { at: [0, 1.68, 0.34], parent: "Neck", end: [0, 1.66, 0.58] },
+    ...side("L", 1), ...side("R", -1),
+  }, new THREE.MeshStandardMaterial({ name: "Skin", vertexColors: true, roughness: 0.62 }), { name: "Stalker" });
+
+  const wave = (t: number, every: number, late = 0): number => Math.sin(((t / every) - late) * Math.PI * 2);
+  animate(body, "Idle", 4, (t) => ({
+    Chest: { turn: [3 * wave(t, 4), 0, 0] }, Neck: { turn: [0, 0, 5 * wave(t, 4, 0.2)] },
+    // The head tilts at once and is then held, which is what makes it look like listening.
+    Head: { turn: [0, 0, 24 * THREE.MathUtils.smoothstep(t, 1.5, 1.7) * (1 - THREE.MathUtils.smoothstep(t, 3.2, 3.9))] },
+  }));
+  animate(body, "Stalk", 1.6, (t) => {
+    const step = wave(t, 1.6);
+    const lift = (late: number): number => Math.max(0, wave(t, 1.6, late));
+    return {
+      Hips: { move: [0, 0.03 * wave(t, 0.8, 0.1) - 0.05, 0], turn: [8, 6 * step, 0] }, Chest: { turn: [14, -9 * step, 0] }, Neck: { turn: [-12, 0, 0] }, Head: { turn: [-10, 4 * step, 0] },
+      LegL: { turn: [-26 * step - 8, 0, 0] }, FootL: { turn: [14 + 38 * lift(0.25), 0, 0] }, LegR: { turn: [26 * step - 8, 0, 0] }, FootR: { turn: [14 + 38 * lift(0.75), 0, 0] },
+      ArmL: { turn: [20 * step - 12, 0, 4] }, HandL: { turn: [-20 * lift(0.75), 0, 0] }, ArmR: { turn: [-20 * step - 12, 0, -4] }, HandR: { turn: [-20 * lift(0.25), 0, 0] },
+    };
+  });
+  return body;
+}
+```
+
+```ts
+import { showModels } from "blacksite/models";
+import { stalker } from "library/stalker";
+
+await showModels({ Stalker: stalker() });
+```
+
+Get the outline right standing still, then look at each clip: knees that bend the wrong way, skin that
+tears or is dragged along by the other leg (give `soft`, or bring the joint nearer the middle of the
+limb), feet that slide. `at: ["0-1.6"]` shows one step in twelve pictures. Saved as `.glb`, the
+skin, the joints, the colours and every clip go along, and a game engine plays them by name.
+
 ## In a scene
 
 Import the files, load them together, then place them like anything else. `size` and `center` are

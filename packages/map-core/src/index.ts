@@ -26,6 +26,7 @@ export * from "./go-modules.js";
 export * from "./workspace-packages.js";
 export * from "./csharp-index.js";
 export * from "./php-index.js";
+export * from "./godot.js";
 export * from "./python-index.js";
 export * from "./python-reexports.js";
 export * from "./doc-links.js";

@@ -348,6 +348,17 @@ function readUiPreferenceSummary(workspaceRoot: string): string {
   }
 }
 
+/** What would be lost if something went wrong now: changes no commit holds, and since when. */
+export function atRisk(changed: number, lastCommit: string | undefined, now: number): string {
+  const what = `${changed} changed path${changed === 1 ? " is" : "s are"} not committed`;
+  const at = lastCommit ? Date.parse(lastCommit) : NaN;
+  if (!lastCommit) return ` | ${what}, and nothing here has ever been committed`;
+  const hours = Math.floor((now - at) / 3_600_000);
+  // Work in progress is ordinary; work that has gone on for a while without a commit is at risk.
+  if (!(hours >= 2)) return "";
+  return ` | ${what}, last commit ${hours < 48 ? `${hours} hours` : `${Math.floor(hours / 24)} days`} ago`;
+}
+
 export async function gatherWorkspaceSnapshot(
   workspaceRoot: string,
   runtime: LocalRuntime,
@@ -399,6 +410,12 @@ export async function gatherWorkspaceSnapshot(
     if (data?.ok && data.data) {
       const s = data.data;
       gitStatusSummary = `Branch: ${s.branch ?? "?"} | Staged: ${s.staged?.length ?? 0} | Unstaged: ${s.unstaged?.length ?? 0} | Untracked: ${s.untracked?.length ?? 0}`;
+      const pathOf = (entry: unknown): string => (typeof entry === "string" ? entry : String((entry as { path?: unknown } | null)?.path ?? ""));
+      const changed = new Set([...(s.staged ?? []), ...(s.unstaged ?? []), ...(s.untracked ?? [])].map(pathOf)).size;
+      if (changed) {
+        const log = await runtime.handleMessage({ type: "workspace.git", payload: { op: "log", limit: 1 } });
+        gitStatusSummary += atRisk(changed, (log as { result?: { data?: { commits?: Array<{ date?: string }> } } }).result?.data?.commits?.[0]?.date, Date.now());
+      }
     } else if (data && data.ok === false && /not a git repository/i.test(data.message ?? "")) {
       // Tell the agent up front so it does not waste turns probing git_op in a non-repo workspace.
       gitStatusSummary = "Not a git repository (git tools will fail here unless you init one).";

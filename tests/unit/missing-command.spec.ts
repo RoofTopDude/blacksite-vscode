@@ -126,6 +126,21 @@ describe("handleShell missing-command gating", () => {
     expect(result.missingCommand).toBeUndefined();
     expect(result.exitCode).toBe(0);
   });
+
+  it("says a wrong path is wrong, and a folder is a folder, without claiming a program is missing", async () => {
+    const run = (command: string) => handleShell({ command, args: [], confirmed: true }, cwd, { allowedCommands: [command] }) as
+      Promise<{ ok: boolean; error?: string; missingCommand?: unknown }>;
+
+    const absent = await run("./no-such-folder/engine.exe");
+    expect(absent.ok).toBe(false);
+    expect(absent.error).toContain("There is no file at");
+    expect(absent.missingCommand).toBeUndefined();
+
+    const folder = await run("./tests/unit");
+    expect(folder.ok).toBe(false);
+    expect(folder.error).toContain("is a folder, not a program");
+    expect(folder.missingCommand).toBeUndefined();
+  });
 });
 
 /* Backs the session-level loop guard: once a tool is known missing, a retry that invokes it

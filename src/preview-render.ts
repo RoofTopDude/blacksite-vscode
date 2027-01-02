@@ -15,7 +15,8 @@ import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
 import { lookAtDeck, MAX_EMBEDDED_BYTES } from "./deck/outputs.js";
 import { dataUrl, deckBytes, loadDeck, readDeckSource, readyDeck } from "./deck/prepare.js";
 import { deckCss, slideHtml } from "./shared/deck-html.js";
-import { lookAtVideo } from "./video/video-files.js";
+import { isPicture } from "./video/picture-series.js";
+import { isVideo, lookAtVideo } from "./video/video-files.js";
 import { CHAT_WIDTH, lookAtDrawing } from "./visuals/drawing.js";
 
 /**
@@ -60,6 +61,10 @@ export interface PreviewRenderRequest {
   direction?: PreviewDirection;
   /** Look closely at these parts of a scene instead of at whole moments. */
   close?: readonly CloseLook[];
+  /** An earlier picture or recording to lay beside this one, moment by moment. */
+  against?: string;
+  /** Pictures a second, for a folder of numbered pictures that nothing else says it for. */
+  fps?: number;
   /** Bring the sound back as well as what was measured of it, for a model that can hear. */
   listen?: boolean;
 }
@@ -327,7 +332,7 @@ export async function withPreview<T>(
 /** The kinds looked at in a way of their own: a chart, a diagram, a video file, a deck slide by slide. */
 async function renderDrawn(runner: BrowserRunner, request: PreviewRenderRequest, options: PreviewOpenOptions & { workspaceRoot?: string }): Promise<PreviewRenderResult | undefined> {
   const type = request.type;
-  if (type !== "chart" && type !== "diagram" && type !== "video" && type !== "deck") return undefined;
+  if (type !== "chart" && type !== "diagram" && type !== "video" && type !== "image" && type !== "deck") return undefined;
   if (!runner.withDocument) return { ok: false, error: `A ${type} can only be looked at with a local browser.` };
   const root = options.workspaceRoot ?? "";
   try {
@@ -341,16 +346,24 @@ async function renderDrawn(runner: BrowserRunner, request: PreviewRenderRequest,
       const { moments: _moments, findings, ...rest } = seen;
       return { ok: true, about: `${prepared.deck.slides.length} slides`, ...rest, ...(findings.length ? { findings } : {}) };
     }
-    if (type !== "video") {
+    if (type !== "video" && type !== "image") {
       const { width, height } = request;
       const seen = await lookAtDrawing(runner, type, request.content ?? "", { workspaceRoot: root, signal: options.signal, ...(width ? { width: clamp(width, CHAT_WIDTH, 240, MAX_DIMENSION) } : {}), ...(height ? { height: clamp(height, 0, 0, MAX_DIMENSION) } : {}) });
       return seen;
     }
-    const named = readAssets(request.content ?? "")[0]?.path ?? "";
-    const file = path.resolve(root, named);
-    if (!named || !fs.existsSync(file)) return { ok: false, error: `"${named}" does not exist in the workspace.` };
-    if (!isPhysicallyWithinWorkspace(root, file)) return { ok: false, error: `"${named}" is outside the workspace.` };
-    const look = await lookAtVideo(runner, file, { width: clamp(request.width, CARD_PREVIEW_WIDTH, MIN_DIMENSION, MAX_DIMENSION), moments: request.moments, listen: request.listen, signal: options.signal });
+    const files: string[] = [];
+    for (const given of [request.content, ...(request.against ? [request.against] : [])]) {
+      const named = readAssets(given ?? "")[0]?.path ?? "";
+      const file = path.resolve(root, named);
+      if (!named || !fs.existsSync(file)) return { ok: false, error: `"${named}" does not exist in the workspace.` };
+      if (!isPhysicallyWithinWorkspace(root, file)) return { ok: false, error: `"${named}" is outside the workspace.` };
+      const readable = type === "image" ? isPicture(file) || { error: `"${named}" is not a picture this can look at closely.` } : isVideo(file);
+      if (readable !== true) return { ok: false, error: readable.error };
+      files.push(file);
+    }
+    const look = await lookAtVideo(runner, files[0]!, {
+      ...(files[1] ? { against: files[1] } : {}), ...(request.close?.length ? { close: request.close } : {}), ...(request.fps ? { fps: request.fps } : {}),
+       width: clamp(request.width, CARD_PREVIEW_WIDTH, MIN_DIMENSION, MAX_DIMENSION), moments: request.moments, listen: request.listen, signal: options.signal });
     if ("error" in look) return { ok: false, error: look.error };
     const { flat, findings, dataUrl, ...rest } = look;
     return { ok: true, dataUrl, ...rest, ...(flat ? { blank: true } : {}), ...(findings.length ? { findings } : {}) };

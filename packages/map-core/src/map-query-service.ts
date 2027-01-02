@@ -117,7 +117,9 @@ export interface OverviewResult {
   ok: true;
   indexedAt: string;
   indexing: boolean;
-  coverage: { indexedFiles: number; renderedFiles: number; importEdges: number; serviceEdges: number; symbolEdges: number; truncated: boolean };
+  coverage: { indexedFiles: number; renderedFiles: number; importEdges: number; serviceEdges: number; symbolEdges: number; truncated: boolean;
+    /** Source files in languages the map does not read, by extension. */
+    notRead?: Readonly<Record<string, number>> };
   projects: ProjectSummary[];
   projectReferences: ProjectReferenceSummary[];
   codebases?: CodebaseSummary[];
@@ -208,6 +210,8 @@ export interface ImpactQueryResult {
       in `reachedCount`. */
   linkedDocs?: string[];
   unresolved?: string[];
+  /** Asked about, but not in the index: the result says nothing of what depends on them. */
+  notOnMap?: string[];
   truncationHint?: string;
 }
 
@@ -516,6 +520,7 @@ export class MapQueryService {
         serviceEdges: serviceEdges.length,
         symbolEdges: symbolEdges.length,
         truncated: snapshot.indexedTruncated === true || snapshot.truncated === true,
+        ...(snapshot.unreadSource ? { notRead: snapshot.unreadSource } : {}),
       },
       projects: capped("projects", summarizeProjects(topology), limit),
       projectReferences: capped("projectReferences", summarizeProjectReferences(topology), limit),
@@ -623,6 +628,12 @@ export class MapQueryService {
 
     const layers = resolveLayers(payload.layers);
     const { adjacency, symbolEdges } = await this._adjacency(layers);
+    /* Reaching nothing from a file the index never read would look like "safe to change". */
+    const indexed = new Set(this._nodes().map((node) => node.id));
+    const notOnMap = seeds.filter((id) => !indexed.has(id) && !adjacency.ids.has(id));
+    if (notOnMap.length === seeds.length) {
+      return fail("unresolved", `Not on the map, so what depends on it is unknown: ${notOnMap.join(", ")}. The file is missing, excluded, or in a language the map does not read. Search the code for its name instead.`);
+    }
     const direction = resolveDirection(payload.direction);
     const depth = clampInt(payload.depth, DEFAULT_IMPACT_DEPTH, 1, MAX_IMPACT_DEPTH);
     const maxNodes = clampInt(payload.limit, DEFAULT_IMPACT_NODES, 1, MAX_IMPACT_NODES);
@@ -668,6 +679,7 @@ export class MapQueryService {
         })),
       ...(docHits.length > 0 ? { linkedDocs: docHits.map((hit) => hit.id).sort() } : {}),
       ...(unresolved.length ? { unresolved } : {}),
+      ...(notOnMap.length ? { notOnMap } : {}),
       ...(truncated ? { truncationHint: "Raise `limit`, lower `depth`, or narrow `layers` to see the rest." } : {}),
     };
   }
@@ -984,6 +996,12 @@ export function formatWorkspaceOverview(overview: OverviewResult): string {
     lines.push(
       `Index: ${coverage.indexedFiles ?? 0} files, ${coverage.importEdges ?? 0} import edges, ${coverage.serviceEdges ?? 0} service edges, ${coverage.symbolEdges ?? 0} symbol edges${partial}.`,
     );
+    const unread = Object.entries(coverage.notRead ?? {}).sort((a, b) => b[1] - a[1]);
+    const total = unread.reduce((sum, [, count]) => sum + count, 0);
+    // A few helper scripts beside a mapped project are not worth a line each turn.
+    if (total > Math.max(5, (coverage.indexedFiles ?? 0) / 10)) {
+      lines.push(`Not on the map: ${total} source files it cannot read (${unread.slice(0, 4).map(([lang, count]) => `${count} .${lang}`).join(", ")}). Search the code for those; the map cannot say what depends on them.`);
+    }
   }
 
   const addSection = <T>(

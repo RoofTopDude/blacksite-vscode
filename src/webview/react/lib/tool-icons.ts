@@ -79,7 +79,7 @@ export function toolIconCategory(toolName: string): ToolIconCategory {
     // Both exist to make a question card's previews faithful, so they read as part of the same
     // family in the transcript rather than as unrelated utilities.
     case "ui_design_tokens": return "question";
-    case "ui_preview_render": return "question";
+    case "ui_preview_render": case "fresh_look": return "question";
     case "ui_preview_export": case "video_clip": return "file-write";
     case "ui_show": return "question";
     case "library_find": return "search";

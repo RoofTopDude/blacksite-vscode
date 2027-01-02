@@ -10,8 +10,10 @@ function factory(settings: ExtendedSettings, getApiKey = vi.fn(async () => "curr
     _buildCompressionProvider(key: string, settings: ExtendedSettings, main: ProviderSettings): CompressionProvider;
   };
   host._secrets = { getApiKey };
+  const note = vi.fn();
+  (host as unknown as { _session: unknown })._session = { noteCompaction: note };
   const provider = host._buildCompressionProvider("captured-key", settings, settings.providerSettings.openai!);
-  return { provider, getApiKey };
+  return { provider, getApiKey, note };
 }
 
 function settings(): ExtendedSettings {
@@ -60,9 +62,39 @@ describe("compression provider configuration", () => {
   });
 
   it("never sends the main provider's key to another provider when its key is missing", async () => {
-    const compress = vi.spyOn(compressor, "compressHistory");
-    const { provider } = factory(settings(), vi.fn().mockResolvedValue(undefined));
-    await expect(provider.compress([])).rejects.toThrow(/No API key configured/);
-    expect(compress).not.toHaveBeenCalled();
+    const compress = vi.spyOn(compressor, "compressHistory").mockResolvedValue("summary");
+    const { provider } = factory(settings(), vi.fn(async (name?: string) => (name === "openai" ? "chat-key" : undefined)) as never);
+    await provider.compress([]);
+    expect(compress.mock.calls.map(([options]) => [options.provider, options.apiKey])).toEqual([["openai", "chat-key"]]);
+  });
+
+  describe("when the chosen helper cannot work", () => {
+    const failing = (message: string) => vi.spyOn(compressor, "compressHistory")
+      .mockImplementation(async (options) => { if (options.provider === "openrouter") throw new Error(message); return "own summary"; });
+
+    it("uses the chat's own model on the same pass, says why once, and stays there", async () => {
+      const compress = failing('OpenRouter 402: {"error":{"message":"Insufficient credits"}}');
+      const { provider, note } = factory(settings());
+      await expect(provider.compress([])).resolves.toBe("own summary");
+      await expect(provider.compress([])).resolves.toBe("own summary");
+      expect(compress.mock.calls.map(([options]) => `${options.provider}/${options.model}`)).toEqual(["openrouter/routed/model", "openai/gpt-5.2", "openai/gpt-5.2"]);
+      expect(note).toHaveBeenCalledTimes(1);
+      expect(note.mock.calls[0]![0]).toMatchObject({ level: "warn", message: expect.stringMatching(/gpt-5\.2.*routed\/model.*out of credit/) });
+    });
+
+    it.each(["OpenRouter 503: overloaded", "fetch failed", "OpenRouter 429: rate limited"])("leaves a failure that may pass to the usual retry: %s", async (message) => {
+      const compress = failing(message);
+      const { provider, note } = factory(settings());
+      await expect(provider.compress([])).rejects.toThrow(message);
+      expect(compress).toHaveBeenCalledTimes(1);
+      expect(note).not.toHaveBeenCalled();
+    });
+
+    it("has nothing to switch to when the chat's own model is the one failing", async () => {
+      vi.spyOn(compressor, "compressHistory").mockRejectedValue(new Error("OpenAI 402: insufficient_quota"));
+      const config = settings();
+      config.compression = { enabled: true };
+      await expect(factory(config).provider.compress([])).rejects.toThrow("402");
+    });
   });
 });

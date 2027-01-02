@@ -587,6 +587,7 @@ export type OutgoingMessage =
   | { type: "get_memory_stats" }
   | { type: "show_logs" }
   | { type: "export_logs" }
+  | { type: "export_support_logs" }
   | { type: "open_settings"; query?: string }
   | { type: "question_card_answer"; toolCallId: string; questionIndex: number; answer: QuestionAnswer }
   /** A preview came up empty on screen, so the agent can be told what the user did not see. */

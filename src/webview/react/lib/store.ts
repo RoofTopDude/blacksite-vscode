@@ -1353,6 +1353,7 @@ export const actions = {
   clearApiKey(provider: string): void { post({ type: "clear_api_key", provider }); },
   showLogs(): void { post({ type: "show_logs" }); },
   exportLogs(): void { post({ type: "export_logs" }); },
+  exportSupportLogs(): void { post({ type: "export_support_logs" }); },
   openSettings(query?: string): void { post({ type: "open_settings", query }); },
 
   // ── Bedrock API mode ────────────────────────────────────────────────────────

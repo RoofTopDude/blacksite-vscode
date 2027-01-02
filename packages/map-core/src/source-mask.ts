@@ -54,6 +54,7 @@ const DIALECTS: Readonly<Record<string, Dialect>> = {
   php: { line: ["//", "#"], attributes: true, block: true, quotes: `"'`, program: true },
   py: { line: ["#"], quotes: `"'`, triple: true, program: true },
   rb: { line: ["#"], quotes: `"'`, program: true },
+  gd: { line: ["#"], quotes: `"'`, triple: true, program: true },
   sh: HASH, bash: HASH, zsh: HASH, yml: HASH, yaml: HASH, toml: HASH,
   tf: { ...HASH, line: ["#", "//"], block: true },
   tfvars: { ...HASH, line: ["#", "//"], block: true },

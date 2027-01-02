@@ -7,7 +7,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "dd61edd3c61d5ee8",
+    "bodySha256": "9e3eaef2353c9930",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -105,7 +105,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "53611bf97ec19c4c"
+        "sha256": "94d96ff6f7dd5c4c"
       },
       "stream": true,
       "thinking": {
@@ -124,7 +124,7 @@
       "content-type": "application/json",
       "x-amz-date": "<volatile>"
     },
-    "bodySha256": "427e295282ca7143",
+    "bodySha256": "f982c43a2056a52d",
     "body": {
       "model": "anthropic.claude-sonnet-4-6",
       "max_tokens": 32768,
@@ -253,7 +253,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "53611bf97ec19c4c"
+        "sha256": "94d96ff6f7dd5c4c"
       },
       "stream": true,
       "thinking": {

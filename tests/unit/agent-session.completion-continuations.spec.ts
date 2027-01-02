@@ -41,7 +41,7 @@ const graphProvider: GraphAnnotationProvider = {
   },
 };
 
-function createBedrockSession() {
+function createBedrockSession(more: Record<string, unknown> = {}) {
   return new AgentSession({
     apiKey: "unused-on-bedrock",
     model: "anthropic.claude-sonnet-4-6-v1:0",
@@ -63,6 +63,7 @@ function createBedrockSession() {
     graphProvider,
     // Both gates forcing a continuation is the case under test, so notes are required here.
     mapNotes: "require",
+    ...more,
   } as never);
 }
 
@@ -126,6 +127,21 @@ describe("end-of-turn continuations on the real Bedrock Converse wire", () => {
     expect(continuation).toContain("Your last response had no visible text.");
     expect(continuation).toContain("If the task is complete, write your final answer now.");
     expect(events.at(-1)).toMatchObject({ type: "turn_complete", stopReason: "end_turn" });
+  });
+
+  it("says once that finished work waits for a user nobody has asked", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => ({ ok: true, body: successStream("The first room is done.") }));
+    vi.stubGlobal("fetch", fetchMock);
+    const session = createBedrockSession({
+      questionCardProvider: async () => [],
+      planningProvider: { dispatch: async () => ({ ok: true }), unaskedQuestions: () => [{ key: "plan/phase-1", title: "First room", questions: ["Was it frightening?"] }] },
+    });
+    await drain(session.send("finish the first room"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const reminder = lastMessageText(fetchMock, 1);
+    expect(reminder).toContain('The work of "First room" is done');
+    expect(reminder).toContain('"Was it frightening?"');
+    expect(reminder).not.toContain("workspace_refresh to re-sync");
   });
 
   it("lists outstanding debt before the answer, then sends one combined reminder that asks for the answer again", async () => {

@@ -58,7 +58,7 @@ import {
   type TransportContext,
 } from "@blacksite-agent/llm";
 import {
-  CONTEXT_TOOLS, WORKSPACE_TOOLS, MEMORY_TOOLS, DIAGNOSTICS_TOOLS, CODE_INTEL_TOOLS, GIT_TOOLS, TEST_TOOLS, WORKTREE_TOOLS, SUBAGENT_TOOLS, SERVICE_TOOLS, BROWSER_TOOLS, RESEARCH_TOOLS, SEQUENCE_TOOLS, LOOP_TOOLS, UI_TOOLS, PLANNING_TOOLS, TICKET_TOOLS, GRAPH_TOOLS, WORK_GRAPH_TOOLS, DATA_TOOLS, TRANSCRIPT_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS, DIAGRAM_TOOLS, AGENT_MEMORY_TOOLS, RESULT_PAGING_TOOLS, REFERENCE_TOOLS, SKILL_TOOLS, BACKGROUND_TOOLS,
+  CONTEXT_TOOLS, WORKSPACE_TOOLS, MEMORY_TOOLS, DIAGNOSTICS_TOOLS, CODE_INTEL_TOOLS, GIT_TOOLS, TEST_TOOLS, WORKTREE_TOOLS, SUBAGENT_TOOLS, SERVICE_TOOLS, BROWSER_TOOLS, RESEARCH_TOOLS, SEQUENCE_TOOLS, LOOP_TOOLS, UI_TOOLS, PLANNING_TOOLS, TICKET_TOOLS, GRAPH_TOOLS, WORK_GRAPH_TOOLS, DATA_TOOLS, TRANSCRIPT_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS, DIAGRAM_TOOLS, AGENT_MEMORY_TOOLS, RESULT_PAGING_TOOLS, REFERENCE_TOOLS, SKILL_TOOLS, BACKGROUND_TOOLS, FRESH_LOOK_TOOLS,
   canRunInBackground,
   withoutBackground,
   resolveToolDispatch,
@@ -94,7 +94,10 @@ import { attachedContextSections, layoutAttachedContext, type AttachedContextPie
 import { BASELINE_CONTEXT_FLAGS, contextLedgerActive, type ContextFlags } from "./context/flags.js";
 import { AGING_TARGET_FRACTION, AGING_TURN_START_FRACTION, planAging, tokensFrom, type AgingCache } from "./context/policy.js";
 import { buildSetAsideStub, isSetAside, type SetAsideWhy } from "./context/stubs.js";
-import { estimateTokens } from "./context/model.js";
+import { CHARS_PER_TOKEN, estimateTokens } from "./context/model.js";
+import { kindRunBy } from "@blacksite/local-runtime";
+import { hasProjectCheck } from "./agent/project-checks.js";
+import { lastingCompactionProblem } from "./context/compaction-fallback.js";
 import { ContextPressure, estimateContentTokens } from "./context/pressure.js";
 import type { LedgerSnapshot } from "./context/ledger.js";
 import { cacheEconomicsFor } from "./pau-cache-economics.js";
@@ -196,6 +199,8 @@ const ASSUMED_CONTEXT_LENGTH = 128_000;
  * the soft threshold (~60%), lands in the background, and is done well before this ceiling.
  */
 const COMPACTION_CRITICAL_PCT = 82;
+/** How full the context is left when old output is dropped on a plan (see _shedTargetChars). */
+const SHED_TO_FRACTION = 0.45;
 /**
  * Consecutive compaction failures (see _consecutiveCompressionFailures) before the circuit
  * breaker opens. Each attempt already survives its own intra-call retry (_compressWithRetry),
@@ -414,8 +419,9 @@ const WORKSPACE_REFRESH_HINT = "If an entry looks out of date (a scratch file yo
  */
 function completionReminderPrompt(
   notePaths: string[] | undefined,
-  verification: { paths: string[]; failedDetail?: string } | undefined,
+  verification: { paths: string[]; failedDetail?: string; openDetail?: string } | undefined,
   debtHint: string,
+  unasked: ReadonlyArray<{ title: string; questions: string[] }> = [],
 ): string {
   const lines = ["[Internal continuation]", "Before you finish:"];
   if (notePaths?.length) {
@@ -427,11 +433,17 @@ function completionReminderPrompt(
   if (verification?.paths.length) {
     lines.push(
       `- The edit set is not verified yet: ${verification.paths.join("; ")}. `
-      + (verification.failedDetail ? `The last verification failed: ${verification.failedDetail} ` : "Run the smallest relevant verification now. ")
+      + (verification.failedDetail ? `The last verification failed: ${verification.failedDetail} `
+        : verification.openDetail ? `The last check settled nothing: ${verification.openDetail} Use another one. ` : "Run the smallest relevant verification now. ")
       + "Prefer a targeted test or the project's own checker, run with `cwd` inside the project it covers. If no applicable test exists, one code_diagnostics call with `paths` checks several files; for interactive UI, retained browser evidence also qualifies. Fix failures when they are caused by these edits.",
     );
   }
-  lines.push(debtHint);
+  for (const { title, questions } of unasked) {
+    lines.push(
+      `- The work of "${title}" is done and only the user can judge the rest, but nobody has asked them. Put the result in front of them (the build, page or recording, open), then ask with one question_card, word for word: ${questions.map((question) => `"${question}"`).join(" ")}`,
+    );
+  }
+  if (notePaths?.length || verification?.paths.length) lines.push(debtHint);
   lines.push("Then write your complete final answer again, even if you already gave one: only the text you write after these tool calls is treated as your reply.");
   if (verification?.paths.length) {
     lines.push("If verification is impossible because the project lacks a runnable check, say so in that answer after attempting the best available check.");
@@ -475,6 +487,8 @@ function verificationMethod(toolName: string, input: Record<string, unknown>): s
     const command = String(input.command ?? input.cmd ?? "");
     const args = Array.isArray(input.args) ? input.args.map((arg) => String(arg)) : [];
     if (isVerificationCommand(command, args)) return "verification command";
+    const run = kindRunBy(command, args);
+    if (run?.kind.checks(run.args)) return "verification command";
   }
   return undefined;
 }
@@ -527,25 +541,39 @@ function verificationPassed(toolName: string, result: Record<string, unknown>, o
   }
   if (toolName === "test_run") return result.ok === true && Number(result.passed ?? 0) > 0 && Number(result.failed ?? 0) === 0;
   if (toolName === "sequence_execute") return result.requiresConfirmation !== true && result.status === "succeeded";
-  if (toolName === "shell_run") return result.exitCode === 0 && result.timedOut !== true && result.cancelled !== true;
+  if (toolName === "shell_run") return result.exitCode === 0 && result.timedOut !== true && result.cancelled !== true && !result.problems;
   return true;
+}
+
+/** A check that could not look at the code, and so says nothing about it either way. */
+function checkedNothing(toolName: string, result: Record<string, unknown>): string | undefined {
+  if (toolName === "test_run") {
+    if (result.framework === "unknown") return "No tests were found, so nothing was checked.";
+    if (result.ok === true && Number(result.passed ?? 0) === 0 && Number(result.failed ?? 0) === 0) return "No tests ran, so nothing was checked.";
+  }
+  if (toolName === "shell_run" && typeof result.doubt === "string") return result.doubt;
+  return undefined;
 }
 
 function verificationDetail(toolName: string, result: Record<string, unknown>, passed: boolean): string {
   if (toolName === "test_run") {
     const passedCount = Number(result.passed ?? 0);
     const failedCount = Number(result.failed ?? 0);
-    return passed ? `${passedCount} tests passed.` : `${failedCount || "One or more"} tests failed.`;
+    if (result.framework === "godot" && (passed || failedCount)) return `${passedCount} of ${passedCount + failedCount} project files loaded without an error.`;
+    if (passed) return `${passedCount} test${passedCount === 1 ? "" : "s"} passed.`;
+    return failedCount ? `${failedCount} test${failedCount === 1 ? "" : "s"} failed.` : "The test run did not complete successfully.";
   }
   if (toolName === "code_diagnostics") {
     const counts = result.counts && typeof result.counts === "object" ? result.counts as Record<string, unknown> : {};
     const errors = Number(result.errors ?? counts.error ?? 0);
     const status = typeof result.status === "string" ? result.status : "unknown";
+    if (Number.isFinite(errors) && errors > 0) return `${errors} diagnostic error${errors === 1 ? "" : "s"} remain${errors === 1 ? "s" : ""}.`;
     if (status === "no_checker") return "No language server or linter covers these files, so diagnostics cannot check them.";
     if (status === "timed_out") return "The language server had not caught up with the latest content; run the project's own checker (tests, type checker, linter) or try diagnostics again shortly.";
     if (status !== "ready") return `Diagnostics returned '${status}', not a complete post-edit check.`;
     return passed ? "No errors reported by code diagnostics." : `${errors || "One or more"} diagnostic errors remain.`;
   }
+  if (toolName === "shell_run" && !passed && Array.isArray(result.problems)) return `The command printed ${result.problems.length} error${result.problems.length === 1 ? "" : "s"}, whatever its exit code says: ${String(result.problems[0]).slice(0, 200)}`;
   return passed ? `${toolName} completed successfully.` : `${toolName} did not complete successfully.`;
 }
 
@@ -783,8 +811,14 @@ export class AgentSession {
       so a later, unrelated editing episode gets its own fresh budget rather
       than a single lifetime cap for the whole session. */
   private _noteEnforcementCount = 0;
+  /** Phases whose questions for the user have been pointed out at the end of a turn. */
+  private readonly _remindedToAsk = new Set<string>();
   /** Files changed since the last explicit test/diagnostic/evidence check. */
   private _verification: VerificationGateState = { status: "idle", files: [] };
+  /** Edited files that no language server or linter reports on, as of their last edit. */
+  private readonly _unwatchedFiles = new Set<string>();
+  /** What the last check said when it neither passed nor failed anything. */
+  private _inconclusiveCheck: string | undefined;
   /** What a contracted lane changed and checked, for its receipt. Only kept with a workContract. */
   private readonly _contractChanges = new Map<string, ObservedChange["change"]>();
   private readonly _contractChecks: CheckEvidence[] = [];
@@ -1110,7 +1144,8 @@ export class AgentSession {
       workspace: this._workspaceContext,
       runNotice: this._activeRunNotice ?? "",
       contextStatus: this._contextStatusLine(),
-      background: backgroundSection(this._jobs.running, [...this._processes.values()]),
+      background: backgroundSection(this._jobs.running, [...this._processes.values()], undefined,
+        this.opts.runningProcesses?.().filter((process) => !this._processes.has(process.handleId))),
       checklist: this._completionChecklist(),
     };
   }
@@ -1159,7 +1194,11 @@ export class AgentSession {
         items.push(`- Optional: if you learned something non-obvious about ${notePaths} (a constraint, a gotcha, why it is built this way), record it with map_note_add — one note can cover several files. What changed is recorded on the map automatically, so skip the note when there is nothing beyond that.`);
       }
     }
-    const owedChecks = this._outstandingVerificationFiles();
+    const uncheckable = this._uncheckableFiles();
+    if (uncheckable.length > 0) {
+      items.push(`- Nothing here can check ${checklistPaths(this._describeDebtPaths(uncheckable))}: no language server reports on ${uncheckable.length === 1 ? "it" : "them"} and the project has no tests or build. Run what you changed if it can be run; otherwise say once, in your answer, that it was not checked.`);
+    }
+    const owedChecks = this._outstandingVerificationFiles().filter((file) => !uncheckable.includes(file));
     if (owedChecks.length > 0 && this._verificationToolUsable()) {
       const failed = this._verification.status === "failed" ? " (the last check failed)" : "";
       items.push(`- A verification check after your last edit — a targeted test or the project's checker run in that project, code_diagnostics with \`paths\` for several files at once, or UI evidence — covering: ${checklistPaths(this._groupDebtByProject(this._describeDebtPaths(owedChecks)))}${failed}`);
@@ -1470,6 +1509,7 @@ export class AgentSession {
     inputs.delete(event.toolCallId);
     this._trackToolResultForNotes(event.toolName, event.result);
     this._trackVerification(event.toolName, input, event.result, event.ok, this._laneCallSeq.get(input));
+    this._rememberCommand(event.toolName, input, event.result, event.ok);
     // A lane's edit makes this session's copy of the file stale just as its own would.
     this._freshness.recordWriteFromResult(event.toolName, event.result);
   }
@@ -1517,6 +1557,7 @@ export class AgentSession {
         added = destinations;
       }
       this._noteEdits([...added, ...removed]);
+      this._inconclusiveCheck = undefined;
       if (added.some((file) => isScratchPath(file))) ensureScratchIgnored(this.opts.workspaceRoot);
       if (this.opts.workContract) this._observeContractChange(toolName, added, removed, row);
       // Prose, images and scratch scripts have no check to run, so they are never owed one.
@@ -1536,6 +1577,9 @@ export class AgentSession {
     const method = verificationMethod(toolName, call);
     const outstanding = this._outstandingVerificationFiles();
     if (!method || outstanding.length === 0) return result;
+    const nothing = checkedNothing(toolName, row);
+    this._inconclusiveCheck = nothing;
+    if (nothing) return { ...row, verificationNote: `${nothing} Still owing a check: ${checklistPaths(outstanding)}.` };
     const passed = verificationPassed(toolName, row, ok);
     const detail = verificationDetail(toolName, row, passed);
     const since = new Set(this._editsSince(startedAt));
@@ -1550,7 +1594,10 @@ export class AgentSession {
       if (this._contractChecks.length > 40) this._contractChecks.splice(0, this._contractChecks.length - 40);
     }
     if (!next) {
-      return { ...row, verificationNote: `This check covered none of the files still owing one (${checklistPaths(outstanding)}).` };
+      if (toolName === "code_diagnostics" && !passed) this._inconclusiveCheck = detail;
+      return { ...row, verificationNote: toolName === "code_diagnostics" && !passed
+        ? `${detail} That is neither a pass nor a failure for ${checklistPaths(outstanding)}.`
+        : `This check covered none of the files still owing one (${checklistPaths(outstanding)}).` };
     }
     this._verification = next;
     if (next.status === "passed" || next.status === "skipped") this._verificationEnforcementCount = 0;
@@ -1613,6 +1660,34 @@ export class AgentSession {
     return outstandingFiles(this._verification);
   }
 
+  /** Remembers, from the diagnostics that come back with an edit, which files nothing watches. */
+  private _noteCheckers(result: unknown): void {
+    const diagnostics = result && typeof result === "object" ? (result as Record<string, unknown>).diagnostics : undefined;
+    const files = (diagnostics as { freshness?: { files?: Record<string, unknown> } } | undefined)?.freshness?.files;
+    for (const [key, state] of Object.entries(files ?? {})) {
+      const file = this._canonicalPath(key.replace(/^[^:]*:/, ""));
+      if (state === "no_checker") this._unwatchedFiles.add(file); else this._unwatchedFiles.delete(file);
+    }
+  }
+
+  /**
+   * Files owing a check that nothing here could carry out: no language server reports on them, and
+   * neither their project nor the workspace has a build or tests. One that a check did fail stays owed.
+   */
+  private _uncheckableFiles(): string[] {
+    const failing = new Set(failedFiles(this._verification));
+    const checkable = new Map<string, boolean>();
+    const canCheck = (folder: string): boolean => {
+      if (!checkable.has(folder)) checkable.set(folder, hasProjectCheck(folder));
+      return checkable.get(folder)!;
+    };
+    return this._outstandingVerificationFiles().filter((file) => {
+      if (failing.has(file) || !this._unwatchedFiles.has(file)) return false;
+      const project = this.opts.graphProvider?.projectRootOf?.(file);
+      return !canCheck(this.opts.workspaceRoot) && !(project && canCheck(path.resolve(this.opts.workspaceRoot, project)));
+    });
+  }
+
   private _mapNotesMode(): "suggest" | "require" | "off" {
     const mode = typeof this.opts.mapNotes === "function" ? this.opts.mapNotes() : this.opts.mapNotes;
     return mode ?? "suggest";
@@ -1642,7 +1717,7 @@ export class AgentSession {
    *
    * code_diagnostics covers the files it was asked about, each with its own result: a file no
    * checker covers is set aside rather than failed, and one whose language server has not caught
-   * up stays failed with that reason. A test or a shell check covers the project it ran in, so in
+   * up is neither, and stays owed. A test or a shell check covers the project it ran in, so in
    * a workspace holding many codebases a test in one does not verify edits in another. A check run
    * at the workspace root, or without a Map to say where projects are, covers everything — as
    * before.
@@ -1656,9 +1731,7 @@ export class AgentSession {
   ): CheckCoverage {
     if (toolName === "code_diagnostics") {
       const requested = new Set(this._canonicalPaths([call.path, ...(Array.isArray(call.paths) ? call.paths : [])]));
-      if (requested.size === 0) {
-        return passed ? { passed: outstanding, failed: [], unchecked: [] } : { passed: [], failed: outstanding, unchecked: [] };
-      }
+      if (requested.size === 0 && passed) return { passed: outstanding, failed: [], unchecked: [] };
       const freshness = row.freshness && typeof row.freshness === "object" ? row.freshness as { files?: Record<string, unknown> } : {};
       const states = new Map<string, string>();
       for (const [key, state] of Object.entries(freshness.files ?? {})) {
@@ -1673,12 +1746,14 @@ export class AgentSession {
       const unattributed = Number.isFinite(totalErrors) && totalErrors > errorRows.length;
       const overall = typeof row.status === "string" ? row.status : "unknown";
       const coverage = { passed: [] as string[], failed: [] as string[], unchecked: [] as string[] };
+      // A look across the workspace names problems but cannot clear a file, and nor can one the
+      // language server had not caught up for. Only an error is a failure; the rest stays owed.
       for (const file of outstanding) {
-        if (!requested.has(file)) continue;
-        const state = states.get(file) ?? overall;
-        if (state === "no_checker") coverage.unchecked.push(file);
-        else if (state !== "ready" || withErrors.has(file)) coverage.failed.push(file);
-        else if (!unattributed) coverage.passed.push(file);
+        if (requested.size > 0 && !requested.has(file)) continue;
+        const state = requested.size > 0 ? states.get(file) ?? overall : "partial";
+        if (withErrors.has(file)) coverage.failed.push(file);
+        else if (state === "no_checker") coverage.unchecked.push(file);
+        else if (state === "ready" && !unattributed) coverage.passed.push(file);
       }
       return coverage;
     }
@@ -1691,6 +1766,13 @@ export class AgentSession {
   private _checkScope(toolName: string, call: Record<string, unknown>): (file: string) => boolean {
     const everything = (): boolean => true;
     if (toolName !== "test_run" && toolName !== "shell_run") return everything;
+    const run = toolName === "shell_run" ? kindRunBy(String(call.command ?? ""), Array.isArray(call.args) ? call.args.map(String) : []) : undefined;
+    const only = run?.kind.checks(run.args)?.files;
+    if (only) {
+      const folder = path.join(String(call.cwd ?? ""), run.kind.folderOf(run.args) ?? "");
+      const files = new Set(only.map((file) => this._canonicalPath(path.isAbsolute(folder) ? path.join(folder, file) : path.join(this.opts.workspaceRoot, folder, file))));
+      return (file) => files.has(file);
+    }
     const provider = this.opts.graphProvider;
     if (!provider || typeof provider.projectRootOf !== "function") return everything;
     const projectOf = (value: string): string | undefined => provider.projectRootOf!(value);
@@ -2502,6 +2584,7 @@ export class AgentSession {
     if (this.opts.transcriptProvider || this._compressedSummary) all.push(...TRANSCRIPT_TOOLS);
     if (this.opts.transcriptDocumentProvider) all.push(...TRANSCRIPT_DOCUMENT_TOOLS);
     if (this.opts.diagramProvider) all.push(...DIAGRAM_TOOLS);
+    if (this.opts.freshLookProvider?.enabled()) all.push(...FRESH_LOOK_TOOLS);
     all.push(...WORKTREE_TOOLS);
     if (this.opts.referenceProvider) all.push(...REFERENCE_TOOLS);
     if (this.opts.dataProvider) all.push(...DATA_TOOLS);
@@ -3603,7 +3686,7 @@ export class AgentSession {
                   level: "warn",
                   message: `Background compression has failed ${this._consecutiveCompressionFailures} times in a row (${this._lastCompressionError}) — ${Number.isFinite(this._compactionCircuitOpenUntil) ? "automatic compaction will retry after a 60-second cooldown" : "automatic compaction is disabled for the rest of this session"}. Context will be managed by shedding old tool output instead. Check the compression provider/model/API key in settings, or trigger a manual compaction to retry.`,
                 }
-              : { level: "info", message: `Background compression failed: ${this._lastCompressionError} — session continues at full context.` },
+              : { level: lastingCompactionProblem(this._lastCompressionError, { provider: this.provider, model: this.opts.model }) ? "warn" : "info", message: `Background compression failed: ${this._lastCompressionError} — session continues at full context.` },
           );
         }
         // "skipped": a legitimate no-op (not enough history yet, or the compressible prefix
@@ -3660,6 +3743,23 @@ export class AgentSession {
     });
   }
 
+  /** Something about compaction the user should see, shown at the loop's next step. */
+  noteCompaction(note: { level: "info" | "warn"; message: string }): void {
+    this._pendingCompactionNotices.push(note);
+  }
+
+  /**
+   * How much old output to drop, in characters. On a plan that keeps the conversation at the
+   * provider, any change to earlier messages sends the whole chat again, so one drop goes far
+   * enough down to make the next one unlikely rather than freeing a little every few steps.
+   */
+  private _shedTargetChars(): number {
+    const window = this._effectiveContextLength();
+    const usual = Math.floor(window * 0.8);
+    if (!this.opts.subscriptionStream) return usual;
+    return Math.max(usual, Math.floor((this._lastInputTokens - window * SHED_TO_FRACTION) * CHARS_PER_TOKEN));
+  }
+
   /** Drain the queue of background-compaction completion diagnostics for the loop to yield. */
   private _takePendingCompactionNotices(): Array<{ level: "info" | "warn" | "error"; message: string }> {
     return this._pendingCompactionNotices.splice(0);
@@ -3687,7 +3787,7 @@ export class AgentSession {
     // No compression provider, it couldn't cut anything, or the circuit breaker is open —
     // shed the oldest large tool outputs in place. Without this a retry would replay the
     // same oversized prompt verbatim and immediately re-provoke the same overflow.
-    const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
+    const freed = this._emergencyTruncateOldestToolResults(this._shedTargetChars());
     yield freed > 0
       ? { type: "execution_diagnostic", level: "info", message: `Compaction could not free enough — shed ~${Math.round(freed / 1000)}k chars of old tool output to fit the context window.` }
       : { type: "execution_diagnostic", level: "error", message: "Context window exceeded and there is nothing left to compact or shed." };
@@ -3791,6 +3891,12 @@ export class AgentSession {
     if (op === "append") {
       const note = String(payload["note"] ?? "").trim();
       if (!note) return { ok: false, error: "note is required." };
+      const command = String(payload["command"] ?? "").trim();
+      if (command) {
+        return this.opts.commandMemory?.correct(command, note)
+          ? { ok: true, corrected: command }
+          : { ok: false, error: "That command is not among the remembered ones; give it exactly as the workspace state lists it." };
+      }
       provider.append(note);
       // Also index the note in the semantic memory index when available
       if (this.opts.agentMemoryIndex) {
@@ -4075,8 +4181,12 @@ export class AgentSession {
         throw new Error("Cancelled.");
       }
       const purpose = purposes.get(toolCalls[at]!.id);
+      const before = pendingMedia.length;
+      // A provider that answers each call separately has to know whose picture this is.
+      const claimMedia = (id: string): void => { for (const block of pendingMedia.slice(before)) block.toolUseId = id; };
       if (purpose !== undefined) {
         results.push(yield* this._runInBackground(toolCalls[at]!, purpose, batch, pendingMedia));
+        claimMedia(toolCalls[at]!.id);
         at++;
         continue;
       }
@@ -4087,6 +4197,7 @@ export class AgentSession {
         at = end;
       } else {
         results.push(yield* this._runToolCall(toolCalls[at]!, batch, pendingMedia));
+        claimMedia(toolCalls[at]!.id);
         at++;
       }
     }
@@ -4485,7 +4596,9 @@ export class AgentSession {
     this._trackToolResultForNotes(tc.name, result);
     result = this._asJob(job, () => this._trackVerification(tc.name, tc.input, result, ok, editsAtStart));
     this._trackProcess(runtimeType, tc.input as Record<string, unknown>, result, ok);
+    this._rememberCommand(tc.name, tc.input as Record<string, unknown>, result, ok);
     if (ok && tc.name === "file_write") result = await this._withWriteDiagnostics(result);
+    if (ok) this._noteCheckers(result);
 
     const forModel = await this._modelCopy(tc, runtimeType, result, ok, pendingMedia);
     result = forModel.shown;
@@ -4518,6 +4631,26 @@ export class AgentSession {
     // something to leave buried in a failed tool card.
     if (this._recordMissingCommand(result)) yield missingCommandNotice(result);
     return block;
+  }
+
+  /** What a command turned out to do is worth knowing in the next chat too (project-commands.ts). */
+  private _rememberCommand(toolName: string, input: Record<string, unknown>, result: unknown, ok: boolean): void {
+    const memory = this.opts.commandMemory;
+    if (!memory || (toolName !== "shell_run" && toolName !== "process_start") || !input.command) return;
+    const row = (result ?? {}) as Record<string, unknown>;
+    // Refused by the user or a rule: nothing was learnt about the command.
+    if (!ok && !row.missingCommand) return;
+    const process = row.process as { status?: string; exitCode?: number | null; problems?: string[] } | undefined;
+    try {
+      memory.record({
+        command: String(input.command), args: Array.isArray(input.args) ? input.args.map(String) : [],
+        ...(typeof input.cwd === "string" ? { cwd: input.cwd } : {}),
+        ...(toolName === "process_start" ? { process: true } : {}),
+        exitCode: (process ? process.exitCode : row.exitCode) as number | null | undefined,
+        failed: !!row.missingCommand || row.timedOut === true || row.cancelled === true || process?.status === "failed",
+        problems: (process?.problems ?? row.problems) as string[] | undefined,
+      });
+    } catch { /* a hint for later, never a reason to fail the call */ }
   }
 
   /** Keeps the list of processes the agent left running, as its own calls change it. */
@@ -4856,7 +4989,7 @@ export class AgentSession {
           if (this._compactionSuspended && !this._compactionInFlight) {
             // Compaction is failing or not helping — don't waste the bounded wait on
             // another doomed call. Shed old tool output directly instead.
-            const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
+            const freed = this._emergencyTruncateOldestToolResults(this._shedTargetChars());
             yield {
               type: "execution_diagnostic",
               level: "info",
@@ -5291,7 +5424,7 @@ export class AgentSession {
            Whatever is outstanding goes out as ONE reminder. They used to be two sequential
            continuations, each costing a round trip and each ending in another closing line. */
         let noteReminderPaths: string[] | undefined;
-        let verificationReminder: { paths: string[]; failedDetail?: string } | undefined;
+        let verificationReminder: { paths: string[]; failedDetail?: string; openDetail?: string } | undefined;
         /* A delegated lane never spends its small budget on closing reminders: its edits and checks
            are relayed into the parent's own tracking, and the parent clears them once for the
            combined work. The lane still sees the checklist, so it can do them when they are cheap. */
@@ -5334,6 +5467,13 @@ export class AgentSession {
            against the post-edit state. Immediate diagnostics attached to mutation results do
            not count: the agent must deliberately choose the smallest relevant
            test/diagnostic/evidence pass after its final edit. */
+        // A file nothing can check is settled as unchecked, which the checklist has said. Another
+        // step could not add anything.
+        const uncheckable = turnResult.stopReason === "end_turn" ? this._uncheckableFiles() : [];
+        if (uncheckable.length > 0) {
+          this._verification = recordCheck(this._verification, { passed: [], failed: [], unchecked: uncheckable }, "none available", `Nothing here can check ${uncheckable.join(", ")}.`, Date.now()) ?? this._verification;
+          yield { type: "execution_diagnostic", level: "info", message: `Nothing here can check ${uncheckable.join(", ")}, so it is recorded as unchecked.` };
+        }
         const owedChecks = this._outstandingVerificationFiles();
         if (turnResult.stopReason === "end_turn" && owedChecks.length > 0 && forceCompletion) {
           if (!this._verificationToolUsable()) {
@@ -5348,6 +5488,7 @@ export class AgentSession {
             verificationReminder = {
               paths: this._groupDebtByProject(this._describeDebtPaths(owedChecks)),
               failedDetail: this._verification.status === "failed" ? this._verification.detail : undefined,
+              openDetail: this._inconclusiveCheck,
             };
             yield {
               type: "execution_diagnostic",
@@ -5369,8 +5510,14 @@ export class AgentSession {
           }
         }
 
-        if (noteReminderPaths || verificationReminder) {
-          this._providerTurnSession.appendUserText(completionReminderPrompt(noteReminderPaths, verificationReminder, this._debtHint()));
+        /* Once for each phase: an agent that ends its turn twice without asking has a reason to. */
+        const unasked = turnResult.stopReason === "end_turn" && forceCompletion && this.opts.questionCardProvider
+          ? (this.opts.planningProvider?.unaskedQuestions?.(this.sessionId) ?? []).filter(({ key }) => !this._remindedToAsk.has(key))
+          : [];
+        for (const { key } of unasked) this._remindedToAsk.add(key);
+
+        if (noteReminderPaths || verificationReminder || unasked.length) {
+          this._providerTurnSession.appendUserText(completionReminderPrompt(noteReminderPaths, verificationReminder, this._debtHint(), unasked));
           yield { type: "runtime_state", state: this.runtimeState };
           continue;
         }
@@ -5438,7 +5585,7 @@ export class AgentSession {
         if (usedPct >= threshold && compressible > 4) {
           if (usedPct >= COMPACTION_CRITICAL_PCT && this._compactionSuspended && !this._compactionInFlight) {
             // Compaction is failing or not helping — skip the wait and shed directly.
-            const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
+            const freed = this._emergencyTruncateOldestToolResults(this._shedTargetChars());
             yield freed > 0
               ? { type: "execution_diagnostic", level: "info", message: `Context at ${this._contextFillLabel(usedPct)} — ${this._compactionSuspensionReason}; shed ~${Math.round(freed / 1000)}k chars of old tool output instead.` }
               : { type: "execution_diagnostic", level: "warn", message: `Context at ${this._contextFillLabel(usedPct)} and ${this._compactionSuspensionReason} — nothing left to shed either.` };
@@ -5466,7 +5613,7 @@ export class AgentSession {
                 : outcome === "timed_out"
                 ? " (still running in the background)"
                 : "";
-              const freed = this._emergencyTruncateOldestToolResults(Math.floor(this._effectiveContextLength() * 0.8));
+              const freed = this._emergencyTruncateOldestToolResults(this._shedTargetChars());
               yield freed > 0
                 ? { type: "execution_diagnostic", level: "info", message: `Compaction did not free enough${detail}. Shed ~${Math.round(freed / 1000)}k chars of old tool output to stay under the context limit.` }
                 : { type: "execution_diagnostic", level: "info", message: `Compaction did not complete in time${detail} — session continues at full context.` };

@@ -219,6 +219,11 @@
         "category": "Blacksite"
       },
       {
+        "command": "blacksite.exportLogs",
+        "title": "Export Logs for Support",
+        "category": "Blacksite"
+      },
+      {
         "command": "blacksite.compactConversation",
         "title": "Compact Conversation History",
         "category": "Blacksite"
@@ -1081,6 +1086,11 @@
           "default": "off",
           "markdownDescription": "**Experimental.** Work contracts bound what a delegated lane may change and how much it may spend; receipts record what the host actually observed (files changed, checks run) separately from what the lane said. Stored under `.blacksite/orchestration`. Set to `off` to return to the previous behaviour."
         },
+        "blacksite.review.freshLook": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Lets the agent ask for a fresh look at something it made: a separate model call that sees only your request and pictures or recordings of the result, and names the three weakest things. Each look costs one extra call, and its cost is shown with the answer."
+        },
         "blacksite.orchestration.workGraph": {
           "type": "boolean",
           "default": false,
@@ -1230,10 +1240,17 @@
           "default": false,
           "markdownDescription": "**Beta.** Measure what's consuming the agent's context window each turn (token load, duplication, replay across turns, hog segments) using the [PAU Profiler](https://github.com/RoofTopDude/pau-profiler) library, shown in the PAU panel. Read-only instrumentation: it does not change what is sent to the model or how compaction behaves, and analysis runs after the turn's request has already been sent. **Off by default while this gets real-world testing.**"
         },
+        "blacksite.logs.maxSizeMB": {
+          "type": "number",
+          "default": 50,
+          "minimum": 1,
+          "maximum": 5000,
+          "markdownDescription": "How much disk the execution logs in `.blacksite/logs` may take in each project, in megabytes. Each chat has its own files, finished ones are compressed, and the oldest are deleted once they pass this size. 50 MB holds roughly 200 hours of agent work."
+        },
         "blacksite.context.report": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "**Experimental.** At the end of each turn, write a context report to the execution log (`.blacksite/execution.jsonl`): tokens by kind (system prompt, tool definitions, attached context, messages, tool results), how much input was read from cache, peak context, the items that cost the most across the session, and tool results that a later read superseded or that were never referred to again. Read it with `npm run analyze:execution`. Measurement only: it changes nothing that is sent to the model."
+          "markdownDescription": "**Experimental.** At the end of each turn, write a context report to the execution log (`.blacksite/logs`): tokens by kind (system prompt, tool definitions, attached context, messages, tool results), how much input was read from cache, peak context, the items that cost the most across the session, and tool results that a later read superseded or that were never referred to again. Read it with `npm run analyze:execution`. Measurement only: it changes nothing that is sent to the model."
         },
         "blacksite.context.stableCaching": {
           "type": "boolean",

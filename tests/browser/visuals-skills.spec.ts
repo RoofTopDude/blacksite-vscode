@@ -34,7 +34,7 @@ afterAll(async () => {
 });
 
 describe("the skills for charts, diagrams and presentations", () => {
-  it.each(["visuals", "presentations"])("%s is a well-formed skill", (skill) => {
+  it.each(["visuals", "presentations", "interactive-work"])("%s is a well-formed skill", (skill) => {
     const { frontmatter, body, issues } = parseSkillFile(read(skill));
     expect([...issues, ...lintSkill(frontmatter, body)]).toEqual([]);
   });

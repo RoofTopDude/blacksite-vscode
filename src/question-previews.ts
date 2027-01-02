@@ -13,6 +13,7 @@ import { fillFromLibrary } from "./library/library.js";
 import { buildSandboxPreview, CARD_PREVIEW_WIDTH, renderPreview, type BuiltPreview } from "./preview-render.js";
 import { isDiagramSpec } from "./shared/diagram-spec.js";
 import { forEditor } from "./video/playable.js";
+import { readPictureSeries } from "./video/picture-series.js";
 import { withChartData } from "./visuals/chart-data.js";
 import { isDrawnPreview, parseSwatches, previewType, readAssets, type QCardPreview, type QCardQuestion } from "./shared/questions.js";
 
@@ -71,12 +72,16 @@ async function loadMedia(preview: QCardPreview, kind: "image" | "video", { works
   if (!workspaceRoot) return `${kind === "image" ? "An image" : "A video"} preview needs an open workspace folder.`;
   let file = path.resolve(workspaceRoot, content);
   let mime = types[path.extname(file).toLowerCase()];
+  // Numbered pictures become a video below, when there is a browser to make it with.
+  const pictures = kind === "video" && !mime && runner?.withDocument ? readPictureSeries(file) : undefined;
+  if (pictures && "error" in pictures) return pictures.error;
+  if (pictures) mime = "video/mp4";
   if (!mime) return `"${content}" is not ${kind === "image" ? "an image" : "a video"} type the card can show (${Object.keys(types).join(", ")}).`;
   if (!isPhysicallyWithinWorkspace(workspaceRoot, file)) return `"${content}" is outside the workspace.`;
   if (kind === "video" && runner?.withDocument && fs.existsSync(file)) {
     // Without a copy it is sent as it is, and the card says so if VS Code cannot play it.
     const copy = await forEditor(runner, workspaceRoot, file, signal).catch(() => null);
-    if (copy && "error" in copy && /minutes long/.test(copy.error)) return `"${content}": ${copy.error}`;
+    if (copy && "error" in copy && (pictures || /minutes long/.test(copy.error))) return `"${content}": ${copy.error}`;
     if (copy && "file" in copy && copy.file !== file) { file = copy.file; mime = "video/mp4"; }
   }
   try {

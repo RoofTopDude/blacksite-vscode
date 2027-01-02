@@ -23,7 +23,7 @@ import {
   CODE_INTEL_TOOLS, DATA_TOOLS, DIAGNOSTICS_TOOLS, DIAGRAM_TOOLS, GIT_TOOLS, GRAPH_TOOLS, LOOP_TOOLS, MEMORY_TOOLS, WORK_GRAPH_TOOLS,
   AGENT_MEMORY_TOOLS, PLANNING_TOOLS, REFERENCE_TOOLS, RESEARCH_TOOLS, RESULT_PAGING_TOOLS, SEQUENCE_TOOLS,
   SERVICE_TOOLS, SKILL_TOOLS, SUBAGENT_TOOLS, BACKGROUND_TOOLS, TEST_TOOLS, TICKET_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS,
-  TRANSCRIPT_TOOLS, UI_TOOLS, WORKSPACE_TOOLS, WORKTREE_TOOLS, BROWSER_TOOLS, CONTEXT_TOOLS,
+  TRANSCRIPT_TOOLS, UI_TOOLS, WORKSPACE_TOOLS, WORKTREE_TOOLS, BROWSER_TOOLS, CONTEXT_TOOLS, FRESH_LOOK_TOOLS,
 } from "../tools/definitions.js";
 
 export const TOOL_SEARCH_NAME = "tool_search";
@@ -68,7 +68,7 @@ const TOOL_FAMILIES: ReadonlyArray<{ label: string; tools: readonly ToolDefiniti
   { label: "Browser automation", tools: BROWSER_TOOLS },
   { label: "Web research (domain-approved reads and search)", tools: RESEARCH_TOOLS },
   { label: "External services (configured integrations)", tools: SERVICE_TOOLS },
-  { label: "User interface, presentations, scenes, video and sound (questions, design tokens, looking at previews, showing them live in the reply, saving them as PowerPoint, PDF, video or pictures, cutting clips from videos, the library of earlier work)", tools: UI_TOOLS },
+  { label: "User interface, presentations, scenes, video and sound (questions, design tokens, looking at previews, showing them live in the reply, saving them as PowerPoint, PDF, video or pictures, cutting clips from videos, the library of earlier work, a fresh pair of eyes)", tools: [...UI_TOOLS, ...FRESH_LOOK_TOOLS] },
 ];
 
 export function isCoreTool(name: string): boolean {

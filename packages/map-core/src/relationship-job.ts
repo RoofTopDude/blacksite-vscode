@@ -22,7 +22,7 @@ const READ_CONCURRENCY = 32;
    database links to it, Terraform links the projects it reads state from and deploys, config
    values are scoped to the project that sets them, and Spring, Swift and RabbitMQ shapes are
    read. */
-export const RELATIONSHIP_CACHE_VERSION = 4;
+export const RELATIONSHIP_CACHE_VERSION = 5;
 
 export interface RelationshipJobInput {
   files: readonly string[];

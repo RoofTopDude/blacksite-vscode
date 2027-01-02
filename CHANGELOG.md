@@ -3,6 +3,64 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+The agent can watch and listen to what it makes, remembers how each project is run, and understands Godot
+projects. Several things that wasted usage or hid results are fixed.
+
+### Making things
+
+- **It can review a recording.** A video, or a folder of numbered pictures with sound as game engines write
+  them, is read as moments in order, with long still stretches, sudden jumps, flashes and stutter pointed
+  out. It can also compare before and after side by side and look closely at one part of a picture.
+- **A skill for games and other interactive work**: set a quality target, finish one corner first, capture
+  the same views every time, and improve the weakest thing next.
+- **Creatures with a skeleton.** Models made in Blacksite can have joints and animations, and keep them when
+  brought into a game engine.
+- **A fresh look (off by default).** A separate model call that sees only your request and pictures of the
+  result, and names the three weakest things. Turn it on with `blacksite.review.freshLook`. Each look costs
+  one extra call, and its cost is shown.
+
+### Knowing your project
+
+- **It remembers how each project is run, checked and exported**, from commands that worked, so a new chat
+  does not have to work it out again.
+- **Godot projects are understood.** The agent knows how to check, run and record them, and errors a run
+  prints are reported even when Godot says it succeeded. The Codebase Map shows GDScript files and scenes
+  with their links.
+
+### Plans
+
+- **What only you can judge is asked, not assumed.** A phase is finished only when each of its criteria has
+  a result. Checks that need a person are put to you as questions, and the phase shows **waiting for you**.
+- **Long plans offer a plan run**, with checkpoints, pause and a report.
+- **The agent is told when a lot of work is not committed yet.**
+
+### Logs
+
+- **Logs no longer grow without limit.** Each chat has its own files in `.blacksite/logs`. Finished ones are
+  compressed, and the oldest are deleted past 50 MB per project (`blacksite.logs.maxSizeMB`). Existing logs
+  are moved there. They stay out of Git and out of the agent's searches.
+- **Export Logs for Support** saves one chat's log with your user name, Git name and email addresses
+  replaced. Have a look through it before you send it.
+- Logs now record versions, edit approvals and the scripts a ChatGPT model ran.
+
+### Fixed
+
+- **With ChatGPT sign-in, pictures the agent opened often never reached the model**, or arrived as long
+  stretches of text that used up your allowance.
+- **Compaction no longer stops when the model chosen for it is out of credit or has a bad key.** The chat's
+  own model takes over and you are told why.
+- **A program started for you to see now opens its window.** Dev servers stay hidden, and hidden processes
+  are stopped when VS Code closes.
+- **Files nothing can check are no longer counted as failed or passed**, and finding no tests is no longer
+  reported as a failing test.
+- **Edits in the agent's scratch folder no longer ask for approval.** Protected files such as those in
+  `.git` now ask even when given by their full path.
+- **The Map no longer answers "nothing depends on this" for files it does not know.**
+- **A wrong path to a program is reported as a wrong path**, not as a program that is not installed or, when
+  the path has a space in it, as a command that worked.
+
 ## 2.5.0
 
 Stable release. The agent can keep working while something slow runs, plans are checked before you read

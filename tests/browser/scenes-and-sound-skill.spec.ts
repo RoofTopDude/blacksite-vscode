@@ -49,7 +49,7 @@ describe("the scenes-and-sound skill", () => {
     const { frontmatter, body, issues } = parseSkillFile(read("SKILL.md"));
     expect([...issues, ...lintSkill(frontmatter, body)]).toEqual([]);
     for (const [, file] of body.matchAll(/`(reference\/[\w-]+\.md)`/g)) expect(fs.existsSync(path.join(SKILL, file!))).toBe(true);
-    expect(examples.filter(({ module }) => module).map(({ module }) => module)).toEqual(["camera.ts", "headland.ts", "materials.ts", "sfx.ts", "crate.ts"]);
+    expect(examples.filter(({ module }) => module).map(({ module }) => module)).toEqual(["camera.ts", "headland.ts", "materials.ts", "sfx.ts", "crate.ts", "stalker.ts"]);
   });
 
   it.each(previews.map((example, index) => ({ ...example, index })))("$file: $heading ($index)", async ({ code, heading, index }) => {

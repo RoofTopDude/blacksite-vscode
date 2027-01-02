@@ -7,7 +7,7 @@ export function planText(plan: TaskPlan): string {
   lines.push(...blocks(plan.blocks));
   for (const phase of plan.phases) {
     lines.push("", `## ${phase.title}`);
-    for (const [name, text] of [["Objective", phase.objective], ["Why", phase.rationale], ["Risks", phase.risks], ["Done when", phase.acceptanceCriteria?.join("; ")], ["Files", phase.files?.join(", ")]] as const) if (text) lines.push(`${name}: ${text}`);
+    for (const [name, text] of [["Objective", phase.objective], ["Why", phase.rationale], ["Risks", phase.risks], ["Done when", phase.acceptanceCriteria?.join("; ")], ["For the user to judge", phase.userChecks?.join("; ")], ["Files", phase.files?.join(", ")]] as const) if (text) lines.push(`${name}: ${text}`);
     for (const step of phase.steps) lines.push(`- ${step.title}${step.detail ? `: ${step.detail}` : ""}${step.acceptanceCriteria ? ` (done when: ${step.acceptanceCriteria})` : ""}`);
     lines.push(...blocks(phase.blocks));
   }

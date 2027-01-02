@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 
 /**
  * Spawn option for anything stopped with `killProcessTree`. On macOS and Linux it gives the child a
@@ -24,4 +24,17 @@ export function killProcessTree(child: ChildProcess, force: boolean): void {
     return;
   }
   try { process.kill(-child.pid, signal); } catch { direct(); }
+}
+
+/** Stop several children and all they started before returning, for when this process is ending. */
+export function killProcessTreesNow(children: ChildProcess[]): void {
+  const running = children.filter((child) => child.pid);
+  if (!running.length) return;
+  if (process.platform !== "win32") {
+    for (const child of running) killProcessTree(child, true);
+    return;
+  }
+  try {
+    spawnSync("taskkill", [...running.flatMap((child) => ["/pid", String(child.pid)]), "/t", "/f"], { windowsHide: true, stdio: "ignore", timeout: 3000 });
+  } catch { /* closing anyway */ }
 }

@@ -1,6 +1,4 @@
 import * as vscode from "vscode";
-import * as fs from "fs";
-import * as path from "path";
 import type { AgentEvent } from "./agent-session.js";
 import {
   buildPromptPreview,
@@ -8,33 +6,46 @@ import {
   createStructuredEventEntry,
   createTurnEndEntry,
   createTurnStartEntry,
+  type StructuredLogEntry,
   type TurnLogMetadata,
 } from "./execution-log-format.js";
+import { LogCondenser } from "./log-condenser.js";
+import { DEFAULT_LOG_LIMIT_MB, LogFiles } from "./log-files.js";
+import { redactSecretsInText } from "./shared/redaction.js";
 import { formatContextReportLine } from "./context/report.js";
 
-// ExecutionLogger
-//
-// Writes execution telemetry to three sinks simultaneously:
+// Writes what a run does to three places:
 //   1. A VS Code OutputChannel ("Blacksite Agent") for live inspection.
-//   2. .blacksite/execution.log for a compact human-readable audit trail.
-//   3. .blacksite/execution.jsonl for machine-readable postmortem analysis.
+//   2. .blacksite/logs/*.log, a compact readable audit trail.
+//   3. .blacksite/logs/*.jsonl, for analysis afterwards (scripts/analyze-execution-log.mjs).
+// See log-files.ts for how those are split, compressed and expired.
 //
-// logEvent() handles every AgentEvent type. High-volume deltas (text_delta,
-// thinking_delta) are intentionally skipped to keep logs readable.
+// A file says what holds for all of it once: its first line is `session_start`, and later lines
+// name a provider or model only when it changed. logEvent() handles every AgentEvent type; text and
+// thinking deltas are left out on purpose.
 
 export interface LogStats {
   turnCount: number;
   logPath: string;
-  structuredLogPath: string;
 }
+
+/** What a run was made with, for whoever reads the log later. Plain values only. */
+export type LogEnvironment = Record<string, unknown>;
+
+/** How much of a model's script is kept. */
+const MAX_SCRIPT_CHARS = 4_000;
+/** Long enough after a window opens that tidying does not compete with starting up. */
+const TIDY_DELAY_MS = 20_000;
 
 export class ExecutionLogger {
   private readonly _channel: vscode.OutputChannel;
-  private readonly _workspaceRoot: string;
-  private readonly _logPath: string;
-  private readonly _structuredLogPath: string;
-  private _logStream: fs.WriteStream | null = null;
-  private _structuredLogStream: fs.WriteStream | null = null;
+  private readonly _files: LogFiles;
+  private readonly _condenser = new LogCondenser();
+  private readonly _tidyTimer: ReturnType<typeof setTimeout>;
+  private _generation = 0;
+  /** What the current file has already said about itself. */
+  private _stated: Record<string, string> = {};
+  private _lastRuntimeLine = new Map<string, string>();
   private _turnCount = 0;
   private _sessionId: string | undefined;
   private _provider: string | undefined;
@@ -42,26 +53,19 @@ export class ExecutionLogger {
   private _activeTurnId: string | undefined;
   private _turnStartedAt = new Map<string, number>();
 
-  constructor(workspaceRoot: string, context: vscode.ExtensionContext) {
-    this._workspaceRoot = workspaceRoot;
+  constructor(
+    private readonly _workspaceRoot: string,
+    context: vscode.ExtensionContext,
+    private readonly _environment: () => LogEnvironment = () => ({}),
+  ) {
     this._channel = vscode.window.createOutputChannel("Blacksite Agent");
+    this._files = new LogFiles(_workspaceRoot, {
+      maxTotalBytes: () => Math.max(1, vscode.workspace.getConfiguration("blacksite.logs").get<number>("maxSizeMB", DEFAULT_LOG_LIMIT_MB)) * 1024 * 1024,
+    });
+    this._files.adoptEarlierLogs();
+    this._tidyTimer = setTimeout(() => { void this._files.tidy(); }, TIDY_DELAY_MS);
+    this._tidyTimer.unref?.();
     context.subscriptions.push({ dispose: () => this.dispose() });
-    this._logPath = path.join(workspaceRoot, ".blacksite", "execution.log");
-    this._structuredLogPath = path.join(workspaceRoot, ".blacksite", "execution.jsonl");
-    this._openStream();
-  }
-
-  private _openStream(): void {
-    try {
-      const dir = path.dirname(this._logPath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      this._logStream = fs.createWriteStream(this._logPath, { flags: "a", encoding: "utf8" });
-      this._structuredLogStream = fs.createWriteStream(this._structuredLogPath, { flags: "a", encoding: "utf8" });
-      // A write-stream error must not become an uncaught EventEmitter error and
-      // take down the extension host. Logging is strictly best-effort.
-      this._logStream.on("error", () => { this._logStream = null; });
-      this._structuredLogStream.on("error", () => { this._structuredLogStream = null; });
-    } catch { /* non-fatal - channel still works without file sinks */ }
   }
 
   private _ts(): string {
@@ -71,15 +75,45 @@ export class ExecutionLogger {
   private _write(line: string): void {
     const full = `[${this._ts()}] ${line}`;
     this._channel.appendLine(full);
-    if (this._logStream?.writable) {
-      try { this._logStream.write(`${full}\n`); } catch { this._logStream = null; }
+    this._prepare();
+    this._files.write("log", `${full}\n`);
+  }
+
+  private _writeStructured(entry: StructuredLogEntry): void {
+    this._prepare();
+    this._append(entry);
+  }
+
+  private _append(entry: StructuredLogEntry): void {
+    const line: Record<string, unknown> = { ...entry };
+    for (const key of ["sessionId", "provider", "model", "workspaceRoot"]) {
+      const value = line[key];
+      if (typeof value !== "string") continue;
+      if (this._stated[key] === value) delete line[key]; else this._stated[key] = value;
+    }
+    this._files.write("jsonl", `${JSON.stringify(line)}\n`);
+  }
+
+  /** Every file starts by saying what it is, because any one of them may be all somebody is sent. */
+  private _prepare(): void {
+    this._files.prepare();
+    if (this._files.generation === this._generation) return;
+    this._generation = this._files.generation;
+    this._stated = {};
+    this._lastRuntimeLine.clear();
+    this._condenser.reset();
+    this._append(createSessionStartEntry(this._context(), this._describeEnvironment()));
+    const bar = "═".repeat(64);
+    for (const line of [bar, `SESSION  ${(this._sessionId ?? "none").slice(-8)}  |  ${this._provider ?? "?"} / ${this._model ?? "?"}`, `ROOT     ${this._workspaceRoot}`, `WITH     ${this._stated["environment"] ?? "{}"}`, bar]) {
+      this._files.write("log", `[${this._ts()}] ${line}\n`);
     }
   }
 
-  private _writeStructured(entry: unknown): void {
-    if (!this._structuredLogStream?.writable) return;
-    try { this._structuredLogStream.write(`${JSON.stringify(entry)}\n`); }
-    catch { this._structuredLogStream = null; }
+  private _describeEnvironment(): LogEnvironment {
+    let environment: LogEnvironment = {};
+    try { environment = this._environment(); } catch { /* the log goes on without it */ }
+    this._stated["environment"] = JSON.stringify(environment);
+    return environment;
   }
 
   private _context(ts = this._ts(), turnId = this._activeTurnId): {
@@ -107,18 +141,22 @@ export class ExecutionLogger {
     this._provider = provider;
     this._model = model;
 
-    const bar = "═".repeat(64);
-    this._write(bar);
+    this._files.startChat(sessionId);
     this._write(`SESSION  ${sessionId.slice(-8)}  |  ${provider} / ${model}`);
-    this._write(`ROOT     ${this._workspaceRoot}`);
-    this._write(bar);
-    this._writeStructured(createSessionStartEntry(this._context()));
   }
 
   turnStart(turnId: string, meta?: TurnLogMetadata): void {
     this._turnCount++;
     this._activeTurnId = turnId;
     this._turnStartedAt.set(turnId, Date.now());
+    // Read again each turn: Codex says which release it is only once it runs, and settings change.
+    this._prepare();
+    const before = this._stated["environment"];
+    const environment = this._describeEnvironment();
+    if (this._stated["environment"] !== before) {
+      this._writeStructured({ ts: this._ts(), kind: "environment", data: environment });
+      this._write(`WITH     ${this._stated["environment"]}`);
+    }
     this._write(`─── TURN ${this._turnCount}  (${turnId}) ─────────────────────────────`);
 
     if (!meta) return;
@@ -136,6 +174,9 @@ export class ExecutionLogger {
     const startedAt = this._turnStartedAt.get(turnId);
     const elapsedMs = startedAt ? Math.max(Date.now() - startedAt, 0) : 0;
     this._turnStartedAt.delete(turnId);
+    for (const { lane, data } of this._condenser.takeReceipts()) {
+      this._writeStructured({ ...this._context(this._ts(), turnId), kind: "event", ...(lane ? { lane } : {}), eventType: "pau_receipt", data });
+    }
 
     if (!ok && error) {
       this._write(`─── END   ${turnId}  |  ✗ ${buildPromptPreview(error, 120)}  (${elapsedMs}ms)`);
@@ -154,7 +195,10 @@ export class ExecutionLogger {
     // end), and serializing/writing every token can starve the extension host
     // precisely when the final response starts streaming.
     if (event.type !== "text_delta" && event.type !== "thinking_delta") {
-      this._writeStructured(createStructuredEventEntry(this._context(), event, lanePrefix));
+      this._prepare(); // before condensing: a new file starts over on what has been said
+      const entry = createStructuredEventEntry(this._context(), event, lanePrefix);
+      const data = this._condenser.condense(event, entry.data, lanePrefix);
+      if (data !== undefined) this._writeStructured({ ...entry, data });
     }
 
     switch (event.type) {
@@ -194,13 +238,15 @@ export class ExecutionLogger {
         this._write(`${p}◇ Context  ${formatContextReportLine(event.report)}`);
         break;
 
-      case "runtime_state":
-        this._write(
-          `${p}◌ Runtime  ctx=${event.state.usagePct == null ? "n/a" : `${Math.round(event.state.usagePct)}%`}` +
+      case "runtime_state": {
+        const line = `${p}◌ Runtime  ctx=${event.state.usagePct == null ? "n/a" : `${Math.round(event.state.usagePct)}%`}` +
           `  compact=${event.state.compressionCount}` +
-          `${event.state.isCompacting ? "  [compacting]" : ""}`,
-        );
+          `${event.state.isCompacting ? "  [compacting]" : ""}`;
+        if (this._lastRuntimeLine.get(p) === line) break;
+        this._lastRuntimeLine.set(p, line);
+        this._write(line);
         break;
+      }
 
       case "tool_call_start":
         this._write(
@@ -234,7 +280,7 @@ export class ExecutionLogger {
         break;
 
       case "provider_activity":
-        if (event.phase !== "idle") this._write(`${p}[PROVIDER] ${event.message}`);
+        if (event.phase !== "idle" && event.phase !== "waiting") this._write(`${p}[PROVIDER] ${event.message}`);
         break;
 
       case "approval_pending":
@@ -312,20 +358,28 @@ export class ExecutionLogger {
     }
   }
 
+  /** The code a model wrote to call its tools with, which the calls alone do not show. */
+  logScript(source: string): void {
+    this._writeStructured({ ...this._context(), kind: "script", data: { source: redactSecretsInText(source).slice(0, MAX_SCRIPT_CHARS), chars: source.length } });
+    this._write(`⌘  Script  ${buildPromptPreview(source, 150)}`);
+  }
+
   get stats(): LogStats {
-    return {
-      turnCount: this._turnCount,
-      logPath: this._logPath,
-      structuredLogPath: this._structuredLogPath,
-    };
+    return { turnCount: this._turnCount, logPath: this.getLogPath() };
+  }
+
+  /** The folder this project's logs are in, and the chat now being logged, for an export. */
+  get source(): { folder: string; sessionId: string | undefined } {
+    return { folder: this._files.folder, sessionId: this._sessionId };
   }
 
   show(): void {
     this._channel.show(true);
   }
 
+  /** The readable log of this chat, or the folder when nothing has been written yet. */
   getLogPath(): string {
-    return this._logPath;
+    return this._files.pathOf("log") ?? this._files.folder;
   }
 
   clear(): void {
@@ -333,10 +387,8 @@ export class ExecutionLogger {
   }
 
   dispose(): void {
-    try { this._logStream?.end(); } catch { /* ignore */ }
-    try { this._structuredLogStream?.end(); } catch { /* ignore */ }
-    this._logStream = null;
-    this._structuredLogStream = null;
+    clearTimeout(this._tidyTimer);
+    this._files.dispose();
     this._channel.dispose();
   }
 }

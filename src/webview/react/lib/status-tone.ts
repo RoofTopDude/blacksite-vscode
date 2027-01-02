@@ -31,7 +31,7 @@ const STATUS_TONES: Record<string, SignalTone> = {
   // Waiting on someone. A paused run does not move until a person resumes it, which is the same
   // thing as waiting, and is why it is not drawn as neutral.
   pending: "warn", on_hold: "warn", awaiting_approval: "warn", parked: "warn", paused: "warn",
-  needs_you: "warn", waiting_user: "warn", waiting_provider: "warn", interrupted: "warn", quiet: "warn", limit: "warn",
+  needs_you: "warn", waiting_user: "warn", waiting_for_you: "warn", waiting_provider: "warn", interrupted: "warn", quiet: "warn", limit: "warn",
   // Never ran / deliberately stopped
   draft: "idle", cancelled: "idle", stopped: "idle", abandoned: "idle", skipped: "idle", idle: "idle",
 };

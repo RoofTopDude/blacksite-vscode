@@ -4,6 +4,8 @@ import { ResearchHost, type BrowserGateEvent } from "./browser/research-host.js"
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as os from "os";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import * as path from "path";
 import * as crypto from "crypto";
 import type { LocalRuntime, InstallHint } from "@blacksite/local-runtime";
@@ -39,6 +41,7 @@ import {
   type ProviderName,
 } from "@blacksite-agent/llm";
 import { resolvePreviewProjectCss } from "./preview-assets.js";
+import type { FreshLookProvider } from "./agent/fresh-look.js";
 import type { AgentEvent, ApprovalReviewRequest, ApprovalReviewVerdict, ApprovalBatchCandidate, ApprovalBatchContext, BaseAgentEvent, McpServerResolution, SubagentFollowUpRequest, SubagentProvider, SubagentProviderMessage, SubagentSpawnRequest, CompressionProvider, TranscriptProvider, TranscriptDocumentProvider, DiagramProvider, DataToolProvider, ReferenceToolProvider, SkillToolProvider, VisionFallbackProvider, ToolOutputEvent } from "./agent-session.js";
 import { BackgroundRunner } from "./background-runner.js";
 import { ChromiumRunner } from "./chromium-runner.js";
@@ -118,6 +121,7 @@ import { buildMcpToolCatalog, type McpTypedTool } from "./mcp-tool-catalog.js";
 import { BYPASS_CONTEXT_NOTE, BYPASS_REASON, bypassEnabled, confirmBypass, setBypass } from "./bypass-permissions.js";
 import { confirmProjectAutoApprove, readCommandPolicy, setProjectTrusted } from "./command-policy.js";
 import { describeRunProblem } from "./run-problem.js";
+import { withOwnModelFallback } from "./context/compaction-fallback.js";
 import { clearCheckpoint } from "./checkpoint.js";
 import type { Checkpoint } from "./checkpoint.js";
 import { restorePersistedMedia } from "./agent/transcript-hygiene.js";
@@ -131,7 +135,10 @@ import type { TicketToolProvider } from "./ticket-store.js";
 import { VectorStore } from "./vector-store.js";
 import { EmbeddingService, sparseEmbed } from "./embedding-service.js";
 import { AgentMemoryIndex } from "./agent-memory-index.js";
-import { ExecutionLogger } from "./execution-logger.js";
+import { ExecutionLogger, type LogEnvironment } from "./execution-logger.js";
+import { createSupportRedactor, exportLogs, logFilesFor } from "./log-export.js";
+import { describeKinds, knownProjects, ProjectCommands, type ProjectCommand } from "./project-commands.js";
+import { nearestProject } from "./agent/project-checks.js";
 import type { LogStats } from "./execution-logger.js";
 import { readChatGptChatUsage, readSessionTokenTotals } from "./session-state.js";
 import type { ChatGptChatUsage, PersistedSessionState, SessionMessage, SessionRestoreState, SessionRuntimeState, SessionTokenTotals } from "./session-state.js";
@@ -380,6 +387,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           verbosity: verbosity === "default" || verbosity === "low" || verbosity === "high" ? verbosity : "medium",
         };
       });
+    service.onScript = (source) => this._logger.logScript(source);
     this._chatgpt = service;
     this._context.subscriptions.push(service);
     return service;
@@ -511,8 +519,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _editApprovalSeq = 0;
   // Semantic memory index (initialized when agentMemory.enabled = true)
   private _memoryIndex: AgentMemoryIndex | null = null;
-  // Execution logger — always active; writes to OutputChannel + .blacksite/execution.log
+  // Execution logger — always active; writes to OutputChannel + .blacksite/logs
   private _logger: ExecutionLogger;
+  private readonly _projectCommands: ProjectCommands;
   private _diagramChecker?: DiagramChecker;
   private _diagramService?: DiagramToolService;
   /** What the chat does for a plan run: see plan-run-controller.ts. */
@@ -637,7 +646,12 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._autoEditService = createAutoModeEditProvider(this._editService, this._autoEditDeps);
     this._autoLspService = createAutoModeLspProvider(this._lspService, this._autoEditDeps);
     this._editDiffs = new EditDiffJournal(_workspaceRoot);
-    this._logger = new ExecutionLogger(_workspaceRoot, _context);
+    this._logger = new ExecutionLogger(_workspaceRoot, _context, () => this._logEnvironment());
+    this._projectCommands = new ProjectCommands(_workspaceRoot, {
+      read: () => _context.workspaceState.get<ProjectCommand[]>("blacksite.projectCommands") ?? [],
+      write: (commands) => void _context.workspaceState.update("blacksite.projectCommands", commands),
+    });
+    _runtime.knownProgram = (kind) => this._projectCommands.program(kind);
     this._questionPanel = new QuestionPanel(_context, {
       onAnswer: (toolCallId, answers) => this._answerFromPanel(toolCallId, answers),
       onPreviewProblem: (toolCallId, message) => this._notePreviewProblem(toolCallId, message),
@@ -794,6 +808,69 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._runner.acknowledgeRun();
   }
 
+  /** What someone reading this project's logs asks first: what was running, and with which settings. */
+  private _logEnvironment(): LogEnvironment {
+    const settings = this._readSettings();
+    const compaction = this._compressionProviderName(settings);
+    const extension = this._context.extension as { packageJSON?: { version?: unknown } } | undefined;
+    return {
+      blacksite: String(extension?.packageJSON?.version ?? "unknown"),
+      editor: `${vscode.env.appName} ${vscode.version}`,
+      ...(vscode.env.remoteName ? { remote: vscode.env.remoteName } : {}),
+      system: `${os.platform()} ${os.release()} ${os.arch()}`,
+      ...(this._usesChatGpt(settings.provider, settings) ? { signIn: "ChatGPT", codex: this._chatgpt?.codexVersion ?? "not started" } : {}),
+      compaction: settings.compression?.enabled ? `${compaction}/${settings.compression.model?.trim() || this._providerSettings(compaction, settings).model}` : "off",
+      approvals: this._approvalMode(),
+    };
+  }
+
+  /**
+   * Saves the logs to a zip the user can send, with their name, computer and email taken out. One
+   * chat by default: a report about one should not carry every other.
+   */
+  async exportLogsForSupport(): Promise<void> {
+    const { folder, sessionId } = this._logger.source;
+    const all = logFilesFor(folder);
+    if (!all.length) { void vscode.window.showInformationMessage("No execution logs yet. Run a task first."); return; }
+    const current = sessionId ? logFilesFor(folder, sessionId) : [];
+    let files = current.length ? current : all;
+    if (current.length && current.length < all.length) {
+      const chats = new Set(all.map((entry) => entry.chat)).size;
+      const picked = await vscode.window.showQuickPick([
+        { label: "This chat", description: "What it did, its tool calls and errors", files: current },
+        { label: "Every chat in this project", description: `${chats} chats`, files: all },
+      ], { title: "Export logs for support", placeHolder: "Which logs should the file hold?" });
+      if (!picked) return;
+      files = picked.files;
+    }
+    const target = await vscode.window.showSaveDialog({
+      title: "Export logs for support", filters: { Zip: ["zip"] },
+      defaultUri: vscode.Uri.file(path.join(os.homedir(), `blacksite-logs-${new Date().toISOString().slice(0, 10)}.zip`)),
+    });
+    if (!target) return;
+    const git = async (key: string): Promise<string | undefined> => {
+      try { return (await promisify(execFile)("git", ["config", "--get", key], { cwd: this._workspaceRoot, windowsHide: true, timeout: 5000 })).stdout.trim() || undefined; } catch { return undefined; }
+    };
+    try {
+      const [gitName, gitEmail] = await Promise.all([git("user.name"), git("user.email")]);
+      const redact = createSupportRedactor({ userName: os.userInfo().username, computer: os.hostname(), gitName, gitEmail });
+      await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Exporting logs", cancellable: true }, async (_progress, token) => {
+        const stop = new AbortController();
+        token.onCancellationRequested(() => stop.abort());
+        await exportLogs({ folder, files, target: target.fsPath, redact, signal: stop.signal });
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message !== "Cancelled.") void vscode.window.showErrorMessage(`Blacksite: the logs could not be exported. ${message}`);
+      return;
+    }
+    const choice = await vscode.window.showInformationMessage(
+      "Logs exported. Your user name, computer name, git identity and email addresses were replaced. Your prompts, commands and file paths are still in it, so look through it before sending.",
+      "Show File",
+    );
+    if (choice) await vscode.commands.executeCommand("revealFileInOS", target);
+  }
+
   /** Open the VS Code Output panel to the Blacksite Agent log channel. */
   showLogs(): void {
     this._logger.show();
@@ -853,7 +930,11 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       answers: () => answersIn(this._session?.fullHistory ?? []),
       reading: () => normalizeCommunication(this._readSettings().communication).reading,
     });
-    return { dispatch: (op, payload, ctx) => (op === "ready" ? review.ready(payload, ctx) : planning.dispatch(op, payload, ctx)) };
+    return {
+      dispatch: (op, payload, ctx) => (op === "ready" ? review.ready(payload, ctx) : planning.dispatch(op, payload, ctx)),
+      noteQuestions: (asked) => this._planning.noteQuestions(asked),
+      unaskedQuestions: (sessionId) => this._planning.unaskedQuestions(sessionId),
+    };
   }
 
   /** Which turns of the active conversation can be rewound, for the rewind control on each
@@ -995,7 +1076,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       }
       const mode = this._approvalMode();
       if (mode === "ask") return null;
-      const triage = triageAutoApproval(request);
+      const triage = triageAutoApproval(request, this._workspaceRoot);
       if (mode === "bypass") {
         // The run's report lists what somebody would otherwise have looked at.
         if (triage.action !== "allow") {
@@ -1405,7 +1486,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const runSummary = this._sequences?.buildWorkspaceContextSummary?.() ?? "";
     // Runs change as they progress and the user can turn bypass off at any moment, so both belong to
     // the live half.
+    const commands = this._projectCommands.describe(this._projectsInPlay(focusFiles));
     const added = [
+      ...(commands ? [{ key: "projectCommands", text: `How this has been run before (kept from results; use these before looking for another way):\n${commands}` }] : []),
       ...(runSummary ? [{ key: "executionRuns", text: `Execution Runs (up to three context-relevant retained runs; inspect by run ID instead of rerunning):\n${runSummary}` }] : []),
       ...(chatApprovals && this._approvalMode() === "bypass" ? [{ key: "approvals", text: BYPASS_CONTEXT_NOTE }] : []),
     ];
@@ -1430,10 +1513,16 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       const absolute = focusFiles.map((file) => path.resolve(this._workspaceRoot, file));
       const requirements = requirementSummary(needsForFiles(folders.length > 0 ? folders : [this._workspaceRoot], absolute), inventory);
       const locals = formatLocalToolchains(localToolchainsInPlay(this._workspaceRoot, focusFiles));
-      return [summary, ...locals, ...requirements].filter(Boolean).join("\n");
+      const kinds = describeKinds(knownProjects(this._workspaceRoot, this._projectsInPlay(focusFiles)), (kind) => this._projectCommands.program(kind));
+      return [summary, ...locals, ...requirements, kinds].filter(Boolean).join("\n");
     } catch {
       return "";
     }
+  }
+
+  /** The projects the open files belong to, and the workspace's own folder. */
+  private _projectsInPlay(focusFiles: string[]): string[] {
+    return [...new Set(["", ...focusFiles.map((file) => nearestProject(this._workspaceRoot, path.dirname(path.resolve(this._workspaceRoot, file)))), ...this._projectCommands.recentProjects()])];
   }
 
   /** Probe installed toolchains again now (after an install, say) and clear what sessions
@@ -1525,6 +1614,8 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       systemPrompt,
       workspaceRoot: this._workspaceRoot,
       runtime: this._runtime,
+      commandMemory: this._projectCommands,
+      runningProcesses: () => this._runtime.processes.running().map((process) => ({ handleId: process.handleId, what: `\`${process.displayCommand}\``, startedAt: Date.parse(process.startedAt) })),
       onToolOutput: (event) => this._queueToolOutput(event),
       context: this._context,
       previewStylesheetPaths: this._previewStylesheetPaths(),
@@ -1631,6 +1722,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       supportsVision: () => this._resolveSupportsVision(settings.provider, pSettings.model),
       mediaSupport: () => this._resolveMediaSupport(settings.provider, pSettings.model),
       visionFallbackProvider: this._buildVisionFallbackProvider(),
+      freshLookProvider: this._freshLookProvider(),
       providerOutageWaitMs: () => this.runs.service?.providerOutageWaitMs() ?? 0,
     });
 
@@ -1845,7 +1937,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private async _generateAssistantText(
     systemPrompt: string,
     userPrompt: string,
-    opts?: { image?: { mediaType: string; data: string }; providerOverride?: ProviderName; modelOverride?: string },
+    opts?: { image?: { mediaType: string; data: string }; providerOverride?: ProviderName; modelOverride?: string; onCost?: (cost: string) => void },
   ): Promise<string> {
     const settings = this._readSettings();
     const provider = opts?.providerOverride ?? settings.provider;
@@ -1856,7 +1948,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       const content: AgentMessage["content"] = opts?.image
         ? [{ type: "text", text: userPrompt }, { type: "image", source: { type: "base64", media_type: opts.image.mediaType, data: opts.image.data } }]
         : userPrompt;
-      return this._chatGptService().text(model, systemPrompt, [{ role: "user", content }], undefined, (usage) => this._recordAuxiliaryUsage(provider, model, usage));
+      return this._chatGptService().text(model, systemPrompt, [{ role: "user", content }], undefined, (usage) => { this._recordAuxiliaryUsage(provider, model, usage); opts?.onCost?.(this._costInWords(provider, model, usage)); });
     }
     const apiKey = await this._modelCredential(provider);
     if (!apiKey) throw new Error(`No API key configured for ${provider}.`);
@@ -1874,8 +1966,35 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       reasoningEffort: pSettings.reasoningEffort,
       httpReferer: settings.openrouterConfig?.httpReferer,
       xTitle: settings.openrouterConfig?.xTitle,
-      onUsage: (usage) => this._recordAuxiliaryUsage(provider, model, usage),
+      onUsage: (usage) => { this._recordAuxiliaryUsage(provider, model, usage); opts?.onCost?.(this._costInWords(provider, model, usage)); },
     });
+  }
+
+  /** What one call outside the conversation cost, for whoever asked for it. */
+  private _costInWords(provider: ProviderName, model: string, usage: CompletionUsage): string {
+    if (this._usesChatGpt(provider)) {
+      const credits = estimateChatGptCredits(model, usage);
+      return credits === undefined ? "counted against the ChatGPT allowance" : `about ${Number(credits.toFixed(2))} ChatGPT credits`;
+    }
+    const usd = this._priceUsage({ ...usage, provider, model }, "chat")?.costUsd;
+    return usd === undefined ? `${usage.inputTokens + usage.outputTokens} tokens` : `about $${usd.toFixed(usd < 0.1 ? 4 : 2)}`;
+  }
+
+  /** The fresh look asks the chat's own model when it can see, and the one set for pictures otherwise. */
+  private _freshLookProvider(): FreshLookProvider {
+    return {
+      enabled: () => vscode.workspace.getConfiguration("blacksite").get<boolean>("review.freshLook") === true,
+      requests: () => this.userPromptsThisSession(),
+      look: async (system, prompt, image) => {
+        const settings = this._readSettings();
+        const { provider, model } = settings.visionFallback ?? {};
+        const own = this._resolveSupportsVision(settings.provider, this._providerSettings(settings.provider, settings).model);
+        if (!own && !(provider && model)) throw new Error("This chat's model cannot see pictures, and no other is set for them.");
+        let cost: string | undefined;
+        const text = await this._generateAssistantText(system, prompt, { image, ...(own ? {} : { providerOverride: provider, modelOverride: model }), onCost: (said) => { cost = said; } });
+        return { text, ...(cost ? { cost } : {}) };
+      },
+    };
   }
 
   /**
@@ -2247,6 +2366,25 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const chosen = settings.compression;
     const model = ((chosen?.provider ?? settings.provider) === provider && chosen?.model?.trim()) || (provider === settings.provider
       ? pSettings.model : this._providerSettings(provider, settings).model);
+    const helper = this._summariser(provider, model, apiKey, settings);
+    // The chat's own model can stand in for a helper it does not share an account with, and for a
+    // summary model of its own provider that turns out not to be available.
+    if ((provider === settings.provider && model === pSettings.model) || this._usesAntigravity(settings.provider, settings)) return helper;
+    return withOwnModelFallback(
+      { provider, model, compression: helper },
+      this._summariser(settings.provider, pSettings.model, "", settings),
+      (reason) => this._announceCompactionFallback(reason, model, pSettings.model),
+    );
+  }
+
+  /** Said once per session: every later pass goes straight to the chat's own model. */
+  private _announceCompactionFallback(reason: string, helperModel: string, chatModel: string): void {
+    const message = `Compaction switched to this chat's own model (${chatModel}) because ${helperModel} could not write the summary: ${reason}. To change which model does this, open Settings > Context & memory.`;
+    this._session?.noteCompaction({ level: "warn", message });
+    void vscode.window.showWarningMessage(`Blacksite: ${message}`);
+  }
+
+  private _summariser(provider: ProviderName, model: string, apiKey: string, settings: ExtendedSettings): CompressionProvider {
     const secrets  = this._secrets;
     return {
       handlesRetries: true,
@@ -2274,6 +2412,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           }
         }
         cmpKey ??= apiKey;
+        if (!cmpKey && provider !== "bedrock") throw new Error(`No API key configured for ${provider}.`);
         const bedrock = provider === "bedrock" ? await secrets.getBedrockConfig() : undefined;
         const bedrockApi = provider === "bedrock" ? settings.bedrockApi : undefined;
         // The compression provider may differ from the main provider — resolve the endpoint
@@ -3603,13 +3742,17 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
       case "export_logs": {
         const logPath = this._logger.getLogPath();
-        if (fs.existsSync(logPath)) {
+        if (fs.statSync(logPath, { throwIfNoEntry: false })?.isFile()) {
           await vscode.window.showTextDocument(vscode.Uri.file(logPath), { preview: false });
         } else {
           void vscode.window.showInformationMessage("No execution logs yet — run a task first.");
         }
         break;
       }
+
+      case "export_support_logs":
+        await this.exportLogsForSupport();
+        break;
 
       case "question_card_answer": {
         const toolCallId = String(msg.toolCallId ?? "");
@@ -5566,7 +5709,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
    * UI) instead of a native modal. The editor diff is already open. Maps the webview's
    * allow / allow_all / deny back to the applier's apply / all / reject.
    */
-  private async _requestEditApproval(req: { summary: string; fileCount: number; rationale?: string; previews?: DiffPreview[] }): Promise<"apply" | "all" | "reject" | null> {
+  private async _requestEditApproval(req: { summary: string; fileCount: number; paths?: string[]; rationale?: string; previews?: DiffPreview[] }): Promise<"apply" | "all" | "reject" | null> {
     // Turned on after this edit was sent off to be asked about.
     if (this._approvalMode() === "bypass") return this._runner.signal?.aborted ? "reject" : "apply";
     const turnId = this._liveTurnId;
@@ -5584,12 +5727,14 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     this._post({ type: "stream_approval_pending", id: turnId, toolCallId: approvalId, description, tier: "write", rationale: req.rationale, ...(req.previews?.length ? { previews: req.previews } : {}) });
     // An edit card holds the run up exactly as a command card does, so the run is told about it.
     this.runs.observe({ type: "approval_pending", toolCallId: approvalId, description, tier: "write" });
+    this._logger.logEvent({ type: "approval_pending", toolCallId: approvalId, description: `Apply changes to ${req.fileCount} file(s): ${req.paths?.join(", ") || req.summary}`, tier: "write" });
 
     let decision: ApprovalDecision;
     try {
       decision = await this._createApprovalPromise(approvalId, "file_edit", description, "write");
     } catch (error) {
       this.runs.observe({ type: "approval_result", toolCallId: approvalId, granted: false, decision: "deny", ...(isGateDeferred(error) ? { deferred: true } : {}) });
+      this._logger.logEvent({ type: "approval_result", toolCallId: approvalId, granted: false, decision: "deny" });
       // Queued for the user: the error carries what the agent should do, so let it reach the tool result.
       if (isGateDeferred(error)) throw error;
       return "reject"; // run cancelled while waiting
@@ -5597,6 +5742,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const granted = decision !== "deny";
     this._post({ type: "stream_approval_result", id: turnId, toolCallId: approvalId, granted, decision });
     this.runs.observe({ type: "approval_result", toolCallId: approvalId, granted, decision });
+    this._logger.logEvent({ type: "approval_result", toolCallId: approvalId, granted, decision });
     return !granted ? "reject" : decision === "allow_all" ? "all" : "apply";
   }
 

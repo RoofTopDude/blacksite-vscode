@@ -54,6 +54,10 @@ export interface ShellResult {
   cwd: string;
   /** The project virtualenv a Python tool ran from, workspace-relative, when it did. */
   projectEnvironment?: string;
+  /** Failures the program printed, for a kind of project Blacksite knows. They count whatever the
+   *  exit code says, unless `doubt` explains why they tell nothing about the code. */
+  problems?: string[];
+  doubt?: string;
 }
 
 // ── Long-running processes ────────────────────────────────────────────────────
@@ -77,6 +81,10 @@ export interface ProcessSummary {
   finishedAt?: string;
   allowStdin: boolean;
   cancelled: boolean;
+  /** Whether a window the program opens reaches the user's screen. */
+  window: "shown" | "hidden" | "no_display";
+  /** Failures it has printed so far, for a kind of project Blacksite knows. */
+  problems?: string[];
 }
 
 export interface ProcessOutputPage {

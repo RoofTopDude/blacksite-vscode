@@ -106,6 +106,8 @@ export interface GraphSnapshot {
       never-indexed literals). Surfaced so removing a large slice of a
       workspace is never silent — see graph/exclusions.ts. */
   hiddenByPolicyCount?: number;
+  /** Source files in languages the map does not read, by extension. Absent until discovery ran. */
+  unreadSource?: Readonly<Record<string, number>>;
   /** True when discovery honoured .gitignore for at least one root. */
   gitignoreApplied?: boolean;
   /** Monotonic generation; bumps on every rebuild and incremental pass. */

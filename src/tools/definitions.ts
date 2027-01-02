@@ -133,12 +133,13 @@ export const WORKSPACE_TOOLS: ToolDefinition[] = [
   tool(
     "process_start",
     "system.process.start",
-    "Launch a long-running background process such as a dev server, watcher, or REPL inside the current workspace. Returns a handleId for follow-up process tools.",
+    "Launch a long-running process inside the current workspace: a dev server, watcher or REPL, or a program for the user to see and use. Returns a handleId for follow-up process tools.",
     {
       command: str("Binary to run"),
       args: arr({ type: "string" }, "Arguments"),
       cwd: str("Working directory absolute path or relative to the workspace root; it must stay within the workspace"),
       allowStdin: bool("Allow sending input via process_send_input"),
+      visible: bool("Whether the user sees its window. By default a desktop program is shown and a console program runs hidden. Set true for a desktop program started through a script or console launcher."),
       allowedBinaries: arr({ type: "string" }, "Additional allowed binaries"),
     },
     ["command"],
@@ -593,7 +594,8 @@ const PLAN_PHASE_SHAPE = {
   rationale: str("Optional design rationale for this phase — why this approach over alternatives you considered. Durable and cross-session, unlike chat text, so a later session doesn't have to re-derive or re-litigate the decision blind"),
   risks: str("Optional current risk or consideration note for this phase"),
   dependsOn: arr({ type: "string" }, "Optional phase IDs this phase assumes are already done (informational only, not enforced)"),
-  acceptanceCriteria: arr({ type: "string" }, "Optional definition-of-done bullets for this phase"),
+  acceptanceCriteria: arr({ type: "string" }, "Definition-of-done bullets you can check yourself by running, timing, counting or looking: 'a session lasts 9 to 12 minutes', 'every room can be walked to'. The phase does not finish until each has a measured result"),
+  userChecks: arr({ type: "string" }, "What only the user can judge, as two to four specific questions: 'Was the creature frightening?', 'Where did you get bored?'. They are put to them on a question_card when the phase's work is done"),
   complexity: str("Optional coarse effort hint: small | medium | large"),
   files: arr({ type: "string" }, "Optional map territory: the workspace-relative files this phase expects to touch, as Codebase Map ids (e.g. 'src/graph/layout.ts'). Set it once you know the surface area — usually right after map_relationships/map_impact on the phase's entry points. It is carried in the plan summary you see on every later turn, so a resumed session goes straight from 'which phase am I on' to the files, instead of re-deriving them from the objective. Declarative intent, not a restriction: touching something outside the list is fine, and worth updating the list to reflect."),
   blocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind"]), "Optional modular content blocks scoped to this phase — attach only the kinds this phase actually needs (see plan_create's description)."),
@@ -620,7 +622,7 @@ export const PLANNING_TOOLS: ToolDefinition[] = [
   tool(
     "plan_update",
     "planning.update",
-    "Update an existing plan: move execution focus, advance status, edit phases/steps, append notes, add/remove/reorder phases and steps, move a step to a different phase, and add/remove modular blocks. Prefer this over recreating a plan when scope changes. Status fields accept natural synonyms (e.g. 'in progress', 'done', 'paused') — they are normalized. Do not modify plans the user has put on hold or cancelled unless they resume them. When extending a plan phase-by-phase, add a phaseNote or stepNote explaining what you learned before adding the next phase — that reasoning is what makes incremental planning worth doing instead of just batching everything up front. This is where ongoing progress on a plan belongs: as you complete work, advance phaseStatus/stepStatus and add notes here directly, rather than tracking it in a separate todo_create run and letting the plan itself go stale. Before adding a substantial new phase batch (addPhases), the same question_card guidance from plan_create applies — check for open forks before committing to a direction. blocks/phaseBlocks upsert: a block whose kind+label matches an existing one replaces it instead of duplicating, so re-adding a 'findings' block updates it in place. Any phase or step may be worked when its real dependencies and current evidence permit it; order is informative, not enforced. Set activePhaseId to the phase you choose and keep its phase/step statuses current. phaseStatus:'completed' is accepted only after that phase's steps are completed, so a contradictory roll-up never silently overwrites detailed progress. status:'archived' is normally rejected — it only succeeds if the user already granted this plan agentCanArchive (set at plan_create, or via agentCanArchive here) because they explicitly said you could archive it yourself; otherwise archiving is the user's own action from the Plans panel. Execution gate: until this plan is execution-approved, plan_update refuses to advance any step or phase to in_progress/completed — the user approves execution from the Plans panel, or tells you to proceed (in which case set executionApproved:true, optionally on the same call that starts the first step). Editing the plan's shape (add/remove/reorder phases and steps, notes, rationale, blocks) and writing docs stay allowed while unapproved.",
+    "Update an existing plan: move execution focus, advance status, edit phases/steps, append notes, add/remove/reorder phases and steps, move a step to a different phase, and add/remove modular blocks. Prefer this over recreating a plan when scope changes. Status fields accept natural synonyms (e.g. 'in progress', 'done', 'paused') — they are normalized. Do not modify plans the user has put on hold or cancelled unless they resume them. When extending a plan phase-by-phase, add a phaseNote or stepNote explaining what you learned before adding the next phase — that reasoning is what makes incremental planning worth doing instead of just batching everything up front. This is where ongoing progress on a plan belongs: as you complete work, advance phaseStatus/stepStatus and add notes here directly, rather than tracking it in a separate todo_create run and letting the plan itself go stale. Before adding a substantial new phase batch (addPhases), the same question_card guidance from plan_create applies — check for open forks before committing to a direction. blocks/phaseBlocks upsert: a block whose kind+label matches an existing one replaces it instead of duplicating, so re-adding a 'findings' block updates it in place. Any phase or step may be worked when its real dependencies and current evidence permit it; order is informative, not enforced. Set activePhaseId to the phase you choose and keep its phase/step statuses current. phaseStatus:'completed' is accepted only after that phase's steps are completed, and the last step only when each of the phase's acceptanceCriteria has a result in criteriaResults, so a contradictory roll-up never silently overwrites detailed progress. status:'archived' is normally rejected — it only succeeds if the user already granted this plan agentCanArchive (set at plan_create, or via agentCanArchive here) because they explicitly said you could archive it yourself; otherwise archiving is the user's own action from the Plans panel. Execution gate: until this plan is execution-approved, plan_update refuses to advance any step or phase to in_progress/completed — the user approves execution from the Plans panel, or tells you to proceed (in which case set executionApproved:true, optionally on the same call that starts the first step). Editing the plan's shape (add/remove/reorder phases and steps, notes, rationale, blocks) and writing docs stay allowed while unapproved.",
     {
       planId: str("Plan ID returned by plan_create or plan_list"),
       title: str("Optional new plan title"),
@@ -646,6 +648,12 @@ export const PLANNING_TOOLS: ToolDefinition[] = [
       phaseRisks: str("Optional new current risk or consideration note for the target phase"),
       phaseDependsOn: arr({ type: "string" }, "Optional replacement list of phase IDs the target phase assumes are already done"),
       phaseAcceptanceCriteria: arr({ type: "string" }, "Optional replacement definition-of-done bullets for the target phase"),
+      phaseUserChecks: arr({ type: "string" }, "Optional replacement questions only the user can answer, asked when the target phase is done"),
+      criteriaResults: arr(obj("", {
+        criterion: str("Its number in the phase's acceptanceCriteria, or its words. For one of its userChecks, the question."),
+        met: bool("Whether it holds."),
+        evidence: str("What you measured and what came out, or what the user said."),
+      }, ["criterion", "met", "evidence"]), "Results for the target phase's criteria. Every one is needed on or before the update that completes its last step."),
       phaseComplexity: str("Optional coarse effort hint for the target phase: small | medium | large"),
       phaseFiles: arr({ type: "string" }, "Optional replacement map territory for the target phase — the workspace-relative files it expects to touch (see the phase `files` field). Send the full intended list; it replaces the previous one. Worth updating whenever investigation changes the phase's real surface area, since this is what the plan summary shows you on later turns."),
       phaseBlocks: arr(obj("", PLAN_BLOCK_SHAPE, ["kind"]), "Optional new/updated blocks for the target phase (upsert by kind+label)"),
@@ -908,7 +916,10 @@ export const MEMORY_TOOLS: ToolDefinition[] = [
     "memory_append",
     "memory.append",
     "Append a durable, timestamped note to project memory (.blacksite/memory.md). Use for decisions, conventions, gotchas, or facts worth remembering across sessions. Memory is read back into context at the start of future conversations.",
-    { note: str("A concise, self-contained fact or decision to remember.") },
+    {
+      note: str("A concise, self-contained fact or decision to remember."),
+      command: str("To correct the remembered commands instead: the command, exactly as the workspace state lists it, that seemed to work but did not do its job (the user saw no window, the build was wrong). `note` then says what was wrong."),
+    },
     ["note"],
   ),
   tool(
@@ -1288,6 +1299,23 @@ export const TRANSCRIPT_DOCUMENT_TOOLS: ToolDefinition[] = [
 
 /** Diagrams saved with the project (.blacksite/context/diagrams/*.mmd), and a syntax check for
     diagram and chart source before it reaches the user. See src/diagrams/diagram-tools.ts. */
+/** Offered only while its setting is on, since each call costs a model call of its own. */
+export const FRESH_LOOK_TOOLS: ToolDefinition[] = [
+  tool(
+    "fresh_look",
+    "ui.fresh_look",
+    "Have somebody who took no part look at what you made, and name its three weakest things. They see only the captures and what was asked for: none of your reasons, and not the code. "
+      + "Use it at a milestone of something that is judged by looking, playing or listening, once you have fixed what you can see yourself; not after every step, because each look is a model call of its own. Its cost comes back with it. "
+      + "Capture the same views each time, so that two looks can be compared.",
+    {
+      target: str("What it was meant to be, in the user's terms: what it is, who it is for, what it should feel like, what it should stand beside."),
+      captures: arr(str(""), "Up to six workspace paths: pictures, videos, or folders of numbered pictures. They share one sheet of twelve moments."),
+      at: arr(str(""), "Moments to show of each recording, as in ui_preview_render. Left out, they are spread over it."),
+    },
+    ["target", "captures"],
+  ),
+];
+
 export const DIAGRAM_TOOLS: ToolDefinition[] = [
   tool(
     "diagram_check",
@@ -2274,7 +2302,7 @@ const previewFields = () => ({
   content: str("What to show, written as `type` says:\n"
     + "- html: markup for a mock-up; a fragment is enough. Style it with <style>, inline styles, the project's own classes (its stylesheet is loaded), or the ready-made bs-card, bs-row, bs-between, bs-stack, bs-grid, bs-list, bs-btn, bs-btn-primary, bs-input, bs-badge, bs-title, bs-muted, bs-small, bs-active, bs-bar, bs-line, bs-avatar, bs-window. Colours that follow the editor theme: var(--bs-bg), --bs-fg, --bs-muted, --bs-accent, --bs-surface, --bs-border, --bs-danger, --bs-warning, --bs-success. A <script> runs; onclick=\"\" attributes do not.\n"
     + "- diagram: Mermaid source, or the JSON of a ```diagram block. - chart: the same JSON as a ```chart block; here `file` may name a CSV or JSON of the workspace instead of `data`. - deck: a presentation, as the path of a `.deck.md` file or its Markdown (the presentations skill has the format). - code: a snippet, or a diff with `language`: \"diff\". - markdown: a table or short text.\n"
-    + "- colors: one colour per line, optionally named (\"Accent: #7c5cff\"). - image: path of a picture in the workspace. - video: path of a video in the workspace.\n"
+    + "- colors: one colour per line, optionally named (\"Accent: #7c5cff\"). - image: path of a picture in the workspace. - video: path of a video in the workspace, or of a folder of numbered pictures (frame0001.png…) with the .wav recorded beside them.\n"
     + "- model: paths of 3D models (.glb, .gltf, .fbx, .obj, .stl, .ply), one per line, optionally named (\"Crate: assets/crate.glb\"). Several are shown apart and then to scale. - audio: paths of sounds, one per line, optionally named; several can be compared.\n"
     + "- script: JavaScript, TypeScript or JSX for something that moves, responds, or is 3D or heard. Draw into document.body, or `export default` a React component. Installed packages, CSS, images, models and sounds import normally, and so does anything in the library (`library/<name>`). "
     + "`three` is always available. Put anything with a length on a timeline with `stage` or `sound` from \"blacksite/stage\", so that it can be played, scrubbed, looked at moment by moment and saved to a file; `loadModels` and `showModels` from \"blacksite/models\" take several models at once. `film`, `surface` and `sculpt` from \"blacksite/look\" give a scene a camera's focus, glow and soft shadows, real materials, and smooth rounded forms, all made in code. The scenes-and-sound skill has the details.\n"
@@ -2363,16 +2391,20 @@ export const UI_TOOLS: ToolDefinition[] = [
     "Draw a preview out of sight and see it, exactly as question_card would show it. Takes the same fields as an option's `preview`. "
       + "question_card already checks that a preview works; use this when how it looks or sounds is worth checking first, as with a scene, a sound, a real component, or a design you mean to stand behind. Look at the image for layout, hierarchy, cropping and legibility, not only at `ok`. "
       + "Something on a timeline comes back as a labelled sheet of moments, two per shot unless `at` names others. A sheet shows whether a scene works and is too small to show whether it is well made: `close` draws parts of it large, as they would be saved. Its sound comes back as a waveform, a spectrogram and measurements, for the mix and for each track, and as sound when you can hear. A model comes back with its size, triangles, materials and animations. A deck comes back as a sheet of its slides, each one measured for text that is cut off, too small or overlapping; give `at` a slide number to see one large. "
-      + "`findings` says what the pictures and samples show that you probably did not intend, `previewErrors` what went wrong inside, and `contentHeight` the height the card will give it. A video file in the workspace can be looked at the same way. Needs a local browser.",
+      + "`findings` says what the pictures and samples show that you probably did not intend, `previewErrors` what went wrong inside, and `contentHeight` the height the card will give it. "
+      + "A video in the workspace is looked at the same way, and so is what a game engine, renderer or test tool recorded: numbered pictures with a .wav beside them. Every frame is compared, so the findings also name stretches where nothing moves, jumps, single frames that do not belong and stutter. `at`: [\"3-4\"] spreads the pictures over that second, to follow how something moves. "
+      + "Give `against` to see the same moments of an earlier version beside it; two pictures (type \"image\") can be compared that way too, and seen `close`. Needs a local browser.",
     {
       ...previewFields(),
-      at: arr(str(""), "Moments to look at, up to 12: seconds (\"2.5\"), how far through (\"50%\"), or a shot's name. For a deck: slides (\"3\", \"5-8\", or words of a title). Anything not on a timeline is played through to them, up to 30 seconds."),
+      at: arr(str(""), "Moments to look at, up to 12: seconds (\"2.5\"), a stretch (\"3-4\"), how far through (\"50%\"), or a shot's name. For a deck: slides (\"3\", \"5-8\", or words of a title). Anything not on a timeline is played through to them, up to 30 seconds."),
       close: arr(obj("", {
         x: num("Left edge of the part, as a share of the picture (0 to 1)."),
         y: num("Top edge, as a share of the picture."),
         width: num("Width of the part, as a share of the picture (0.08 to 1)."),
         at: str("The moment, as in `at`."),
-      }, ["x", "y", "width"]), "Up to four parts of a scene to see large instead of whole moments, for grain, joins, edges and faces."),
+      }, ["x", "y", "width"]), "Up to four parts of a scene, video or image to see large instead of whole moments, from its own pixels: for grain, joins, edges, faces and small text."),
+      against: str("For a video or an image: workspace path of an earlier version, shown beside it at the same moments."),
+      fps: num("For numbered pictures without a sound file: how many were recorded for each second."),
       width: num("Width to draw at. Defaults to 380, the card's width; use the preview's own `width` when it has one."),
       height: num("Height of the screenshot (default 320)."),
       settleMs: num("Milliseconds to wait before the screenshot (default 350, max 3000), for something that animates in."),
@@ -2419,13 +2451,13 @@ export const UI_TOOLS: ToolDefinition[] = [
   tool(
     "video_clip",
     "video.clip",
-    "Cut parts out of a video in the workspace: a few seconds of a long render for a slide, each scene of a recording as its own file, several parts joined into one. The cut is exact to the frame, and picture and sound stay together. Nothing else needs to be installed. "
+    "Cut parts out of a video in the workspace, or make one from a folder of numbered pictures and its .wav: a few seconds of a long render for a slide, each scene of a recording as its own file, several parts joined into one. The cut is exact to the frame, and picture and sound stay together. Nothing else needs to be installed. "
       + "Give `video` with `from` and `to` for one part, or `segments` for several. Segments are joined in order, or saved separately when `path` has {name} in it (\"clips/{name}.mp4\"). A segment can name another `video`, so clips from different files can be put together. "
       + "The ending of `path` says what is written: .mp4 (plays everywhere, PowerPoint included), .webm (smaller, for the web), .png or .jpg for the picture at `from`, .wav for the sound. "
       + "You get back the first and last picture of each clip: check that it does not begin or end in the middle of something. To find the times first, look at the video with ui_preview_render (type \"video\"), whose `at` shows any moments you name. "
       + "For a scene you made in code, ui_preview_export with `from`, `to` or `shot` draws just that part from the source, which is sharper than cutting a file. A deck needs no file at all: its video block takes `from` and `to` itself.",
     {
-      video: str("The video: a workspace path, or \"library/<name>\"."),
+      video: str("The video: a workspace path (of a file, or a folder of numbered pictures), or \"library/<name>\"."),
       from: str("Where to begin: seconds (\"12.5\"), a clock time (\"1:23.5\"), or how far through (\"40%\"). Defaults to the start."),
       to: str("Where to end, written the same way. Defaults to the end."),
       segments: arr(obj("", {
@@ -2692,6 +2724,7 @@ export const ALL_TOOLS: ToolDefinition[] = [
   ...TRANSCRIPT_TOOLS,
   ...TRANSCRIPT_DOCUMENT_TOOLS,
   ...DIAGRAM_TOOLS,
+  ...FRESH_LOOK_TOOLS,
   ...AGENT_MEMORY_TOOLS,
   ...SKILL_TOOLS,
   ...RESULT_PAGING_TOOLS,

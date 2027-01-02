@@ -19,6 +19,7 @@
 import { extractImports } from "./import-scan.js";
 import { codeForImports } from "./source-mask.js";
 import { extractDocLinks } from "./doc-links.js";
+import { GODOT_LANGS, parseGodotNames, type GodotNames } from "./godot.js";
 import { langOf, normalizeGraphPath } from "./graph-model.js";
 import { parseCSharpDeclarations, referencedTypeNames } from "./csharp-index.js";
 import { parsePhpDeclarations, phpReferencedTypeNames } from "./php-index.js";
@@ -39,7 +40,7 @@ import { dirOf } from "./graph-model.js";
 /** Bump when extraction changes shape or semantics; a mismatch discards the
     whole facts cache (it is derived, so that only costs one cold scan).
     v2: shell scripts record the relative file paths they name (`path-up:`). */
-export const FILE_FACTS_VERSION = 3;
+export const FILE_FACTS_VERSION = 4;
 
 export interface FileFacts {
   /** mtime (ms) and size at extraction — the cache key. */
@@ -54,6 +55,8 @@ export interface FileFacts {
   php?: { namespaces: string[]; types: string[] };
   /** C#/PHP PascalCase tokens, filtered to workspace-declared type names. */
   refs?: string[];
+  /** Names a Godot file gives (godot.ts). */
+  godot?: GodotNames;
   /** Python module-level def/class names. */
   py?: string[];
   /** Python package re-exports (only for __init__.py). */
@@ -111,6 +114,9 @@ export function extractFileFacts(relPath: string, content: string, mtimeMs: numb
     const decl = parsePhpDeclarations(content);
     if (decl.namespaces.length || decl.types.length) facts.php = decl;
     facts.rawRefs = phpReferencedTypeNames(content);
+  } else if (GODOT_LANGS.has(lang)) {
+    const names = parseGodotNames(lang, content);
+    if (names) facts.godot = names;
   } else if (lang === "py") {
     const names = extractPythonTopLevelNames(content);
     if (names.length > 0) facts.py = names;

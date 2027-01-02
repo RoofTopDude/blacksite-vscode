@@ -128,6 +128,82 @@ describe("ChatGPT live conversation thread", () => {
     expect(s.respond).toHaveBeenCalledWith(5, { contentItems: [{ type: "inputText", text: "{\"ok\":false,\"error\":\"nope\"}" }, { type: "inputImage", imageUrl: "data:image/png;base64,AAAA" }], success: false });
   });
 
+  describe("pictures returned to a model that calls tools from code", () => {
+    const shot = (from: string | undefined, data: string): ContentBlock => ({ type: "image", source: { type: "base64", media_type: "image/png", data }, ...(from ? { toolUseId: from } : {}) });
+    const two: AgentMessage[] = [ask("look"), { role: "assistant", content: [call("exec-1", "a.png"), call("exec-2", "b.png")] }, { role: "user", content: [
+      { type: "tool_result", tool_use_id: "exec-1", content: "{\"ok\":true,\"n\":1}" }, { type: "tool_result", tool_use_id: "exec-2", content: "{\"ok\":true,\"n\":2}" }, shot("exec-1", "AAAA"), shot("exec-2", "BBBB"),
+    ] }];
+    const bothCalls: Step = () => {};
+    const open = (s: ReturnType<typeof server>, ids: [string, string]): Step => (t) => { s.toolCall(t, ids[0], "read_file", { path: "a.png" }, 1); s.toolCall(t, ids[1], "read_file", { path: "b.png" }, 2); };
+    const line = (text: string) => ({ type: "text", text, text_elements: [] });
+
+    it("sends each one after the results, labelled, and never inside a result", async () => {
+      const s = server();
+      s.steps(open(s, ["exec-1", "exec-2"]), (t) => s.finish(t, "ok"));
+      await collect(s.service.stream(request(two.slice(0, 1))));
+      await collect(s.service.stream(request(two)));
+      expect(s.respond.mock.calls).toEqual([
+        [1, { contentItems: [{ type: "inputText", text: "{\"ok\":true,\"n\":1}" }], success: true }],
+        [2, { contentItems: [{ type: "inputText", text: "{\"ok\":true,\"n\":2}" }], success: true }],
+      ]);
+      expect(s.calls("turn/steer")).toEqual([{ threadId: "t1", expectedTurnId: "turn1", input: [
+        line("Picture returned by blacksite_read_file (a.png):"), { type: "image", url: "data:image/png;base64,AAAA" },
+        line("Picture returned by blacksite_read_file (b.png):"), { type: "image", url: "data:image/png;base64,BBBB" },
+      ] }]);
+      const steerOrder = s.request.mock.invocationCallOrder[s.request.mock.calls.findIndex(([method]) => method === "turn/steer")]!;
+      expect(Math.max(...s.respond.mock.invocationCallOrder)).toBeLessThan(steerOrder);
+    });
+
+    it("sends a message from the user in the same step, after the pictures", async () => {
+      const s = server();
+      s.steps(open(s, ["exec-1", "exec-2"]), (t) => s.finish(t, "ok"));
+      await collect(s.service.stream(request(two.slice(0, 1))));
+      const last = two[2]!.content as ContentBlock[];
+      await collect(s.service.stream(request([...two.slice(0, 2), { role: "user", content: [...last.slice(0, 3), { type: "text", text: "the left one" }] }])));
+      expect(s.calls("turn/steer")).toHaveLength(1);
+      expect(s.calls("turn/steer")[0]!.input).toEqual([line("Picture returned by blacksite_read_file (a.png):"), { type: "image", url: "data:image/png;base64,AAAA" }, line("the left one")]);
+    });
+
+    it("keeps each picture with its own call when the model calls tools directly", async () => {
+      const s = server();
+      s.steps(open(s, ["c1", "c2"]), (t) => s.finish(t, "ok"));
+      await collect(s.service.stream(request(two.slice(0, 1))));
+      await collect(s.service.stream(request([two[0]!, { role: "assistant", content: [call("c1", "a.png"), call("c2", "b.png")] }, { role: "user", content: [
+        { type: "tool_result", tool_use_id: "c1", content: "{}" }, { type: "tool_result", tool_use_id: "c2", content: "{}" }, shot("c1", "AAAA"), shot("c2", "BBBB"),
+      ] }])));
+      expect(s.calls("turn/steer")).toHaveLength(0);
+      expect(s.respond.mock.calls.map(([, sent]) => (sent as { contentItems: unknown[] }).contentItems[1])).toEqual([
+        { type: "inputImage", imageUrl: "data:image/png;base64,AAAA" }, { type: "inputImage", imageUrl: "data:image/png;base64,BBBB" },
+      ]);
+    });
+
+    it("recovers with the pictures on a fresh thread when they are refused, and stops sending them that way", async () => {
+      const s = server();
+      s.steps(open(s, ["exec-1", "exec-2"]), bothCalls, (t) => s.finish(t, "recovered"));
+      const answer = s.request.getMockImplementation()!;
+      s.request.mockImplementation(async (method, params) => { if (method === "turn/steer") throw new Error("image input is not supported"); return answer(method, params); });
+      await collect(s.service.stream(request(two.slice(0, 1))));
+      expect((await collect(s.service.stream(request(two)))).at(-1)).toEqual({ type: "stop_reason", reason: "end_turn" });
+      expect(JSON.stringify(s.calls("thread/inject_items").at(-1))).toMatch(/AAAA.*BBBB/);
+
+      s.steps(open(s, ["exec-1", "exec-2"]), (t) => s.finish(t, "ok"));
+      await collect(s.service.stream(request(two.slice(0, 1), { conversationId: "chat-2" })));
+      await collect(s.service.stream(request(two, { conversationId: "chat-2" })));
+      expect(s.calls("turn/steer")).toHaveLength(1);
+      expect(JSON.stringify(s.respond.mock.calls.at(-2))).toContain("AAAA");
+      expect(JSON.stringify(s.respond.mock.calls.at(-1))).toContain("BBBB");
+    });
+
+    it("tells only a model that calls tools from code how results arrive", async () => {
+      for (const [model, told] of [["gpt-6.1-terra", true], ["gpt-5.5", false]] as const) {
+        const s = server();
+        s.steps((t) => s.finish(t, "ok"));
+        await collect(s.service.stream(request([ask("go")], { model })));
+        expect(String(s.calls("thread/start")[0]!.developerInstructions).includes("JSON.parse(r)")).toBe(told);
+      }
+    });
+  });
+
   it("collects tool calls that arrive together into one round", async () => {
     const s = server();
     s.steps((t) => { s.toolCall(t, "c1", "read_file", { path: "a" }, 1); s.toolCall(t, "c2", "read_file", { path: "b" }, 2); }, (t) => s.finish(t, "ok"));
@@ -185,7 +261,7 @@ describe("ChatGPT live conversation thread", () => {
       const s = server();
       s.steps((t) => { s.emit("item/completed", { threadId: t, item: { type: "contextCompaction", id: "x" } }); s.finish(t, "a0"); }, (t) => s.finish(t, "a1"));
       const same = whole([rules, git(1)]);
-      await collect(s.service.stream(request(chat(0), same)));
+      expect(await collect(s.service.stream(request(chat(0), same)))).toContainEqual({ type: "notice", level: "info", message: expect.stringContaining("summarised the earlier part") });
       await collect(s.service.stream(request(chat(1), same)));
       expect(s.calls("thread/start")).toHaveLength(1);
       expect(turnText(s, 1)[1]).toBe(same.contextTail);

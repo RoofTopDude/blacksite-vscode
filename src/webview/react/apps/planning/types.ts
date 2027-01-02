@@ -61,6 +61,9 @@ export interface Phase {
   risks?: string;
   dependsOn?: string[];
   acceptanceCriteria?: string[];
+  /** Questions only the user can answer about the finished work. */
+  userChecks?: string[];
+  criteriaResults?: Array<{ criterion: string; met: boolean; evidence: string; by: "agent" | "user" }>;
   complexity?: string;
   files?: string[];
   blocks?: Block[];

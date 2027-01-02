@@ -21,6 +21,8 @@ const MAX_SCAN_CHARS = 512_000;
    FQCN), so no match is ever split across a window boundary. */
 const WINDOW_OVERLAP = 16_000;
 
+import { collectGodotReferences, GODOT_LANGS } from "./godot.js";
+
 const TS_JS_LANGS = new Set(["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"]);
 const STYLE_LANGS = new Set(["css", "scss", "less"]);
 const C_LANGS = new Set(["c", "h", "cpp", "hpp", "cc", "cxx", "hxx", "hh"]);
@@ -290,6 +292,8 @@ function collectSpecs(lang: string, name: string, body: string, specs: Set<strin
     collect(PHP_NAMESPACE_DECL_RE, body, specs, (name) => [`php-ns:${name}`]);
     collect(PHP_USE_RE, body, specs, (name) => [`php-type:${name}`]);
     collectPhpGroupUse(body, specs);
+  } else if (GODOT_LANGS.has(lang)) {
+    collectGodotReferences(lang, body, specs);
   } else if (lang === "html" || lang === "htm") {
     collect(HTML_ASSET_RE, body, specs, htmlAsset);
   } else if (lang === "toml") {

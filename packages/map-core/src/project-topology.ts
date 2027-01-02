@@ -7,7 +7,7 @@ export interface TopologySourceFile {
 }
 
 /** "declared": the user or an agent said this folder is a project, and no manifest does. */
-export type ProjectKind = "dotnet" | "npm" | "maven" | "gradle" | "go" | "rust" | "python" | "bazel" | "declared";
+export type ProjectKind = "dotnet" | "npm" | "maven" | "gradle" | "go" | "rust" | "python" | "bazel" | "godot" | "declared";
 export type ProjectReferenceKind = "project" | "package" | "module" | "build";
 
 export interface ProjectNode {
@@ -648,6 +648,15 @@ function addGoTopology(
   }
 }
 
+function addGodotTopology(manifests: ReadonlyMap<string, string>, projects: Map<string, MutableProjectNode>): void {
+  for (const [file, content] of manifests) {
+    if (fileName(file) !== "project.godot") continue;
+    const root = normalizeDir(file);
+    const named = /^config\/name="((?:[^"\\\n]|\\.)+)"/m.exec(content)?.[1]?.replace(/\\(.)/g, "$1");
+    mergeProject(projects, { id: root, root, name: named ?? (root === "." ? "godot" : fileName(root)), kind: "godot", manifestFiles: [file] });
+  }
+}
+
 /** Parse a top-level YAML string list (block `- item` form or inline
     `[a, b]` flow form) under `key`. Enough for pnpm-workspace.yaml `packages:`;
     not a general YAML parser. */
@@ -876,7 +885,7 @@ export function buildProjectTopology(files: readonly TopologySourceFile[]): Proj
   addCargoTopology(manifests, projects, references, seenReferences);
   addPythonTopology(manifests, projects);
   addBazelTopology(manifests, projects);
-
+  addGodotTopology(manifests, projects);
   return {
     projects: [...projects.values()].sort((a, b) => a.root.localeCompare(b.root)).map((project) => ({
       ...project,

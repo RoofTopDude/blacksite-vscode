@@ -89,6 +89,12 @@ export function buildExcludeGlob(policy: ExclusionPolicy): string;
 export function buildGoDirIndex(files: Iterable<string>): Map<string, string[]>;
 
 // @public (undocumented)
+export function buildGodotIndex(entries: Iterable<{
+    path: string;
+    names: GodotNames;
+}>, files: ReadonlySet<string>): GodotIndex;
+
+// @public (undocumented)
 export function buildHierarchy(input: HierarchyInput): WorkspaceHierarchy;
 
 // @public (undocumented)
@@ -235,6 +241,9 @@ export function collectFacts(files: readonly string[], io: JobIO): Promise<{
     reused: number;
     read: number;
 }>;
+
+// @public (undocumented)
+export function collectGodotReferences(lang: string, content: string, out: Set<string>): void;
 
 // @public
 export function computeLayout(nodes: readonly GraphNode[], edges: readonly GraphEdge[], opts: LayoutOptions): Map<string, {
@@ -453,7 +462,7 @@ export interface FactsCacheDocument {
 }
 
 // @public
-export const FILE_FACTS_VERSION = 3;
+export const FILE_FACTS_VERSION = 4;
 
 // @public
 export type FileEnumerator = (rootPath: string, excludeGlob: string, maxResults: number) => Promise<string[]>;
@@ -469,6 +478,7 @@ export interface FileFacts {
     docLinks?: string[];
     // (undocumented)
     go?: GoModule;
+    godot?: GodotNames;
     m: number;
     // (undocumented)
     php?: {
@@ -735,6 +745,18 @@ export interface GitPort {
 
 // @public
 export function globToRegExp(pattern: string): RegExp;
+
+// @public
+export const GODOT_LANGS: ReadonlySet<string>;
+
+// @public
+export type GodotIndex = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+// @public
+export type GodotNames = Record<string, string>;
+
+// @public
+export function godotRootOf(fromPath: string, files: ReadonlySet<string>): string;
 
 // @public (undocumented)
 export interface GoModule {
@@ -1019,6 +1041,7 @@ export interface GraphSnapshot {
     renderedTruncated?: boolean;
     seq?: number;
     truncated: boolean;
+    unreadSource?: Readonly<Record<string, number>>;
 }
 
 // @public (undocumented)
@@ -1203,6 +1226,7 @@ export interface ImpactQueryResult {
     // (undocumented)
     layers: MapLayer[];
     linkedDocs?: string[];
+    notOnMap?: string[];
     // (undocumented)
     ok: true;
     // (undocumented)
@@ -2027,6 +2051,7 @@ export interface OverviewResult {
         serviceEdges: number;
         symbolEdges: number;
         truncated: boolean;
+        notRead?: Readonly<Record<string, number>>;
     };
     // (undocumented)
     dependencyFindings?: {
@@ -2093,6 +2118,9 @@ export function parseGitCommits(stdout: string, maxFilesPerCommit?: number): str
 
 // @public
 export function parseGitLog(stdout: string): Map<string, GitFileStat>;
+
+// @public (undocumented)
+export function parseGodotNames(lang: string, content: string): GodotNames | undefined;
 
 // @public
 export function parseGoMod(dir: string, content: string): GoModule | null;
@@ -2272,7 +2300,7 @@ export interface ProjectDetail {
 }
 
 // @public
-export type ProjectKind = "dotnet" | "npm" | "maven" | "gradle" | "go" | "rust" | "python" | "bazel" | "declared";
+export type ProjectKind = "dotnet" | "npm" | "maven" | "gradle" | "go" | "rust" | "python" | "bazel" | "godot" | "declared";
 
 // @public (undocumented)
 export interface ProjectLink {
@@ -2457,7 +2485,7 @@ export type RelationKind = (typeof RELATION_KINDS)[number];
 export function relationsForKind(kindName: string): SymbolRelation[];
 
 // @public (undocumented)
-export const RELATIONSHIP_CACHE_VERSION = 4;
+export const RELATIONSHIP_CACHE_VERSION = 5;
 
 // @public
 export function relationshipContentCandidate(rel: string): boolean;
@@ -2577,6 +2605,7 @@ export interface ResolveContext {
     byBasename?: ReadonlyMap<string, string[]>;
     csharp?: CSharpIndex;
     goDirIndex?: ReadonlyMap<string, string[]>;
+    godot?: GodotIndex;
     goModules?: readonly GoModule[];
     php?: PhpIndex;
     pyReExports?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
@@ -2595,6 +2624,9 @@ export function resolveDocLink(fromPath: string, raw: string, files: ReadonlySet
 
 // @public
 export function resolveExtends(dir: string, extendsValue: string, files: ReadonlySet<string>): string | null;
+
+// @public
+export function resolveGodot(fromPath: string, spec: string, files: ReadonlySet<string>, index?: GodotIndex): string | null;
 
 // @public
 export function resolveGoImport(fromPath: string, importPath: string, files: ReadonlySet<string>, modules: readonly GoModule[], dirIndex?: ReadonlyMap<string, string[]>): string[];
@@ -2965,6 +2997,9 @@ export interface UndirectedEdge {
     // (undocumented)
     to: string;
 }
+
+// @public
+export function unreadSourceKind(relPath: string): string | undefined;
 
 // @public
 export function urlHost(url: string): string | undefined;

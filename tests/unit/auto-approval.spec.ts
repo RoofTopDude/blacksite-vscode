@@ -2,6 +2,7 @@
    escalates to the user — never a silent denial, never a standing grant — and a fixed set of
    operations (destructive, external services, sequences, protected paths) always asks. */
 
+import * as nodePath from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { AgentSession, type AgentEvent, type ApprovalBatchCandidate, type ApprovalReviewRequest, type ApprovalReviewVerdict } from "../../src/agent-session.js";
 import type { ToolUseBlock } from "@blacksite-agent/llm";
@@ -29,6 +30,24 @@ describe("protected paths", () => {
     for (const path of ["src/index.ts", ".github/CODEOWNERS", "docs/env.md", "package.json", "environment.ts", "keys.ts"]) {
       expect(isProtectedPath(path), path).toBe(false);
     }
+  });
+
+  it("leaves the agent's scratch folder open, and nothing reached through it", () => {
+    for (const path of [".blacksite/scratch", ".blacksite/scratch/", ".blacksite/scratch/replay.gd", ".\\.blacksite\\scratch\\a\\b.py", "src/../.blacksite/scratch/x.js"]) {
+      expect(isProtectedPath(path), path).toBe(false);
+    }
+    for (const path of [".blacksite/scratch/../settings.json", ".blacksite/scratch/../../.git/hooks/pre-commit", ".Blacksite/Scratch/x.js", ".blacksite/scratchy/x.js",
+      ".blacksite/scratch/.env", ".blacksite/scratch/repo/id_rsa", ".blacksite/scratch/.git/hooks/post-checkout", "src/../.vscode/tasks.json", "./././.git/config"]) {
+      expect(isProtectedPath(path), path).toBe(true);
+    }
+  });
+
+  it("judges an absolute path by where it is in the workspace", () => {
+    const root = process.platform === "win32" ? "C:\\work\\app" : "/work/app";
+    const write = (relative: string) => triageAutoApproval({ category: "edit", tier: "write", toolName: "file_write", input: { path: nodePath.join(root, relative) } }, root).action;
+    expect(write(".git/hooks/pre-commit")).toBe("escalate");
+    expect(write(".blacksite/scratch/a.js")).toBe("allow");
+    expect(write("src/a.ts")).toBe("allow");
   });
 
   it("reads the targets of runtime file tools", () => {

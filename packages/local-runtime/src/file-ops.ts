@@ -97,10 +97,12 @@ export interface ExclusionOptions {
   extraExcludes?: string[];
 }
 
-function isExcludedDir(name: string, options: ExclusionOptions): boolean {
+function isExcludedDir(name: string, parent: string, options: ExclusionOptions): boolean {
   if (options.extraExcludes?.includes(name)) return true;
   if (options.includeExcluded) return false;
-  return EXCLUDED_DIRS.has(name);
+  // The agent's own execution logs hold its earlier searches, so a search would find itself. One
+  // that starts inside the folder still reads it.
+  return EXCLUDED_DIRS.has(name) || (name === "logs" && path.basename(parent) === ".blacksite");
 }
 
 /** True when any skip counter is non-zero — field-agnostic so a new skip category can never
@@ -680,7 +682,7 @@ export function glob(
       const childPath = path.join(dir, entry.name);
       const relPath = path.relative(resolved, childPath).replace(/\\/g, "/");
       if (entry.isDirectory()) {
-        if (isExcludedDir(entry.name, exclusions)) { skipped.excludedDirs++; continue; }
+        if (isExcludedDir(entry.name, dir, exclusions)) { skipped.excludedDirs++; continue; }
         if (regex.test(relPath)) hits.push({ relPath: relPath + "/", mtimeMs: mtimeOf(childPath) });
         walk(childPath, depth + 1);
       } else if (entry.isFile() && regex.test(relPath)) {
@@ -901,7 +903,7 @@ export function searchFiles(
     for (const entry of entries) {
       if (budgetSpent() >= limit) return;
       if (entry.isDirectory()) {
-        if (isExcludedDir(entry.name, options)) { skipped.excludedDirs++; continue; }
+        if (isExcludedDir(entry.name, dir, options)) { skipped.excludedDirs++; continue; }
         walk(path.join(dir, entry.name), depth + 1);
       } else if (entry.isFile()) {
         const filePath = path.join(dir, entry.name);

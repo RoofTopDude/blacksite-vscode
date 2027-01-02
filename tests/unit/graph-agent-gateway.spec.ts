@@ -285,6 +285,14 @@ describe("GraphAgentGateway.dispatch — impact", () => {
     expect(result.ok).toBe(true);
     expect(result.unresolved).toEqual(["../outside.ts"]);
   });
+
+  it("does not present a file it never read as one nothing depends on", async () => {
+    const alone = await deep().dispatch("impact", { path: "game/player.xyz" }, { sessionId: "s" });
+    expect(alone.ok).toBe(false);
+    expect(String(alone.error)).toContain("Not on the map");
+    const mixed = await deep().dispatch("impact", { paths: ["src/c.ts", "game/player.xyz"] }, { sessionId: "s" });
+    expect(mixed).toMatchObject({ ok: true, notOnMap: ["game/player.xyz"] });
+  });
 });
 
 describe("GraphAgentGateway.dispatch — routes", () => {

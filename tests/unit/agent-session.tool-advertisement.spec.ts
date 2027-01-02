@@ -59,6 +59,7 @@ function fullyWiredOverrides(): Partial<Opts> {
     transcriptProvider: stub(),
     transcriptDocumentProvider: stub(),
     diagramProvider: stub(),
+    freshLookProvider: { enabled: () => true } as unknown as Opts["freshLookProvider"],
     referenceProvider: stub(),
     skillProvider: stub(),
     dataProvider: stub(),

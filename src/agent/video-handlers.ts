@@ -6,7 +6,7 @@ import { isPhysicallyWithinWorkspace } from "@blacksite/local-runtime";
 import { Library } from "../library/library.js";
 import { readAssets } from "../shared/questions.js";
 import { clipVideo, CLIP_FORMATS, clipFormat, EACH_PART, MAX_PARTS, type ClipPartRequest, type ClipTime } from "../video/clip-video.js";
-import { VIDEO_TYPES } from "../video/video-files.js";
+import { isVideo } from "../video/video-files.js";
 import type { AgentEvent } from "./contracts.js";
 import { browserFor, fail, mayWrite, NO_BROWSER, number, record, target, text } from "./handler-parts.js";
 import type { Payload, ToolCall, ToolHost } from "./tool-host.js";
@@ -26,8 +26,8 @@ function findVideo(workspaceRoot: string, named: string): { file: string } | { e
   const full = path.resolve(workspaceRoot, readAssets(file)[0]?.path ?? file);
   if (!isPhysicallyWithinWorkspace(workspaceRoot, full)) return { error: `"${named}" is outside the workspace.` };
   if (!fs.existsSync(full)) return { error: `"${named}" does not exist in the workspace.` };
-  if (!VIDEO_TYPES[path.extname(full).toLowerCase()]) return { error: `"${named}" is not a video this can read (${Object.keys(VIDEO_TYPES).join(", ")}).` };
-  return { file: full };
+  const readable = isVideo(full);
+  return readable === true ? { file: full } : readable;
 }
 
 export async function* videoClip(host: ToolHost, call: ToolCall): AsyncGenerator<AgentEvent, unknown> {

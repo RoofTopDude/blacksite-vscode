@@ -574,7 +574,7 @@ export function toResponsesTools(
  * compatible paths do not round-trip foreign thinking" behavior, narrowed to recognize this
  * path's own reasoning items as the one exception worth replaying.
  */
-export function toResponsesInputItems(messages: AgentMessage[], options: { codexNative?: boolean } = {}): Array<Record<string, unknown>> {
+export function toResponsesInputItems(messages: AgentMessage[], options: { codexNative?: boolean; mediaLabel?: (block: ImageBlock | AudioBlock) => string | undefined } = {}): Array<Record<string, unknown>> {
   const items: Array<Record<string, unknown>> = [];
   // Same defense-in-depth as toOpenAIMessages: never emit a function_call_output whose call_id
   // wasn't actually emitted by a function_call item in this same converted array, and never
@@ -600,13 +600,15 @@ export function toResponsesInputItems(messages: AgentMessage[], options: { codex
         items.push({ type: "function_call_output", call_id: tr.tool_use_id, output: tr.content });
       }
       if (imageBlocks.length || clips.length) {
-        const content: Array<Record<string, unknown>> = imageBlocks.map((ib) => ({
-          type: "input_image",
-          image_url: `data:${ib.source.media_type};base64,${ib.source.data}`,
-          detail: "auto",
-        }));
+        const content: Array<Record<string, unknown>> = [];
+        for (const ib of imageBlocks) {
+          const label = options.mediaLabel?.(ib);
+          if (label) content.push({ type: "input_text", text: label });
+          content.push({ type: "input_image", image_url: `data:${ib.source.media_type};base64,${ib.source.data}`, detail: "auto" });
+        }
         for (const clip of clips) {
-          if (clip.name) content.push({ type: "input_text", text: `${clip.name}:` });
+          const label = options.mediaLabel?.(clip) ?? (clip.name ? `${clip.name}:` : undefined);
+          if (label) content.push({ type: "input_text", text: label });
           content.push({ type: "input_audio", audio_url: `data:${clip.source.media_type};base64,${clip.source.data}` });
         }
         if (textBlocks.length) content.push({ type: "input_text", text: textBlocks.map((t) => t.text).join("\n") });

@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "2ab133585982cf3e",
+    "bodySha256": "6997244b021ba731",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -87,7 +87,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8b07dc1df767b7d5"
+        "sha256": "6100c4156a410797"
       },
       "tool_choice": "auto",
       "stream": true,
@@ -110,7 +110,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "b6c2202b3075875f",
+    "bodySha256": "8a85a64836de90fb",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -219,7 +219,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "8b07dc1df767b7d5"
+        "sha256": "6100c4156a410797"
       },
       "tool_choice": "auto",
       "stream": true,

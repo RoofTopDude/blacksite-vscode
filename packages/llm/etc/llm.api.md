@@ -107,6 +107,7 @@ export interface AudioBlock {
         media_type: string;
         data: string;
     };
+    toolUseId?: string;
     // (undocumented)
     type: "audio";
 }
@@ -924,6 +925,7 @@ export interface ImageBlock {
         media_type: string;
         data: string;
     };
+    toolUseId?: string;
     // (undocumented)
     type: "image";
 }
@@ -2225,6 +2227,7 @@ export function toOpenRouterReasoningEffort(effort: OpenAIReasoningEffort, liste
 // @public
 export function toResponsesInputItems(messages: AgentMessage[], options?: {
     codexNative?: boolean;
+    mediaLabel?: (block: ImageBlock | AudioBlock) => string | undefined;
 }): Array<Record<string, unknown>>;
 
 // @public
@@ -2301,6 +2304,7 @@ export interface VideoBlock {
         media_type: string;
         data: string;
     };
+    toolUseId?: string;
     // (undocumented)
     type: "video";
 }

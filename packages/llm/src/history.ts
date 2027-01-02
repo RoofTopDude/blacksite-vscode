@@ -379,10 +379,11 @@ export function stripUnsignedThinking(messages: AgentMessage[]): AgentMessage[] 
  * provider-native block is dropped, because a `server_tool_use` the API cannot account for is a
  * 400. Codex blocks (a conversation that switched providers) are always dropped. A turn left
  * with nothing gets the empty-turn placeholder so alternation survives. Citations point into the
- * search results, so they go wherever the results go. OpenAI's `phase` means nothing here.
+ * search results, so they go wherever the results go. OpenAI's `phase` and the call a picture came
+ * from mean nothing here, and a field the API does not know is a 400.
  */
 export function resolveAnthropicNativeBlocks(messages: AgentMessage[], expand: boolean): AgentMessage[] {
-  const affected = (block: ContentBlock): boolean => block.type === "provider_native" || (block.type === "text" && (!!block.phase || (!!block.citations && !expand)));
+  const affected = (block: ContentBlock): boolean => block.type === "provider_native" || (block.type === "image" && !!block.toolUseId) || (block.type === "text" && (!!block.phase || (!!block.citations && !expand)));
   if (!messages.some((m) => Array.isArray(m.content) && (m.content as ContentBlock[]).some(affected))) return messages;
   return messages.map((msg) => {
     if (typeof msg.content === "string") return msg;
@@ -391,6 +392,7 @@ export function resolveAnthropicNativeBlocks(messages: AgentMessage[], expand: b
     const out: ContentBlock[] = [];
     for (const block of blocks) {
       if (block.type === "text" && affected(block)) out.push({ type: "text", text: block.text, ...(block.citations && expand ? { citations: block.citations } : {}) });
+      else if (block.type === "image" && affected(block)) out.push({ type: "image", source: block.source });
       else if (block.type !== "provider_native") out.push(block);
       else if (expand && block.provider === "anthropic") out.push(structuredClone(block.block) as unknown as ContentBlock);
     }

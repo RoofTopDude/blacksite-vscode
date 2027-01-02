@@ -3,6 +3,7 @@
  * `toolHandlerFor` finds the handler for a call; agent-session.ts does everything common to all of
  * them (validation, hooks, limits, the transcript). A handler returns the result the model reads, or
  * is a generator when it has to ask or report on the way. */
+import { freshLook } from "./fresh-look.js";
 import { isGateDeferred } from "../gate-deferral.js";
 import { commandApprovalScope, type ApprovalScope } from "../approval-scope.js";
 import { validateBrowserActionUrls } from "../chromium-runner.js";
@@ -145,6 +146,7 @@ async function* questionCard(host: ToolHost, { tc, payload }: ToolCall): AsyncGe
   yield host.setPendingGate({ kind: "question", toolCallId: tc.id, questions });
   host.saveCheckpoint();
   yield { type: "question_card_pending", toolCallId: tc.id, questions };
+  host.opts.planningProvider?.noteQuestions?.(questions.map(({ question }) => ({ question })));
   try {
     const reply = await ask(tc.id, questions);
     const given = Array.isArray(reply) ? { answers: reply } : reply;
@@ -153,6 +155,7 @@ async function* questionCard(host: ToolHost, { tc, payload }: ToolCall): AsyncGe
       type: "question_card_result", toolCallId: tc.id, answers,
       described: questions.map((question, index) => describeAnswer(question, answers[index]!)),
     };
+    host.opts.planningProvider?.noteQuestions?.(questions.map((question, index) => ({ question: question.question, answer: describeAnswer(question, answers[index]!) })));
     // From what the agent wrote: the built copies hold finished bundles, not the source to keep.
     const kept = keepVisualChoices(host, readQuestions(payload), answers, pictures);
     const framed = answers.some((answer) => answer.directions) ? await drawWhatWasSet(host, readQuestions(payload), answers) : {};
@@ -328,6 +331,7 @@ const OPERATIONS: Readonly<Record<string, ToolHandler>> = {
   "ui.preview_export": exportUiPreview,
   "ui.show": showUi,
   "video.clip": videoClip,
+  "ui.fresh_look": freshLook,
   "library.find": libraryFind,
   "library.save": librarySave,
   "editor.apply_edit": applyEdit,

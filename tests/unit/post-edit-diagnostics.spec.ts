@@ -15,6 +15,7 @@ type MockWorkspace = typeof vscode.workspace & {
 };
 type MockLanguages = typeof vscode.languages & {
   __fireDiagnostics(uris: vscode.Uri[]): void;
+  __setDiagnostics(uri: vscode.Uri, values: unknown[]): void;
   __clearDiagnostics(): void;
 };
 
@@ -74,6 +75,28 @@ describe("diagnostic freshness", () => {
     const result = await snapshot([uri]);
 
     expect(result.status).toBe("no_checker");
+  });
+
+  it("does not take an empty publish as proof that an unusual kind of file is checked", async () => {
+    tracker = startDiagnosticPublishTracker();
+    const script = open("player.gd", 1);
+    languages.__fireDiagnostics([script]);
+    expect((await snapshot([script])).status).toBe("no_checker");
+    // A reported problem is proof, and from then on a clean file of that kind counts as checked.
+    const other = open("enemy.gd", 1);
+    languages.__setDiagnostics(other, [{ severity: 0, message: "bad", range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }]);
+    languages.__fireDiagnostics([other]);
+    languages.__fireDiagnostics([script]);
+    expect((await snapshot([script])).status).toBe("ready");
+  });
+
+  it("stops waiting for a kind of file after two waits in silence, but never for one with a language server", async () => {
+    tracker = startDiagnosticPublishTracker();
+    const waits = async (name: string) => { const uri = open(name, 1); const out: number[] = []; for (let i = 0; i < 3; i++) out.push((await snapshot([uri])).freshness.waitedMs); return out; };
+    const quiet = await waits("scene.tscn");
+    expect(quiet.slice(0, 2).every((ms) => ms > 20)).toBe(true);
+    expect(quiet[2]).toBe(0);
+    expect((await waits("app.py"))[2]).toBeGreaterThan(20);
   });
 
   it("does not call a code file uncheckable while no server has reported for its language", async () => {

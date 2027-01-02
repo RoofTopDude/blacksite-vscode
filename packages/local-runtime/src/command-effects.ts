@@ -17,7 +17,7 @@
 import fs from "fs";
 import path from "path";
 import { hasExecutablePath, normalizeCommandName } from "./command-name.js";
-import { isProtectedPath, isWithinWorkspace } from "./path-policy.js";
+import { isProtectedPath, isWithinWorkspace, SCRATCH_FOLDER } from "./path-policy.js";
 import { parseShellLine, type ShellDialect } from "./shell-line.js";
 import type { OperationTier } from "./types.js";
 
@@ -159,7 +159,7 @@ const PRIVILEGED = words("sudo doas su runas gsudo");
 
 /** Directories builds and tools make again. Deleted freely only where .gitignore names them too. */
 const GENERATED_DIRS = words("node_modules dist out build coverage .next .nuxt .output .turbo .cache target __pycache__ .pytest_cache .mypy_cache .ruff_cache .parcel-cache .svelte-kit .vite storybook-static playwright-report test-results .nyc_output tmp temp logs");
-const SCRATCH = ".blacksite/scratch";
+const SCRATCH = SCRATCH_FOLDER;
 
 const DATABASE_CLIENTS = words("psql mysql mariadb sqlite3 mongosh mongo redis-cli sqlcmd duckdb clickhouse-client cockroach");
 const DATA_LOSS = /\b(?:drop|truncate)\s+(?:table|database|schema|index|collection|user|role)\b|\bdelete\s+from\b|\bdropdatabase\b|\bdeletemany\b|\bflush(?:all|db)\b/i;
@@ -258,7 +258,7 @@ function judge(base: string, args: string[], ctx: Context): Verdict {
   if (base === "env" || base === "printenv") return read();
   if (LOCAL_FILE.has(base)) {
     if (onlyInspects(base, args)) return read();
-    const guarded = args.find((arg) => !isFlag(arg) && isGuarded(relativeTo(ctx, arg)));
+    const guarded = args.find((arg) => !isFlag(arg) && isProtectedPath(relativeTo(ctx, arg)));
     if (guarded) return review({ effect: `writes ${guarded}, which can change what runs later`, noRule: true });
     return { level: "local", tier: "write" };
   }
@@ -318,11 +318,6 @@ function onlyInspects(base: string, args: readonly string[]): boolean {
   }
 }
 
-/** A protected path, other than the agent's own scratch folder. */
-function isGuarded(relative: string): boolean {
-  const normalized = relative.replace(/\\/g, "/");
-  return isProtectedPath(normalized) && normalized !== SCRATCH && !normalized.startsWith(`${SCRATCH}/`);
-}
 
 /** A build or test tool, unless an option points its configuration outside the project. */
 function checkTool(args: readonly string[]): Verdict {
@@ -423,7 +418,7 @@ function assessLine(text: string, dialect: ShellDialect, shell: string, args: st
     if (Object.keys(command.env).some((name) => LOADER_VARIABLES.test(name))) least("changes which code the program loads", true);
     for (const target of command.writes) {
       const relative = relativeTo(local, target).replace(/\\/g, "/");
-      if (isGuarded(relative)) least(`writes ${relative}, which can change what runs later`, true);
+      if (isProtectedPath(relative)) least(`writes ${relative}, which can change what runs later`, true);
       else if (path.isAbsolute(relative) || relative.startsWith("..") || !(/\.(?:log|out|tmp)$/i.test(relative) || relative.startsWith(`${SCRATCH}/`))) least(`writes ${relative}`);
     }
     // Paths the shell opens itself still count as places the command reaches.

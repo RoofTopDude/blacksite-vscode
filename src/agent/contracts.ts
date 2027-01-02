@@ -4,6 +4,8 @@
  * this language without pulling in the session.
  */
 
+import type { FreshLookProvider } from "./fresh-look.js";
+import type { RunningProcess } from "./background-jobs.js";
 import type * as vscode from "vscode";
 import type { AgentSession } from "../agent-session.js";
 import type { ProgressThresholds } from "../orchestration/progress-monitor.js";
@@ -40,6 +42,7 @@ import type { WorkContract } from "../orchestration/work-contract.js";
 import type { McpTypedTool } from "../mcp-tool-catalog.js";
 import type { ProviderTurnSession } from "../agent-loop-contract.js";
 import type { ExternalAgent } from "../external-agent/external-agent.js";
+import type { CommandRun } from "../project-commands.js";
 
 // ── Provider config ────────────────────────────────────────────────────────────
 
@@ -571,6 +574,8 @@ export interface AgentSessionOptions {
   mediaSupport?: () => MediaSupport;
   /** Describes an image via a secondary model, for reference_zoom_image when supportsVision is false. */
   visionFallbackProvider?: VisionFallbackProvider;
+  /** Asks a model that took no part what is weakest about something that was made. */
+  freshLookProvider?: FreshLookProvider;
   /** Backs the file_edit tool with a diff-preview-and-apply flow in the editor. */
   editProvider?: EditProvider;
   /**
@@ -695,6 +700,10 @@ export interface AgentSessionOptions {
   autonomousApprovalPolicy?: "interactive" | "deny" | "allow";
   /** When set, enables model-based compression of older history once the context fills up. */
   compressionProvider?: CompressionProvider;
+  /** Every long-running process in this window, whichever chat started it. */
+  runningProcesses?: () => RunningProcess[];
+  /** Learns from commands that ran, and is told when one did not do what it was for. */
+  commandMemory?: { record(run: CommandRun): void; correct(command: string, why: string): boolean };
   /** Percentage of contextLength (0–100) that triggers compression. Default: 60. */
   compressionTriggerPct?: number;
   /** Wait for automatic compaction before continuing; defaults to background. */
@@ -746,6 +755,7 @@ export interface SkillToolProvider {
 }
 
 /** Describes an image via a configured secondary model, for models with no vision support. */
+export type { FreshLookProvider };
 export interface VisionFallbackProvider {
   describeImage(mediaType: string, base64Data: string, instruction: string): Promise<string>;
 }

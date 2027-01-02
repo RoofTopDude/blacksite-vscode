@@ -174,13 +174,14 @@ const LANG_NAMES: Record<string, string> = {
   py: "Python", go: "Go", rs: "Rust", java: "Java", cs: "C#",
   cshtml: "Razor", razor: "Blazor / Razor", c: "C", cpp: "C++",
   h: "C headers", hpp: "C++ headers", cc: "C++", cxx: "C++", hxx: "C++ headers", hh: "C++ headers",
-  rb: "Ruby", php: "PHP", vue: "Vue", svelte: "Svelte",
+  rb: "Ruby", php: "PHP", gd: "GDScript", vue: "Vue", svelte: "Svelte",
   ts: "TypeScript", tsx: "TypeScript", js: "JavaScript", jsx: "JavaScript",
   dart: "Dart", kt: "Kotlin", kts: "Kotlin", scala: "Scala", sc: "Scala", lua: "Lua", ex: "Elixir", exs: "Elixir",
 };
 const EXTENSION_NAMES: Record<string, string> = {
   "ms-python.python": "Python",
   "golang.go": "Go",
+  "geequlim.godot-tools": "Godot Tools",
   "rust-lang.rust-analyzer": "rust-analyzer",
   "redhat.java": "Java Language Support",
   "ms-dotnettools.csharp": "C# Dev Kit",

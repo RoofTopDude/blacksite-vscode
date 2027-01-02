@@ -46,6 +46,7 @@ const required = [
   "extension/out/skills/presentations/SKILL.md",
   "extension/out/skills/visuals/SKILL.md",
   "extension/out/skills/scenes-and-sound/SKILL.md",
+  "extension/out/skills/interactive-work/SKILL.md",
   "extension/THIRD-PARTY-NOTICES.md",
   "extension/node_modules/three/build/three.module.js",
   "extension/node_modules/three/build/three.core.js",

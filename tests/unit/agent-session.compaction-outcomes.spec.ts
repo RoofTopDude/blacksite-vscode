@@ -70,6 +70,20 @@ function buildUnsafeToolResultChain(count: number) {
   return messages;
 }
 
+describe("AgentSession — dropping old output when compaction is unavailable", () => {
+  it("goes down far enough in one pass on a plan, where each pass re-sends the whole chat", () => {
+    type Inner = { _shedTargetChars(): number; _pressure: { report(tokens: number): void } };
+    const target = (overrides: Parameters<typeof createSession>[0]) => {
+      const inner = createSession({ contextLength: 100_000, ...overrides }).session as unknown as Inner;
+      inner._pressure.report(85_000);
+      return inner._shedTargetChars();
+    };
+    expect(target({})).toBe(80_000);
+    // 85% full down to 45%: 40,000 tokens.
+    expect(target({ subscriptionStream: (async function* () {}) as never })).toBe(144_000);
+  });
+});
+
 describe("AgentSession — compaction outcome semantics (compressed vs skipped vs failed)", () => {
   it("manualCompact reports a distinct 'skipped' message, and does not resurface a stale failure, when the boundary is unsafe to cut", async () => {
     const compress = vi.fn(async () => JSON.stringify({ objective: "should never be called" }));

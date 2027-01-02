@@ -5,13 +5,38 @@
 // failure rate — the metric behind the reliability goal (1000-iteration runs at
 // <5% tool failure). Use it to measure soak runs and catch regressions:
 //
-//   node scripts/analyze-execution-log.mjs path/to/execution.jsonl [more.jsonl ...]
+//   node scripts/analyze-execution-log.mjs path/to/project/.blacksite/logs
+//   node scripts/analyze-execution-log.mjs path/to/execution.jsonl [more.jsonl.gz ...]
 //   node scripts/analyze-execution-log.mjs --threshold 5 run1.jsonl run2.jsonl
 //
 // Exits non-zero when the overall failure rate exceeds the threshold (default 5%),
 // so it can gate CI / a soak harness.
 
 import fs from "node:fs";
+import path from "node:path";
+import { createInterface } from "node:readline";
+import { createGunzip } from "node:zlib";
+
+/* A folder stands for the logs in it. Names start with the time a log was begun, so this is oldest first. */
+function expand(inputs) {
+  return inputs.flatMap((input) => {
+    if (!fs.statSync(input, { throwIfNoEntry: false })?.isDirectory()) return [input];
+    return fs.readdirSync(input).filter((name) => /\.jsonl(\.gz)?$/.test(name)).sort().map((name) => path.join(input, name));
+  });
+}
+
+/* Line by line: a long project's log is larger than one string may be. */
+async function* linesOf(file) {
+  const raw = fs.createReadStream(file);
+  const input = file.endsWith(".gz") ? raw.pipe(createGunzip()) : raw;
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  let failure;
+  const fail = (error) => { failure = error; lines.close(); };
+  raw.on("error", fail);
+  input.on("error", fail);
+  for await (const line of lines) yield line;
+  if (failure) throw failure;
+}
 
 function parseArgs(argv) {
   const files = [];
@@ -51,7 +76,7 @@ function newFriction() {
   };
 }
 
-function analyze(files) {
+async function analyze(files) {
   const perTool = new Map(); // name -> { total, fail, msgs: Map }
   const errors = [];
   const diagnostics = new Map();
@@ -65,13 +90,13 @@ function analyze(files) {
   const bump = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
 
   for (const file of files) {
-    let text;
-    try { text = fs.readFileSync(file, "utf8"); }
-    catch (err) { console.error(`! cannot read ${file}: ${err.message}`); continue; }
-    for (const line of text.split(/\r?\n/)) {
+    // Newer logs name the session where it changes, not on every line.
+    let sessionId;
+    try { for await (const line of linesOf(file)) {
       if (!line.trim()) continue;
       let o;
       try { o = JSON.parse(line); } catch { continue; }
+      if (o.sessionId) sessionId = o.sessionId;
       if (o.kind === "turn_start") friction.turns++;
       const d = o.data ?? {};
       switch (o.eventType) {
@@ -104,7 +129,7 @@ function analyze(files) {
           break;
         }
         case "context_report":
-          if (d.report) contextBySession.set(`${o.sessionId ?? "?"}${o.lane ? `:${o.lane}` : ""}`, d.report);
+          if (d.report) contextBySession.set(`${sessionId ?? "?"}${o.lane ? `:${o.lane}` : ""}`, d.report);
           break;
         case "turn_complete":
           bump(stopReasons, d.stopReason ?? "?");
@@ -113,7 +138,7 @@ function analyze(files) {
         default:
           break;
       }
-    }
+    } } catch (err) { console.error(`! cannot read all of ${file}: ${err.message}`); }
   }
   return { perTool, errors, diagnostics, stopReasons, toolTotal, toolFail, friction, contextBySession };
 }
@@ -176,13 +201,15 @@ function printFriction(f, toolTotal) {
   console.log(`  Runs cancelled by the user: ${f.cancelled}${f.turns ? ` (${pct(f.cancelled, f.turns)} of turns)` : ""}`);
 }
 
-function main() {
-  const { files, threshold } = parseArgs(process.argv.slice(2));
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const { threshold } = args;
+  const files = expand(args.files);
   if (files.length === 0) {
-    console.error("usage: analyze-execution-log.mjs [--threshold N] <execution.jsonl> [...]");
+    console.error("usage: analyze-execution-log.mjs [--threshold N] <log folder or .jsonl file> [...]");
     process.exit(2);
   }
-  const r = analyze(files);
+  const r = await analyze(files);
   const rate = r.toolTotal ? (100 * r.toolFail) / r.toolTotal : 0;
 
   console.log(`\nTool calls: ${r.toolTotal}   Failures: ${r.toolFail}   Rate: ${rate.toFixed(2)}%   (goal <${threshold}%)`);
@@ -215,4 +242,4 @@ function main() {
   process.exit(pass ? 0 : 1);
 }
 
-main();
+await main();

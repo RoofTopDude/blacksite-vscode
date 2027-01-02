@@ -19,6 +19,7 @@ export class ChatGptService {
     constructor(rpc: CodexAppServer, home: string, changed: (state: ChatGptState) => void, openExternal: (url: string) => Promise<boolean>, options?: () => ChatGptOptions);
     // (undocumented)
     cancelLogin(): Promise<void>;
+    get codexVersion(): string | undefined;
     deferredToolName(model: string, tool: string): string | undefined;
     // (undocumented)
     dispose(): void;
@@ -30,6 +31,7 @@ export class ChatGptService {
     //
     // (undocumented)
     models(): Promise<ModelInfo[]>;
+    onScript?: (source: string, conversationId: string | undefined) => void;
     // (undocumented)
     refresh(): Promise<void>;
     releaseConversation(id: string): void;

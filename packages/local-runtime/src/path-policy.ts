@@ -178,8 +178,17 @@ const PROTECTED_PATH_PATTERNS: readonly RegExp[] = [
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
 ];
 
+/** The agent's own folder for throwaway scripts. It configures nothing and nothing runs it, so it is
+ *  not protected, though a credential or a repository's hooks put in it still are. */
+export const SCRATCH_FOLDER = ".blacksite/scratch";
+
+/** `relPath` is taken from the workspace root. Steps such as `..` are resolved before it is judged. */
 export function isProtectedPath(relPath: string): boolean {
-  const normalized = relPath.trim().replace(/\\/g, "/").replace(/^\.\/+/, "").toLowerCase();
-  if (!normalized) return false;
-  return PROTECTED_PATH_PATTERNS.some((pattern) => pattern.test(normalized));
+  const raw = relPath.trim().replace(/\\/g, "/");
+  if (!raw) return false;
+  const written = path.posix.normalize(raw).replace(/^\.\/+/, "").replace(/\/+$/, "");
+  // Compared as written: another capitalisation is another folder on some systems.
+  if (written === SCRATCH_FOLDER) return false;
+  const inside = written.startsWith(`${SCRATCH_FOLDER}/`) ? written.slice(SCRATCH_FOLDER.length + 1) : written;
+  return PROTECTED_PATH_PATTERNS.some((pattern) => pattern.test(inside.toLowerCase()));
 }

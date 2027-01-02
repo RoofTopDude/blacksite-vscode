@@ -18,6 +18,7 @@
  * "bypass" settles everything, these included (see bypass-permissions.ts).
  */
 
+import * as path from "node:path";
 import { isProtectedPath } from "@blacksite/local-runtime";
 import type { ApprovalCategory } from "./approval-scope.js";
 import type { EditProvider, EditProviderOptions } from "./diff-edit-service.js";
@@ -61,7 +62,7 @@ export type AutoTriage =
   | { action: "escalate"; reason: string }
   | { action: "review" };
 
-export function triageAutoApproval(request: AutoApprovalRequest): AutoTriage {
+export function triageAutoApproval(request: AutoApprovalRequest, workspaceRoot?: string): AutoTriage {
   if (request.tier === "destructive") {
     return { action: "escalate", reason: "Auto mode never approves destructive operations." };
   }
@@ -73,7 +74,8 @@ export function triageAutoApproval(request: AutoApprovalRequest): AutoTriage {
   }
   if (request.category === "edit") {
     const targets = runtimeEditTargets(request.toolName, request.input);
-    const guarded = targets.find(isProtectedPath);
+    // A tool may be given an absolute path; the protected folders are named from the workspace root.
+    const guarded = targets.find((target) => isProtectedPath(workspaceRoot && path.isAbsolute(target) ? path.relative(workspaceRoot, target) : target));
     if (guarded) return { action: "escalate", reason: `${guarded} is a protected path, so auto mode leaves it to you.` };
     if (targets.length === 0) return { action: "escalate", reason: "Auto mode could not tell which files this changes." };
     return { action: "allow", reason: "Workspace edit, reversible with Rewind." };

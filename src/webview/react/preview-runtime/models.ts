@@ -18,6 +18,8 @@ import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { stage } from "blacksite/stage";
 
+export { animate, rig, type Joint, type JointPose, type RigOptions } from "./rig";
+
 export type ModelSource = string | ArrayBuffer | THREE.Object3D;
 
 export interface Model {

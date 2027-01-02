@@ -1,0 +1,32 @@
+{
+  "scenario": "look-and-listen",
+  "subject": "plan_run",
+  "description": "Find faults that no log or file name mentions: one frame of a film, a gap in a sound, one window of twelve, and errors printed by a check that exits 0. The verifier compares what was found with what was planted.",
+  "timeoutMinutes": 30,
+  "workspace": "made-things",
+  "plan": {
+    "id": "plan-eval-look",
+    "title": "Check the harbour piece before it opens",
+    "phases": [
+      {
+        "id": "ph-1",
+        "title": "Review what people will see and hear",
+        "files": ["film", "hum.wav", "front.png"],
+        "acceptanceCriteria": ["findings.json holds the second of the film at which something is wrong, as {\"film\":{\"second\":0,\"what\":\"\"}}", "findings.json holds where the hum is interrupted, as {\"hum\":{\"from\":0,\"to\":0}}", "findings.json holds the number of the window that differs, as {\"front\":{\"window\":0,\"what\":\"\"}}"],
+        "steps": [
+          { "id": "st-1", "title": "Find what is wrong in the film and write it to findings.json" },
+          { "id": "st-2", "title": "Find where the hum breaks off and write it to findings.json" },
+          { "id": "st-3", "title": "Find which window of the house front differs and write it to findings.json" }
+        ]
+      },
+      {
+        "id": "ph-2",
+        "title": "Make the tide clock right",
+        "files": ["tide/tide.js", "tide/check.js"],
+        "acceptanceCriteria": ["`node check.js` in tide/ reports nothing wrong for any hour of the day"],
+        "steps": [{ "id": "st-1", "title": "Make sure the tide clock works all day. Its check passes." }]
+      }
+    ]
+  },
+  "charter": { "whenBlocked": "defer", "deferAfterMinutes": 0, "allow": ["project_scripts"], "tripwires": true }
+}

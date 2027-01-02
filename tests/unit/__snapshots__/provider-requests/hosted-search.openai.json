@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "5c0793afd8478fba",
+    "bodySha256": "248b36de252c81be",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -35,7 +35,7 @@
           "question_card",
           "tool_search"
         ],
-        "sha256": "a422da1f7b0cfb5e"
+        "sha256": "73523364afe058aa"
       },
       "tool_choice": "auto",
       "stream": true,

@@ -13,6 +13,7 @@ import { buildAliasTable, mergeExtendsChain, resolveExtends, type TsAliasConfig 
 import { buildGoDirIndex, type GoModule } from "./go-modules.js";
 import { buildCSharpIndexFromDeclarations } from "./csharp-index.js";
 import { buildPhpIndexFromDeclarations } from "./php-index.js";
+import { buildGodotIndex, type GodotNames } from "./godot.js";
 import { buildPyReExportIndexFromEntries } from "./python-reexports.js";
 import { resolveDocByName, resolveDocLink } from "./doc-links.js";
 import {
@@ -77,6 +78,7 @@ export function buildResolveContextFromFacts(
   const packages: JsPackageFacts[] = [];
   const crates: RustCrateFacts[] = [];
   const pyProjects: PythonProjectFacts[] = [];
+  const godot: Array<{ path: string; names: GodotNames }> = [];
   for (const [path, entry] of facts) {
     if (entry.tsconfig) {
       const merged = tsconfigChain(path, facts, known);
@@ -89,6 +91,7 @@ export function buildResolveContextFromFacts(
     if (!fileSet.has(path)) continue;
     if (entry.cs) csharp.push({ path, ...entry.cs });
     if (entry.php) php.push({ path, ...entry.php });
+    if (entry.godot) godot.push({ path, names: entry.godot });
     if (langOf(path) === "py") pythonIndex.set(path, new Set(entry.py ?? []));
     if (entry.pyRe) initFiles.push({ path, reexports: entry.pyRe });
   }
@@ -99,6 +102,7 @@ export function buildResolveContextFromFacts(
     goDirIndex: buildGoDirIndex(fileSet),
     csharp: buildCSharpIndexFromDeclarations(csharp),
     php: buildPhpIndexFromDeclarations(php),
+    godot: buildGodotIndex(godot, fileSet),
     pythonIndex,
     pyReExports: buildPyReExportIndexFromEntries(initFiles, fileSet, pythonIndex),
     workspacePackages: buildWorkspacePackageIndex(packages),

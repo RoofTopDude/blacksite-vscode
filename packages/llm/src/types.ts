@@ -168,11 +168,13 @@ export interface ToolResultBlock {
   content: string;
 }
 
-/** Anthropic's wire shape exactly — the Anthropic-direct and Bedrock-Mantle send paths
- *  serialize ContentBlock[] unmodified, so this must match their API's image block. */
+/** Anthropic's wire shape, but for `toolUseId`, which {@link resolveAnthropicNativeBlocks} removes:
+ *  the Anthropic-direct and Bedrock-Mantle send paths serialize ContentBlock[] unmodified. */
 export interface ImageBlock {
   type: "image";
   source: { type: "base64"; media_type: string; data: string };
+  /** The tool call that returned this picture, for a provider that answers each call separately. */
+  toolUseId?: string;
 }
 
 /** A sound clip. Which providers and formats can carry one is decided in media.ts; the rest get a
@@ -181,6 +183,8 @@ export interface AudioBlock {
   type: "audio";
   source: { type: "base64"; media_type: string; data: string };
   name?: string;
+  /** See {@link ImageBlock.toolUseId}. */
+  toolUseId?: string;
 }
 
 /** A video clip, with whatever sound it has. See {@link AudioBlock}. */
@@ -188,6 +192,8 @@ export interface VideoBlock {
   type: "video";
   source: { type: "base64"; media_type: string; data: string };
   name?: string;
+  /** See {@link ImageBlock.toolUseId}. */
+  toolUseId?: string;
 }
 
 /** Anything a message can show or play to a model. */

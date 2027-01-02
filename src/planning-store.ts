@@ -7,6 +7,7 @@ import { PlanDocStore, MAX_DOC_BODY } from "./plan-doc-store.js";
 import { atomicWriteJson, ensureDir, readJsonDocument } from "./shared/durable-file.js";
 import { newId, nowIso } from "./shared/identifiers.js";
 import type { StepEvidence } from "./plans/plan-run-view.js";
+import { awaitingUser, isUserCheck, recordAnswer, recordResults, whyNotFinished, type CriterionResult } from "./plans/phase-criteria.js";
 import { planText } from "./plans/plan-text.js";
 
 const BLACKSITE_DIR = ".blacksite";
@@ -136,8 +137,13 @@ export interface TaskPlanPhase {
   risks?: string;
   /** Optional phase IDs this phase assumes are already done. Informational only, never enforced. */
   dependsOn?: string[];
-  /** Optional definition-of-done bullets for this phase. */
+  /** Optional definition-of-done bullets for this phase, which the agent checks itself. */
   acceptanceCriteria?: string[];
+  /** What only the user can judge, as questions to put to them when the phase is ready. */
+  userChecks?: string[];
+  criteriaResults?: CriterionResult[];
+  /** When {@link userChecks} were put to them. */
+  userAskedAt?: string;
   /** Optional coarse, qualitative effort hint — deliberately not a numeric estimate the model can't calibrate honestly. */
   complexity?: PlanComplexity;
   /** Optional map territory: the workspace-relative files this phase expects to touch.
@@ -253,6 +259,10 @@ export interface PlanPhaseSummary {
   risks?: string;
   dependsOn?: string[];
   acceptanceCriteria?: string[];
+  userChecks?: string[];
+  criteriaResults?: CriterionResult[];
+  /** Questions the user has still to answer about work that is done. */
+  waitingForUser?: string[];
   complexity?: PlanComplexity;
   files?: string[];
   blocks: PlanBlock[];
@@ -337,7 +347,11 @@ export interface PlanningProviderContext {
   requestId?: string;
 }
 
+const ASK_NOW = "The work of this phase is done, and what is left only the user can judge. Put it in front of them now: open the build, page or recording so they can try it, then ask these questions word for word on one question_card, which records the answers here. If an answer asks for a change, add a step to this phase; they are asked again when it is done.";
+
 export interface PlanningProvider {
+  noteQuestions?(asked: ReadonlyArray<{ question: string; answer?: string }>): void;
+  unaskedQuestions?(sessionId: string): Array<{ key: string; title: string; questions: string[] }>;
   dispatch(op: string, payload: Record<string, unknown>, ctx: PlanningProviderContext): Promise<Record<string, unknown>>;
 }
 
@@ -748,6 +762,19 @@ function normalizeStepEvidence(value: unknown): StepEvidence | undefined {
   };
 }
 
+function normalizeJudgement(record: Record<string, unknown>): Pick<TaskPlanPhase, "userChecks" | "criteriaResults" | "userAskedAt"> {
+  const userChecks = normalizeShortList(record.userChecks, 8, 300);
+  const results = (Array.isArray(record.criteriaResults) ? record.criteriaResults : []).flatMap((entry): CriterionResult[] => {
+    const { criterion, met, evidence, by, at } = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+    return typeof criterion === "string" && typeof evidence === "string" ? [{ criterion, met: met === true, evidence, by: by === "user" ? "user" : "agent", at: typeof at === "string" ? at : nowIso() }] : [];
+  });
+  return {
+    ...(userChecks.length ? { userChecks } : {}),
+    ...(results.length ? { criteriaResults: results } : {}),
+    ...(typeof record.userAskedAt === "string" && record.userAskedAt ? { userAskedAt: record.userAskedAt } : {}),
+  };
+}
+
 function normalizeTaskPlanPhase(value: unknown): TaskPlanPhase | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
@@ -761,6 +788,7 @@ function normalizeTaskPlanPhase(value: unknown): TaskPlanPhase | null {
     risks: cleanParagraph(record.risks, 500) || undefined,
     dependsOn: normalizeShortList(record.dependsOn, 20, 120),
     acceptanceCriteria: normalizeShortList(record.acceptanceCriteria, 20, 300),
+    ...normalizeJudgement(record),
     complexity: normalizeComplexity(record.complexity) || undefined,
     files: normalizePlanFiles(record.files),
     blocks: normalizeBlockList(record.blocks),
@@ -969,6 +997,9 @@ function summarizePlan(plan: TaskPlan): PlanSummary {
       risks: phase.risks,
       dependsOn: phase.dependsOn?.length ? [...phase.dependsOn] : undefined,
       acceptanceCriteria: phase.acceptanceCriteria?.length ? [...phase.acceptanceCriteria] : undefined,
+      userChecks: phase.userChecks?.length ? [...phase.userChecks] : undefined,
+      criteriaResults: phase.criteriaResults?.length ? phase.criteriaResults.map((result) => ({ ...result })) : undefined,
+      waitingForUser: awaitingUser(phase).length ? awaitingUser(phase) : undefined,
       complexity: phase.complexity,
       files: phase.files?.length ? [...phase.files] : undefined,
       blocks: [...phase.blocks],
@@ -1134,7 +1165,8 @@ function reconcilePlan(plan: TaskPlan, preferredActivePhaseId?: string): void {
     ?? blockedPhase?.id
     ?? plan.phases.at(-1)?.id;
 
-  if (plan.phases.length > 0 && completedCount === plan.phases.length) {
+  // All the work is done and the user has still to judge it: not finished, and nothing left to do.
+  if (plan.phases.length > 0 && completedCount === plan.phases.length && !plan.phases.some((phase) => awaitingUser(phase).length)) {
     plan.status = "completed";
     plan.completedAt = plan.completedAt ?? nowIso();
     return;
@@ -1189,7 +1221,7 @@ function formatPlanStatusIndexForPrompt(plan: TaskPlan): string {
   for (const phase of summary.phases) {
     const focused = phase.id === summary.activePhaseId ? "*" : "-";
     const dependencies = phase.dependsOn?.length ? ` dependsOn=${phase.dependsOn.join(",")}` : "";
-    lines.push(`  ${focused} ${phase.id} [${phase.status}] ${phase.title}${phase.complexity ? ` (${phase.complexity})` : ""}${dependencies}`);
+    lines.push(`  ${focused} ${phase.id} [${phase.waitingForUser ? "waiting for the user's judgement" : phase.status}] ${phase.title}${phase.complexity ? ` (${phase.complexity})` : ""}${dependencies}`);
     if (phase.steps.length) {
       lines.push(`    ${phase.steps.map((step) => `${step.id} [${step.status}] ${step.title}`).join("; ")}`);
     }
@@ -1209,6 +1241,9 @@ function formatPlanForPrompt(plan: TaskPlan): string {
     if (phase.objective) lines.push(`    Objective: ${phase.objective}`);
     if (phase.rationale) lines.push(`    Rationale: ${phase.rationale}`);
     if (phase.risks) lines.push(`    Risks: ${phase.risks}`);
+    const result = (text: string): string => { const found = phase.criteriaResults?.find((entry) => entry.criterion === text); return found ? ` [${found.met ? "met" : "not met"}: ${found.evidence}]` : ""; };
+    if (phase.acceptanceCriteria?.length) lines.push(`    Done when (each needs a measured result): ${phase.acceptanceCriteria.map((text, index) => `${index + 1}. ${text}${result(text)}`).join(" ")}`);
+    if (phase.userChecks?.length) lines.push(`    For the user to judge when it is ready: ${phase.userChecks.map((text) => `"${text}"${result(text)}`).join(" ")}`);
     /* The phase's declared map territory. Cheap to carry and it is what turns a
        resumed plan into a navigable one — the ids here feed map_relationships /
        map_impact directly. */
@@ -1510,6 +1545,10 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
 
     const timestamp = nowIso();
     plan.status = status;
+    if (status === "completed") {
+      // Closed by the user, which answers whatever they had still been asked.
+      for (const phase of plan.phases) for (const question of awaitingUser(phase)) recordAnswer(phase, question, "Closed by the user without an answer.", timestamp);
+    }
     if (status === "completed" || status === "cancelled") {
       plan.completedAt = plan.completedAt ?? timestamp;
     } else if (status !== "archived") {
@@ -1792,7 +1831,7 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
         rationale: cleanParagraph(phaseRecord.rationale, 500) || undefined,
         risks: cleanParagraph(phaseRecord.risks, 500) || undefined,
         dependsOn: normalizeShortList(phaseRecord.dependsOn, 20, 120),
-        acceptanceCriteria: normalizeShortList(phaseRecord.acceptanceCriteria, 20, 300),
+        acceptanceCriteria: normalizeShortList(phaseRecord.acceptanceCriteria, 20, 300), ...normalizeJudgement({ userChecks: phaseRecord.userChecks }),
         complexity: normalizeComplexity(phaseRecord.complexity) || undefined,
         files: normalizePlanFiles(phaseRecord.files),
         blocks: upsertBlocks([], rawPhaseBlocks, { next: 1 }, nowIso()),
@@ -1925,6 +1964,10 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
       // yourself when you're done." Without that grant, this must error, not silently no-op.
       return { ok: false, error: "This plan doesn't have agentCanArchive permission, so plan_update can't archive it — that's a user action from the Plans panel unless the user explicitly said you may archive it yourself, in which case set agentCanArchive:true first (or the user can grant it from the panel)." };
     }
+    const waiting = plan.phases.filter((entry) => awaitingUser(entry).length);
+    if (status === "completed" && waiting.length) {
+      return { ok: false, error: `The user has not yet said what only they can judge: ${waiting.flatMap(awaitingUser).join(" ")} Ask with question_card, using these questions word for word. The plan finishes by itself when they have answered.` };
+    }
     if (status) {
       plan.status = status;
       if (status === "completed" || status === "cancelled") {
@@ -1953,6 +1996,7 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
     if (phaseId && !phase) {
       return { ok: false, error: `Phase '${phaseId}' not found in plan '${planId}'. Use plan_list to see valid phase IDs.` };
     }
+    const finishedBefore = phase?.status === "completed";
     if (phase) {
       if (typeof payload.phaseTitle === "string") {
         const phaseTitle = cleanText(payload.phaseTitle, 160);
@@ -1973,6 +2017,9 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
       if (Array.isArray(payload.phaseAcceptanceCriteria)) {
         phase.acceptanceCriteria = normalizeShortList(payload.phaseAcceptanceCriteria, 20, 300);
       }
+      if (Array.isArray(payload.phaseUserChecks)) phase.userChecks = normalizeShortList(payload.phaseUserChecks, 8, 300);
+      const unreadable = recordResults(phase, payload.criteriaResults, timestamp);
+      if (unreadable) return { ok: false, error: unreadable };
       if (Array.isArray(payload.phaseFiles)) {
         phase.files = normalizePlanFiles(payload.phaseFiles);
       }
@@ -2109,6 +2156,16 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
         else delete phase.completedAt;
       }
 
+      const finished = phase.steps.length ? phase.steps.every((entry) => entry.status === "completed") : phase.status === "completed";
+      if (finished && !finishedBefore) {
+        const why = whyNotFinished(phase);
+        if (why) return { ok: false, error: why };
+      } else if (finishedBefore && !finished) {
+        // It is being worked on again, so what was measured and said about it was about something else.
+        delete phase.criteriaResults;
+        delete phase.userAskedAt;
+      }
+
       phase.updatedAt = timestamp;
     } else if (Array.isArray(payload.addSteps) && payload.addSteps.length > 0) {
       return { ok: false, error: "addSteps requires a phaseId identifying which phase to extend. Use plan_list for valid phase IDs." };
@@ -2138,7 +2195,7 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
           rationale: cleanParagraph(phaseRecord.rationale, 500) || undefined,
           risks: cleanParagraph(phaseRecord.risks, 500) || undefined,
           dependsOn: normalizeShortList(phaseRecord.dependsOn, 20, 120),
-          acceptanceCriteria: normalizeShortList(phaseRecord.acceptanceCriteria, 20, 300),
+          acceptanceCriteria: normalizeShortList(phaseRecord.acceptanceCriteria, 20, 300), ...normalizeJudgement({ userChecks: phaseRecord.userChecks }),
           complexity: normalizeComplexity(phaseRecord.complexity) || undefined,
           files: normalizePlanFiles(phaseRecord.files),
           blocks: upsertBlocks([], rawNewPhaseBlocks, { next: 1 }, timestamp),
@@ -2189,11 +2246,41 @@ export class PlanningStore implements PlanningProvider, vscode.Disposable {
     reconcilePlan(plan, activePhaseId || (phaseWorkChanged ? phase.id : undefined));
     this.write(document);
 
+    const questions = phase ? awaitingUser(phase) : [];
     return {
       ok: true,
       updated: true,
+      ...(questions.length && !phase!.userAskedAt ? { askTheUser: questions, next: ASK_NOW } : {}),
       plan: summarizePlan(plan),
     };
+  }
+
+  /** Called when a question card is shown, and again with what was answered. */
+  noteQuestions(asked: ReadonlyArray<{ question: string; answer?: string }>): void {
+    const document = this.read();
+    let changed = false;
+    for (const plan of document.plans) {
+      if (isManualHoldStatus(plan.status)) continue;
+      for (const phase of plan.phases) {
+        for (const { question, answer } of asked) {
+          if (!isUserCheck(phase, question)) continue;
+          phase.userAskedAt = nowIso();
+          if (answer !== undefined) recordAnswer(phase, question, answer, nowIso());
+          phase.updatedAt = nowIso();
+          changed = true;
+        }
+      }
+      reconcilePlan(plan);
+    }
+    if (changed) this.write(document);
+  }
+
+  /** Phases of this chat's plans that wait for the user's judgement without their having been asked. */
+  unaskedQuestions(sessionId: string): Array<{ key: string; title: string; questions: string[] }> {
+    return this.read().plans
+      .filter((plan) => plan.sessionId === sessionId && !isManualHoldStatus(plan.status))
+      .flatMap((plan) => plan.phases.filter((phase) => !phase.userAskedAt && awaitingUser(phase).length)
+        .map((phase) => ({ key: `${plan.id}/${phase.id}`, title: phase.title, questions: awaitingUser(phase) })));
   }
 
   private listPlans(payload: Record<string, unknown>): Record<string, unknown> {

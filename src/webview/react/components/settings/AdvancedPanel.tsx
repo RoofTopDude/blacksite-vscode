@@ -15,12 +15,13 @@ export function AdvancedPanel() {
       <Field label="Execution Logs">
         <Note>
           Every tool call, iteration, diagnostic, and error is written to
-          <code className="mx-1 rounded bg-white/10 px-1 text-xs">.blacksite/execution.log</code>
-          plus structured JSONL.
+          <code className="mx-1 rounded bg-white/10 px-1 text-xs">.blacksite/logs</code>
+          in this project, in separate files for each chat. Older files are compressed, then deleted once they take too much space.
         </Note>
         <div className="flex flex-wrap gap-1.5">
           <Button size="xs" variant="outline" onClick={() => actions.showLogs()}>Open Output Panel</Button>
           <Button size="xs" variant="outline" onClick={() => actions.exportLogs()}>Open Log File</Button>
+          <Button size="xs" variant="outline" title="Save this chat's logs as a zip, with your name, computer and email taken out" onClick={() => actions.exportSupportLogs()}>Export for Support</Button>
         </div>
         {turns > 0 && <div className="text-xs text-muted-foreground">{turns} turn{turns === 1 ? "" : "s"} logged this session</div>}
       </Field>

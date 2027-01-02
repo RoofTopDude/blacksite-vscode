@@ -1418,6 +1418,9 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     vscode.commands.registerCommand("blacksite.showLogs", () => {
       chatProvider?.showLogs();
     }),
+    vscode.commands.registerCommand("blacksite.exportLogs", async () => {
+      await chatProvider?.exportLogsForSupport();
+    }),
   );
 
   context.subscriptions.push(

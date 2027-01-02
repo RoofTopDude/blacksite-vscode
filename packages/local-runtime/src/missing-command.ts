@@ -218,7 +218,7 @@ const TOOLS: Record<string, ToolSpec> = {
  * different problem with a different fix.
  */
 const MISSING_PATTERNS: RegExp[] = [
-  /\bspawn\s+(\S+?)\s+ENOENT\b/i,                                   // node spawn, POSIX direct
+  /\bspawn\s+(\S[^\r\n]*?)\s+ENOENT\b/i,                           // node spawn; a path may hold spaces
   /'([^']+)' is not recognized as an internal or external command/i, // cmd.exe
   /The term '([^']+)' is not recognized/i,                           // PowerShell
   /(?:^|:\s*)([^\s:]+): command not found/im,                        // bash / zsh
@@ -237,10 +237,17 @@ const MISSING_PATTERNS: RegExp[] = [
  * failure, and hijacking it would be worse than the bug this fixes (see handleShell).
  */
 export function detectMissingCommand(stderr: string): string | null {
+  const name = missingCommandAsTyped(stderr);
+  return name && lookupKey(name);
+}
+
+/** The same, as it was asked for: a path says where it was looked for. */
+export function missingCommandAsTyped(stderr: string): string | null {
   if (!stderr) return null;
   for (const pattern of MISSING_PATTERNS) {
     const match = pattern.exec(stderr);
-    if (match?.[1]) return lookupKey(match[1]);
+    // cmd.exe repeats the quotes a path with spaces was given in.
+    if (match?.[1]) return match[1].replace(/^"(.*)"$/, "$1");
   }
   return null;
 }

@@ -93,6 +93,14 @@ function validateTestFilter(raw: unknown): string | undefined {
   return filter;
 }
 
+/** How long a started process gets to fail before the call returns. */
+const START_GRACE_MS = 400;
+const WINDOW_NOTES = {
+  shown: "If this program opens a window, the user can see it. Nothing here confirms that it did.",
+  hidden: "Started out of sight: no window it opens reaches the user. To show one, stop it and start it with visible: true.",
+  no_display: "This machine has no display, so no window can appear.",
+} as const;
+
 export interface LocalRuntimeOptions {
   /** The built search worker (out/search-worker.js). Without it searches run on the calling thread. */
   searchWorkerScript?: string;
@@ -101,6 +109,9 @@ export interface LocalRuntimeOptions {
 export class LocalRuntime {
   readonly processes: ProcessManager;
   readonly workspaceRoot: string;
+
+  /** Where the program of a kind of project (by kind id) ran from before, as the host remembers it. */
+  knownProgram?: (kind: string) => string | undefined;
 
   private policy: CommandPolicy;
   private _toolchains: ToolchainRoots | undefined;
@@ -113,9 +124,10 @@ export class LocalRuntime {
     this.processes = new ProcessManager(this.workspaceRoot, policy);
   }
 
-  /** End the threads this runtime started. Processes it started are the ProcessManager's to stop. */
+  /** End the threads and the unseen processes this runtime started. */
   dispose(): void {
     this._search.dispose();
+    this.processes.stopHidden();
   }
 
   /** Update the user command-permission policy in place (e.g. after a settings change). */
@@ -269,12 +281,18 @@ export class LocalRuntime {
           }
           let record;
           try {
-            record = this.processes.launch({ command, args, cwd: cwdResult.cwd, allowStdin });
+            record = this.processes.launch({ command, args, cwd: cwdResult.cwd, allowStdin, ...(typeof payload["visible"] === "boolean" ? { visible: payload["visible"] } : {}) });
           } catch (err) {
             result = { ok: false, error: err instanceof Error ? err.message : String(err) };
             break;
           }
-          result = { ok: true, process: this.processes.serialize(record.handleId), tier: outcome.tier };
+          await this.processes.settle(record.handleId, START_GRACE_MS);
+          const started = this.processes.serialize(record.handleId);
+          result = {
+            ok: true, process: started, tier: outcome.tier,
+            ...(started?.status === "running" ? { note: WINDOW_NOTES[started.window] }
+              : { note: "It ended straight away.", output: this.processes.readOutput(record.handleId) }),
+          };
           break;
         }
         case "system.process.status": {
@@ -470,6 +488,7 @@ export class LocalRuntime {
             {
               signal,
               onOutput: hooks?.onOutput,
+              knownProgram: this.knownProgram,
               filter,
               timeoutMs: payload["timeoutMs"] ? Number(payload["timeoutMs"]) : undefined,
               cwd:       testPaths.cwd,

@@ -7,6 +7,7 @@
  * anything else is given a clock that only moves when told to.
  */
 import type { DocumentPage } from "./chromium-runner.js";
+import type { MotionFacts } from "./shared/motion-analysis.js";
 import { readPreviewTimeline, type PreviewTimeline } from "./shared/preview-baseline.js";
 import { listeningCopy, startsLate, type SoundFacts } from "./shared/sound-analysis.js";
 import type { PreviewDirection } from "./shared/preview-direction.js";
@@ -56,12 +57,16 @@ export interface Look {
   findings: string[];
   /** Every picture was one flat colour. */
   flat: boolean;
+  /** What a recording does over its whole length. */
+  motion?: MotionFacts;
+  /** How much of the picture differs from the earlier version, at each moment that was compared. */
+  differs?: Array<{ time: number; share: number }>;
 }
 
 export const MAX_MOMENTS = 12;
 export const MAX_CLOSE = 4;
 /** How wide a part of the picture comes out, and the widest the whole is drawn to get there. */
-const CLOSE_WIDTH = 760;
+export const CLOSE_WIDTH = 760;
 const WIDEST = 2_560;
 /** Without a stage, time has to be played through to reach a moment. */
 const MAX_PLAYED_SECONDS = 30;
@@ -95,6 +100,14 @@ export function chooseMoments(timeline: PreviewTimeline, wanted?: readonly Momen
   if (wanted?.length) {
     const chosen: Moment[] = [];
     for (const request of wanted.slice(0, MAX_MOMENTS)) {
+      const stretch = typeof request === "string" ? /^\s*(\d+(?:\.\d+)?)\s*s?\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)\s*s?\s*$/.exec(request) : null;
+      if (stretch) {
+        // Evenly over it, both ends included, so that how something moves can be followed.
+        const [from, to] = [Number(stretch[1]), Number(stretch[2])].map((time) => Math.min(duration, time)) as [number, number];
+        const count = Math.max(2, Math.floor((MAX_MOMENTS - chosen.length) / (wanted.length - wanted.indexOf(request))));
+        for (let step = 0; step < count; step++) chosen.push(at(timeline, from + ((to - from) * step) / (count - 1)));
+        continue;
+      }
       const written = typeof request === "string" ? /^\s*(\d+(?:\.\d+)?)\s*(s|%)?\s*$/.exec(request) : null;
       const number = typeof request === "number" ? request : written ? Number(written[1]) * (written[2] === "%" ? duration / 100 : 1) : NaN;
       if (Number.isFinite(number)) {
@@ -105,7 +118,7 @@ export function chooseMoments(timeline: PreviewTimeline, wanted?: readonly Momen
       if (!span) return { error: `There is no shot called "${String(request)}". ${spans.length ? `The shots are: ${spans.map(({ name }) => name).join(", ")}.` : "This stage names no shots; give times in seconds."}` };
       chosen.push(at(timeline, (span.from + span.to) / 2));
     }
-    return chosen;
+    return chosen.slice(0, MAX_MOMENTS);
   }
   // Two looks at each shot show its camera move; past a handful of shots, one each shows the cut.
   const marks = spans.length > 5 ? [0.5] : [0.2, 0.8];
@@ -177,6 +190,8 @@ interface Shot extends Moment { picture: Buffer }
 
 const jpegUrl = (picture: Buffer): string => `data:image/jpeg;base64,${picture.toString("base64")}`;
 
+export const NOTHING_CHANGES = "Nothing visibly changes between these moments.";
+
 /** What is wrong with a set of moments, in words the author can act on. */
 export function momentFindings(moments: readonly LookedAtMoment[], canvas: boolean): string[] {
   const findings: string[] = [];
@@ -186,7 +201,7 @@ export function momentFindings(moments: readonly LookedAtMoment[], canvas: boole
       + "In a 3D scene that is usually no light on the subject, a camera inside it or facing away, or a frame that never renders.");
   }
   const changes = moments.flatMap((moment) => (moment.changed === undefined ? [] : [moment.changed]));
-  if (changes.length && flat.length < moments.length && Math.max(...changes) < 0.002) findings.push("Nothing visibly changes between these moments.");
+  if (changes.length && flat.length < moments.length && Math.max(...changes) < 0.002) findings.push(NOTHING_CHANGES);
   return findings;
 }
 
@@ -194,8 +209,8 @@ function layOut(document: DocumentPage, shots: readonly Shot[], width: number, b
   return layOutPictures(document, shots.map((shot) => ({ url: jpegUrl(shot.picture), label: momentLabel(shot) })), width, below);
 }
 
-async function layOutPictures(document: DocumentPage, pictures: MomentPicture[], width: number, below?: string) {
-  const columns = pictures.length <= 3 ? pictures.length : pictures.length === 4 ? 2 : pictures.length <= 9 ? 3 : 4;
+async function layOutPictures(document: DocumentPage, pictures: MomentPicture[], width: number, below?: string, across?: number) {
+  const columns = across ?? (pictures.length <= 3 ? pictures.length : pictures.length === 4 ? 2 : pictures.length <= 9 ? 3 : 4);
   return captureApi(document).sheet({
     pictures,
     columns,
@@ -205,8 +220,8 @@ async function layOutPictures(document: DocumentPage, pictures: MomentPicture[],
 }
 
 /** Lay out pictures that have been taken already, and say what they show. */
-export async function lookAtPictures(document: DocumentPage, shots: ReadonlyArray<Moment & { url: string }>, width: number, below?: string): Promise<Look> {
-  const { sheet, moments } = await layOutPictures(document, shots.map((shot) => ({ url: shot.url, label: momentLabel(shot) })), width, below);
+export async function lookAtPictures(document: DocumentPage, shots: ReadonlyArray<Moment & { url: string }>, width: number, below?: string, columns?: number): Promise<Look> {
+  const { sheet, moments } = await layOutPictures(document, shots.map((shot) => ({ url: shot.url, label: momentLabel(shot) })), width, below, columns);
   const seen = shots.map(({ time, shot }, index) => ({ time, ...(shot ? { shot } : {}), ...moments[index] }));
   return { dataUrl: sheet, still: shots[shots.length >> 1]!.url, moments: seen, findings: momentFindings(seen, true), flat: seen.every((moment) => moment.flat) };
 }
@@ -296,6 +311,14 @@ export async function lookAtStage(document: DocumentPage, timeline: PreviewTimel
 
 const share = (value: unknown, least: number, most: number): number => Math.min(most, Math.max(least, Number(value) || 0));
 
+/** The part that was asked for, kept inside the picture. */
+export function closePart({ x, y, width }: CloseLook): { x: number; y: number; width: number } {
+  const wide = share(width, 0.08, 1);
+  return { width: wide, x: share(x, 0, 1 - wide), y: share(y, 0, 1 - wide) };
+}
+
+export const describePart = ({ x, y, width }: { x: number; y: number; width: number }): string => `${Math.round(x * 100)}% across, ${Math.round(y * 100)}% down, ${Math.round(width * 100)}% wide`;
+
 /**
  * Parts of the picture, large and drawn as they would be saved.
  *
@@ -306,9 +329,7 @@ async function lookClosely(document: DocumentPage, timeline: PreviewTimeline, cl
   const aspect = timeline.aspect ?? 16 / 9;
   const shots: Array<Shot & { part: string }> = [];
   for (const wanted of close.slice(0, MAX_CLOSE)) {
-    const part = { width: share(wanted.width, 0.08, 1), x: 0, y: 0 };
-    part.x = share(wanted.x, 0, 1 - part.width);
-    part.y = share(wanted.y, 0, 1 - part.width);
+    const part = closePart(wanted);
     const chosen = chooseMoments(timeline, [wanted.at ?? moments?.[0] ?? timeline.shots.find((shot) => shot.at > 0)?.at ?? timeline.duration / 2]);
     if ("error" in chosen) return chosen;
     const width = Math.round(Math.min(WIDEST, CLOSE_WIDTH / part.width));
@@ -317,7 +338,7 @@ async function lookClosely(document: DocumentPage, timeline: PreviewTimeline, cl
     await seekStage(document, chosen[0]!.time, { quality: "final", still: true });
     await shown(document);
     const picture = await document.screenshot({ type: "jpeg", quality: 92, clip: { x: Math.round(part.x * width), y: Math.round(part.y * height), width: Math.round(part.width * width), height: Math.round(part.width * height) } });
-    shots.push({ ...chosen[0]!, picture, part: `${Math.round(part.x * 100)}% across, ${Math.round(part.y * 100)}% down, ${Math.round(part.width * 100)}% wide` });
+    shots.push({ ...chosen[0]!, picture, part: describePart(part) });
   }
   const { sheet, moments: measured } = await captureApi(document).sheet({
     pictures: shots.map((shot) => ({ url: jpegUrl(shot.picture), label: `${momentLabel(shot)} · ${shot.part}` })),

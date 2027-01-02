@@ -50,6 +50,7 @@ const TOPOLOGY_MANIFEST_NAMES = new Set([
   "package.json", "pom.xml", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts",
   "go.mod", "go.work", "pnpm-workspace.yaml", "pnpm-workspace.yml", "lerna.json", "nx.json", "turbo.json",
   "rush.json", "cargo.toml", "pyproject.toml", "setup.cfg", "setup.py", "workspace", "workspace.bazel", "module.bazel",
+  "project.godot",
 ]);
 const TOPOLOGY_MANIFEST_EXT_RE = /\.(?:csproj|sln)$/i;
 

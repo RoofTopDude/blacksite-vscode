@@ -40,6 +40,14 @@ describe("GraphIndexer ports", () => {
     indexer.dispose();
   });
 
+  it("says which source it cannot read", async () => {
+    const files = new MemoryFiles({ [`${ROOT}/build.zig`]: "", [`${ROOT}/src/a.ts`]: "", [`${ROOT}/src/main.zig`]: "", [`${ROOT}/logo.png`]: "", [`${ROOT}/node_modules/x/a.zig`]: "" });
+    const indexer = new GraphIndexer(rootsOf(ROOT), () => defaultGraphConfig(), memoryPorts(files));
+    await indexer.rebuild();
+    expect(indexer.snapshot()!.unreadSource).toEqual({ zig: 2 });
+    indexer.dispose();
+  });
+
   it("indexes nothing, rather than failing, when the host can neither enumerate nor use git", async () => {
     const files = workspace();
     const indexer = new GraphIndexer(rootsOf(ROOT), () => defaultGraphConfig(), memoryPorts(files, { enumerate: undefined }));

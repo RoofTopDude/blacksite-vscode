@@ -52,13 +52,14 @@ interface RoundState {
   reasoningSeen: Set<string>;
   replayedCalls: Set<string>;
   searchCells: Map<string, Record<string, unknown>>;
+  scripts: Set<string>;
 }
 interface Totals { totalTokens: number; inputTokens: number; cachedInputTokens: number; cacheWriteInputTokens: number; outputTokens: number; reasoningOutputTokens: number }
 const ZERO_TOTALS: Totals = { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
 /** How the next round continues a live thread. */
 type ResumeStep =
   | { kind: "turn"; input: Array<Record<string, unknown>> }
-  | { kind: "results"; results: Map<string, ToolResultBlock>; media: Array<ImageBlock | AudioBlock>; steer?: string };
+  | { kind: "results"; results: Map<string, ToolResultBlock>; media: CodexMedia[]; steer?: string };
 /** One conversation's Codex thread, kept between rounds. */
 interface LiveThread {
   key: string;
@@ -100,8 +101,34 @@ function userBlocks(message: AgentMessage): ContentBlock[] {
   if (typeof message.content !== "string") return message.content;
   return message.content ? [{ type: "text", text: message.content }] : [];
 }
-const isCodexMedia = (block: ContentBlock): block is ImageBlock | AudioBlock => block.type === "image" || block.type === "audio";
-const dataUrl = (block: ImageBlock | AudioBlock): string => `data:${block.source.media_type};base64,${block.source.data}`;
+type CodexMedia = ImageBlock | AudioBlock;
+const isCodexMedia = (block: ContentBlock): block is CodexMedia => block.type === "image" || block.type === "audio";
+const dataUrl = (block: CodexMedia): string => `data:${block.source.media_type};base64,${block.source.data}`;
+/** Which call a picture or sound came from, as the model would name it: the tool, and what it was
+ *  pointed at. */
+function callLabel(name: string, input: Record<string, unknown> | undefined): string {
+  const target = ["path", "file", "url", "title", "action"].map((key) => input?.[key]).find((value): value is string => typeof value === "string" && !!value.trim());
+  return target ? `${name} (${target.length > 200 ? `${target.slice(0, 200)}…` : target})` : name;
+}
+/** The line that goes before a picture or sound, saying whose it is. */
+function mediaLabel(block: CodexMedia, from: string | undefined): string | undefined {
+  const title = block.type === "audio" ? block.name : undefined;
+  if (from) return `${block.type === "image" ? "Picture" : "Sound"} returned by ${from}${title ? `, ${title}` : ""}:`;
+  return title ? `${title}:` : undefined;
+}
+/** Media a tool returned, as input that follows its result. */
+function returnedMedia(media: CodexMedia[], label: (id: string) => string | undefined): Array<Record<string, unknown>> {
+  return media.flatMap((block) => {
+    const line = mediaLabel(block, block.toolUseId ? label(block.toolUseId) : undefined);
+    return [...(line ? [textInput(line)] : []), { type: block.type, url: dataUrl(block) }];
+  });
+}
+/** The same media inside a tool's own result, which a model that calls tools directly reads as it is. */
+function resultMedia(media: CodexMedia[]): Array<Record<string, unknown>> {
+  return media.flatMap((block): Array<Record<string, unknown>> => (block.type === "image"
+    ? [{ type: "inputImage", imageUrl: dataUrl(block) }]
+    : [...(block.name ? [{ type: "inputText", text: `${block.name}:` }] : []), { type: "inputAudio", audioUrl: dataUrl(block) }]));
+}
 /** A user message as a Codex turn input, with the workspace block after it when one is due. */
 function promptInput(message: AgentMessage, tail?: string): Array<Record<string, unknown>> {
   const blocks = userBlocks(message);
@@ -170,6 +197,11 @@ const AGENTS_SWITCH = "agents.enabled";
  *  a chat may already hold a claim of being read-only from before. */
 const CODEX_SANDBOX_NOTE = " Codex's own sandbox and built-in tools such as apply_patch are not connected to the user's workspace, so nothing they report says what you may do here. The blacksite_ tools are not limited by that sandbox: do not describe the session as read-only unless Blacksite's instructions or a blacksite_ tool result say so.";
 
+/** What a model that calls tools from code cannot see for itself. Codex hands its script one string
+ *  per call, and scripts written for an object found nothing in it; see also `liveRound`, which is
+ *  why no picture is in that string. */
+const CODE_MODE_NOTE = " Called from code, a blacksite_ tool returns one string, usually JSON: read it with JSON.parse(r) or show it with text(r). Pictures and sounds are never in that string. They reach you as messages right after the call, each labelled with the call it came from, so there is nothing to decode or display.";
+
 /** Codex reports the window it will actually use: 95% of the model's, which is 258,400 of 272,000.
  *  The gpt-6 and gpt-5.6 families accept up to 872,000 when asked; nothing older does. */
 const CODEX_EFFECTIVE_PERCENT = 0.95;
@@ -216,7 +248,11 @@ function execSource(name: string, args: unknown): string {
 export function toCodexInputItems(messages: AgentMessage[], continuity: boolean, toolName: ToolNamer = plainToolName): Array<Record<string, unknown>> {
   const codeCalls = new Set<string>();
   const items: Array<Record<string, unknown>> = [];
-  const source = toResponsesInputItems(messages, { codexNative: continuity });
+  const uses = new Map(messages.flatMap((message) => (typeof message.content === "string" ? [] : message.content)).flatMap((block) => (block.type === "tool_use" ? [[block.id, block] as const] : [])));
+  const source = toResponsesInputItems(messages, { codexNative: continuity, mediaLabel: (block) => {
+    const use = block.toolUseId ? uses.get(block.toolUseId) : undefined;
+    return mediaLabel(block, use && callLabel(toolName(use.name), use.input as Record<string, unknown>));
+  } });
   source.forEach((item, index) => {
     if (item.type === "reasoning") {
       // A reasoning item is only valid in front of what it led to. Compaction or a cancelled tool
@@ -273,6 +309,9 @@ interface CodexCatalogModel {
 /** Codex owns OAuth; this service only handles account metadata and model events. */
 export class ChatGptService {
   state: ChatGptState = { status: "disconnected", limits: [] };
+  /** Told of each script a code-mode model writes: its tool calls arrive without what was done with
+   *  their results, which a log of a conversation has to be able to explain. */
+  onScript?: (source: string, conversationId: string | undefined) => void;
   private loginId?: string;
   private refreshing?: Promise<void>;
   private accountVersion = 0;
@@ -289,6 +328,8 @@ export class ChatGptService {
   private agentsSwitch = true;
   /** Cleared once the app-server refuses deferred tools (see DEFERRED_NAMESPACE). */
   private deferral = true;
+  /** Cleared once the app-server refuses pictures sent into a running turn (see liveRound). */
+  private steersMedia = true;
   private summaryRejected = new Set<string>();
   /** After Codex refuses carried reasoning, requests go plain for a while rather than failing first
    *  every round: whatever it objected to stays in the transcript until compaction removes it. */
@@ -312,6 +353,9 @@ export class ChatGptService {
       this.publish({ status: "disconnected", limits: [], error: "Codex disconnected. Refresh to reconnect." });
     });
   }
+
+  /** The Codex release that is running, once it has said so. */
+  get codexVersion(): string | undefined { return this.rpc.version?.join("."); }
 
   private publish(state: ChatGptState): void { this.state = state; this.changed(state); }
 
@@ -580,11 +624,15 @@ export class ChatGptService {
    * Codex release needs a tool in the prompt before it can be called.
    */
   deferredToolName(model: string, tool: string): string | undefined {
+    return this.deferral && this.codeMode(model) ? `${DEFERRED_NAMESPACE}__${tool}` : undefined;
+  }
+
+  /** Whether this model calls tools from code on the Codex release that is running. */
+  private codeMode(model: string): boolean {
     const version = this.rpc.version;
-    if (!this.deferral || !version || DIRECT_TOOL_MODEL.test(model)) return undefined;
+    if (!version || DIRECT_TOOL_MODEL.test(model)) return false;
     const [major, minor] = DEFERRED_MIN_VERSION;
-    if (version[0] < major || (version[0] === major && version[1] < minor)) return undefined;
-    return `${DEFERRED_NAMESPACE}__${tool}`;
+    return version[0] > major || (version[0] === major && version[1] >= minor);
   }
 
   /** The service's stream as a session takes it, with what it says about deferred tools. */
@@ -633,7 +681,8 @@ export class ChatGptService {
       developerInstructions: (config["web_search"] === "cached"
         ? "Use only the blacksite_ tools and web search. Blacksite executes the blacksite_ tools and owns the conversation history."
         : "Use only the blacksite_ tools. Blacksite executes tools and owns the conversation history.")
-        + (request.tools.length ? CODEX_SANDBOX_NOTE : ""),
+        + (request.tools.length ? CODEX_SANDBOX_NOTE : "")
+        + (request.tools.length && this.codeMode(request.model) ? CODE_MODE_NOTE : ""),
       dynamicTools: tools,
       ...(request.serviceTier ? { serviceTier: request.serviceTier } : {}),
       config,
@@ -689,7 +738,12 @@ export class ChatGptService {
         if (text && !state.thinking) { state.thinking = true; yield { type: "thinking_delta", text }; }
         // Replaying the item is what keeps the model from starting its reasoning over after a tool call.
         if (text || encryptedContent) yield { type: "thinking_block", text, encryptedContent, reasoningItemId: raw.id };
-      } else if (raw?.type === "custom_tool_call" && request.hostedSearch && typeof raw.call_id === "string" && !state.replayedCalls.has(raw.call_id) && isCodexSearchCell(raw.input)) {
+      } else if (raw?.type === "custom_tool_call" && raw.name === "exec" && typeof raw.call_id === "string" && !CODE_MODE_CALL.test(raw.call_id) && !state.replayedCalls.has(raw.call_id) && !state.scripts.has(raw.call_id)) {
+        // An earlier call replayed into the thread comes back too, under its `exec-` id.
+        state.scripts.add(raw.call_id);
+        if (typeof raw.input === "string") this.onScript?.(raw.input, request.conversationId);
+      }
+      if (raw?.type === "custom_tool_call" && request.hostedSearch && typeof raw.call_id === "string" && !state.replayedCalls.has(raw.call_id) && isCodexSearchCell(raw.input)) {
         state.searchCells.set(raw.call_id, { type: "custom_tool_call", call_id: raw.call_id, name: raw.name, input: raw.input });
       } else if (raw?.type === "custom_tool_call_output" && typeof raw.call_id === "string" && state.searchCells.has(raw.call_id)) {
         // Without this pair the next round's fresh thread has the model's answer but not what
@@ -699,6 +753,8 @@ export class ChatGptService {
         yield { type: "provider_native_block", block: { type: "provider_native", provider: "codex", block: cell } };
         yield { type: "provider_native_block", block: { type: "provider_native", provider: "codex", block: { type: "custom_tool_call_output", call_id: raw.call_id, output: raw.output } } };
       }
+    } else if (message.method === "item/completed" && (p.item as { type?: string } | undefined)?.type === "contextCompaction") {
+      yield { type: "notice", level: "info", message: "ChatGPT summarised the earlier part of this conversation to make room, so the model may no longer have its details. Blacksite still has the full history." };
     } else if (message.method === "item/completed" && (p.item as { type?: string } | undefined)?.type === "webSearch") {
       const item = p.item as { id?: unknown; query?: unknown; action?: { query?: unknown; queries?: unknown } | null; results?: unknown };
       const query = typeof item.query === "string" && item.query ? item.query
@@ -728,7 +784,7 @@ export class ChatGptService {
   }
 
   private newState(request: SubscriptionRequest): RoundState {
-    const state: RoundState = { text: "", thinking: false, completed: false, calls: [], reasoningSeen: new Set(), replayedCalls: new Set(), searchCells: new Map() };
+    const state: RoundState = { text: "", thinking: false, completed: false, calls: [], reasoningSeen: new Set(), replayedCalls: new Set(), searchCells: new Map(), scripts: new Set() };
     // Codex echoes injected history back as rawResponseItem/completed events. Those items are
     // already in the transcript; recording them again would replay every earlier search twice
     // the next round, and twice more the round after.
@@ -781,16 +837,34 @@ export class ChatGptService {
       if (step!.kind === "results") {
         const open = live.open!;
         live.open = undefined;
-        open.calls.forEach((call, index) => {
-          const result = step!.kind === "results" ? step!.results.get(call.callId)! : undefined;
-          const media = index === open.calls.length - 1 && step!.kind === "results" ? step!.media : [];
-          this.rpc.respond(call.requestId, { contentItems: [{ type: "inputText", text: result!.content }, ...media.flatMap((block): Array<Record<string, unknown>> => (block.type === "image"
-            ? [{ type: "inputImage", imageUrl: dataUrl(block) }]
-            : [...(block.name ? [{ type: "inputText", text: `${block.name}:` }] : []), { type: "inputAudio", audioUrl: dataUrl(block) }]))], success: toolSucceeded(result!.content) });
-        });
+        const { results, media, steer } = step!;
+        // A call made from code gets its result as one string with the picture's base64 on the end:
+        // the script cannot show it, and one that prints the string spends the context on it. Those
+        // pictures go to the model itself, after the results. A direct call carries its own.
+        const inResult = new Map<string, CodexMedia[]>();
+        const after: CodexMedia[] = [];
+        for (const block of media) {
+          const call = open.calls.find((item) => item.callId === block.toolUseId) ?? open.calls.at(-1)!;
+          if (this.steersMedia && CODE_MODE_CALL.test(call.callId)) after.push(block);
+          else inResult.set(call.callId, [...(inResult.get(call.callId) ?? []), block]);
+        }
+        for (const call of open.calls) {
+          const { content } = results.get(call.callId)!;
+          this.rpc.respond(call.requestId, { contentItems: [{ type: "inputText", text: content }, ...resultMedia(inResult.get(call.callId) ?? [])], success: toolSucceeded(content) });
+        }
         // After the results, never before: a turn steered while a call is still open moves on
         // without that call's result.
-        if (step!.steer) await this.rpc.request("turn/steer", { threadId: live.threadId, expectedTurnId: live.turnId, input: [textInput(step!.steer)] });
+        const naming = this.toolNamer(request);
+        const label = (id: string) => { const call = open.calls.find((item) => item.callId === id); return call && callLabel(naming(call.name), call.input); };
+        const input = [...returnedMedia(after, label), ...(steer ? [textInput(steer)] : [])];
+        if (input.length) {
+          try { await this.rpc.request("turn/steer", { threadId: live.threadId, expectedTurnId: live.turnId, input }); } catch (error) {
+            // The caller starts a fresh thread from the transcript, which holds the pictures. Only
+            // a release that will never take them is worth remembering; a turn that ended is not.
+            if (after.length && !/active turn|expected.*turn|no.*turn|not connected/i.test(error instanceof Error ? error.message : String(error))) this.steersMedia = false;
+            throw error;
+          }
+        }
       } else {
         live.queue.length = 0; // anything left over belongs to the turn that already finished
         const turn = await this.startTurn(request, info, live.threadId, step!.input);

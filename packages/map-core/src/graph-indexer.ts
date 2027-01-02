@@ -30,7 +30,7 @@ import type { GitFileStat } from "./git-parse.js";
 import { fromNodeId, toNodeId, type WorkspaceRoot } from "./workspace-roots.js";
 import { PROFILE_CAPS, type GraphConfig, type GraphPerformanceProfile } from "./config.js";
 import { CORPUS_SCHEMA_VERSION } from "./corpus.js";
-import { isGraphIndexablePath, isGraphManifestPath } from "./file-discovery.js";
+import { isGraphIndexablePath, isGraphManifestPath, unreadSourceKind } from "./file-discovery.js";
 import {
   buildExcludeGlob,
   exclusionPolicy,
@@ -110,7 +110,7 @@ const CORPUS_FILE = "corpus.json";
    v17: .astro files, database-tool and Spring .properties config are indexed; a compose
    build context binds to a .csproj; shell scripts link to the files they name; an absolute
    Python import and a same-suffix match prefer the importer's own project. */
-const CACHE_SCHEMA_VERSION = 17;
+const CACHE_SCHEMA_VERSION = 18;
 /* How far back the git heat layer looks. Bounded so `git log` stays fast and
    its output fits maxBuffer on very active repos. */
 const GIT_MAX_COMMITS = 4000;
@@ -306,6 +306,7 @@ export class GraphIndexer implements Disposable, MapIndexReader {
   /** Indexable files the exclusion policy dropped on the last enumerate.
       Reported on the snapshot so the map can say what it is not showing. */
   private _hiddenByPolicyCount = 0;
+  private _unreadSource: Record<string, number> = {};
   private _runningJob: RunningJob<IndexJobResult> | null = null;
 
   private _foldersWatcher: Disposable | null = null;
@@ -535,9 +536,15 @@ export class GraphIndexer implements Disposable, MapIndexReader {
     const policy = this._exclusions();
     const seen = new Set<string>();
     let hiddenByPolicy = 0;
+    const unread: Record<string, number> = {};
     const admit = (absolute: string): void => {
       const rel = toNodeId(roots, absolute);
-      if (!rel || !isGraphIndexablePath(rel)) return;
+      if (!rel) return;
+      if (!isGraphIndexablePath(rel)) {
+        const kind = unreadSourceKind(rel);
+        if (kind && !hasExcludedSegment(rel, policy)) unread[kind] = (unread[kind] ?? 0) + 1;
+        return;
+      }
       /* The dot rule can't live in the enumerator's exclude glob — VS Code's
          pattern has no way to express "any segment starting with a dot" — so
          it is enforced here, after enumeration, for both discovery paths. */
@@ -586,6 +593,7 @@ export class GraphIndexer implements Disposable, MapIndexReader {
     /* Reported to the map so removing a large slice of a workspace is never
        silent — see GraphSnapshot.hiddenByPolicyCount. */
     this._hiddenByPolicyCount = hiddenByPolicy;
+    this._unreadSource = unread;
     return seen;
   }
 
@@ -776,6 +784,7 @@ export class GraphIndexer implements Disposable, MapIndexReader {
       indexedImportEdgeCount: indexedImportEdges.length,
       renderedImportEdgeCount: edges.length,
       hiddenByPolicyCount: this._hiddenByPolicyCount,
+      ...(Object.keys(this._unreadSource).length ? { unreadSource: this._unreadSource } : {}),
       gitignoreApplied: this._gitignoreApplied,
       seq: this._seq,
     };
@@ -1006,6 +1015,7 @@ export class GraphIndexer implements Disposable, MapIndexReader {
       indexedImportEdgeCount: indexedEdges.length,
       renderedImportEdgeCount: edges.length,
       hiddenByPolicyCount: this._hiddenByPolicyCount,
+      ...(snapshot.unreadSource ? { unreadSource: snapshot.unreadSource } : {}),
       gitignoreApplied: this._gitignoreApplied,
       seq: this._seq,
       delta,
@@ -1051,6 +1061,6 @@ export class GraphIndexer implements Disposable, MapIndexReader {
     re-exports, module names) — the cue to rebuild the resolve context. */
 function declarationsChanged(previous: FileFacts | undefined, next: FileFacts): boolean {
   if (!previous) return true;
-  return JSON.stringify([previous.cs, previous.php, previous.py, previous.pyRe])
-    !== JSON.stringify([next.cs, next.php, next.py, next.pyRe]);
+  return JSON.stringify([previous.cs, previous.php, previous.godot, previous.py, previous.pyRe])
+    !== JSON.stringify([next.cs, next.php, next.godot, next.py, next.pyRe]);
 }

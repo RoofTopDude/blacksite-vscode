@@ -170,8 +170,12 @@ describe("what the chat answers while it is on", () => {
 
   it("tells the chat's agents that nothing is reviewed, and not a lane that has its own reviewer", async () => {
     const { chat } = makeChat({ on: true });
-    Object.assign(chat, { _enabledMcpServers: () => [], _buildSkillRoster: () => "", _buildToolchainSummary: () => "" });
+    Object.assign(chat, {
+      _enabledMcpServers: () => [], _buildSkillRoster: () => "", _buildToolchainSummary: () => "",
+      _projectsInPlay: () => [""], _projectCommands: { describe: () => "- npm test" },
+    });
     const mine = await chat._buildWorkspaceContextBlock();
+    expect(mine.live).toContain("How this has been run before");
     expect(mine.live).toContain("Bypass permissions");
     expect(mine.combined).toContain("Bypass permissions");
     expect(mine.stable).not.toContain("Bypass permissions");

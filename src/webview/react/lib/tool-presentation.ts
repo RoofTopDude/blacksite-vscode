@@ -257,6 +257,13 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
       };
     case "browser_screenshot":
       return { label: "Screenshot captured", preview: joinParts([formatBytes(result?.sizeBytes), hostLabel(result?.url), result?.fullPage ? "full page" : "viewport"]), state: "ok", mediaDataUrl: readStr(result?.dataUrl), mediaLabel: hostLabel(result?.url) || "Screenshot preview" };
+    case "fresh_look":
+      return {
+        label: "Fresh look",
+        preview: joinParts([shortText((Array.isArray(result?.weakest) ? result.weakest : []).map((entry: { what?: unknown }) => readStr(entry?.what)).filter(Boolean).join(" · "), 140), readStr(result?.cost)]),
+        state: result?.ok === false ? "fail" : "ok",
+        ...none,
+      };
     case "ui_preview_export":
     case "video_clip": {
       const files = Array.isArray(result?.files) ? result.files as Array<{ path?: unknown; bytes?: unknown }> : [];
@@ -979,8 +986,9 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "diagram_read": return { verb: "Reading diagram", target: readStr(data.name) };
     case "diagram_save": return { verb: "Saving diagram", target: readStr(data.name) };
     case "diagram_edit": return { verb: "Editing diagram", target: readStr(data.name) };
-    case "ui_preview_render": return { verb: "Looking at", target: readStr(data.library) || ({ audio: "a sound", model: "a model", deck: "the slides", video: "a video", chart: "a chart", diagram: "a diagram" }[readStr(data.type)] ?? "a preview") };
+    case "ui_preview_render": return { verb: "Looking at", target: readStr(data.library) || ({ audio: "a sound", model: "a model", deck: "the slides", video: "a recording", image: "a picture", chart: "a chart", diagram: "a diagram" }[readStr(data.type)] ?? "a preview") };
     case "ui_show": return { verb: "Showing", target: readStr(data.title) || readStr(data.library) || "a preview" };
+    case "fresh_look": return { verb: "Asking for a fresh look at", target: shortText(data.target, 40) };
     case "video_clip": return { verb: "Cutting", target: base(data.path) };
     case "ui_preview_export": return { verb: "Saving", target: base(data.path) };
     case "library_find": return { verb: "Searching library", target: shortText(data.query || data.kind || "", 40) };

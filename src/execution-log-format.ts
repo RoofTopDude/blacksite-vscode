@@ -1,4 +1,5 @@
 import type { AgentEvent } from "./agent-session.js";
+import { LOG_FORMAT } from "./log-condenser.js";
 import { redactSecretsInText as redactPromptPreview, sanitizeForLogging } from "./shared/redaction.js";
 
 export interface TurnLogMetadata {
@@ -20,7 +21,8 @@ export interface StructuredLogContext {
 
 export interface StructuredLogEntry {
   ts: string;
-  kind: "session_start" | "turn_start" | "turn_end" | "event";
+  /** `script` is code a model wrote to call tools with; `environment` says what changed about the setup. */
+  kind: "session_start" | "environment" | "turn_start" | "turn_end" | "event" | "script";
   sessionId?: string;
   provider?: string;
   model?: string;
@@ -45,6 +47,7 @@ export function buildPromptPreview(text: string, limit = 160): string {
 
 export function createSessionStartEntry(
   ctx: StructuredLogContext,
+  environment: Record<string, unknown> = {},
 ): StructuredLogEntry {
   return {
     ts: ctx.ts,
@@ -53,6 +56,7 @@ export function createSessionStartEntry(
     provider: ctx.provider,
     model: ctx.model,
     workspaceRoot: ctx.workspaceRoot,
+    data: { format: LOG_FORMAT, ...environment },
   };
 }
 

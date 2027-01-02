@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "d0b383801c6c6cb9",
+    "bodySha256": "da4627b4391ef84a",
     "body": {
       "model": "gpt-4.1",
       "messages": [
@@ -100,7 +100,7 @@
           "library_find",
           "library_save"
         ],
-        "sha256": "12daa1bcb44c2d63"
+        "sha256": "4d5632286e0c7d4f"
       },
       "tool_choice": "auto",
       "stream": true,

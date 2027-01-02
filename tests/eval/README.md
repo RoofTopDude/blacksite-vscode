@@ -90,6 +90,11 @@ Scenarios:
 
 - `delegation-fanout`: a loop with three tickets in three packages, two lanes at a time.
 - `cross-module-refactor`: a plan run that renames a shared helper across two services and fixes its rounding.
+- `look-and-listen`: a plan run over things that have to be watched, heard or read. One frame of a film, a gap in a sound, one window of twelve, and a check that prints errors and exits 0.
+
+`replay/look-and-listen.spec.ts` checks without a model that each fault of `look-and-listen` is really there, that the verifier fails an untouched workspace, and that it passes the right answers.
+
+Not covered by a scenario, because a person has to judge them: whether a window opens where the user can see it, whether the same request in a new chat goes straight to the command that worked, and whether a result is preferred in a blind comparison with one made without the `interactive-work` skill.
 
 The live suite has not been run yet; see `baselines/README.md`.
 

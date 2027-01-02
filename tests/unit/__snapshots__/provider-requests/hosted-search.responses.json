@@ -5,7 +5,7 @@
       "authorization": "<volatile>",
       "content-type": "application/json"
     },
-    "bodySha256": "65fc8ce4d3187473",
+    "bodySha256": "df1603dc97e4d86e",
     "body": {
       "model": "o4-mini",
       "input": [
@@ -34,7 +34,7 @@
           "tool_search",
           "web_search"
         ],
-        "sha256": "9e28e3781119bbdb"
+        "sha256": "d1e9b9d6321b4a64"
       },
       "tool_choice": "auto",
       "stream": true,

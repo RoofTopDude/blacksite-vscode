@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { readPictureSeries } from "./picture-series.js";
 
 export const CLIP_CACHE_DIR = ".blacksite/cache/clips";
 const CACHE_DAYS = 30;
@@ -40,4 +41,10 @@ export class ClipCache {
   }
 }
 
-export const stampOf = (file: string): [string, number, number] => { const { size, mtimeMs } = fs.statSync(file); return [file, size, Math.round(mtimeMs)]; };
+export function stampOf(file: string): [string, number, number] {
+  const series = readPictureSeries(file);
+  // A folder says nothing about the pictures in it being written again under the same names.
+  const from = series && "pictures" in series ? [series.pictures[0]!, series.pictures.at(-1)!, ...(series.sound ? [series.sound] : [])] : [file];
+  const stats = from.map((each) => fs.statSync(each));
+  return [file, stats.reduce((sum, { size }) => sum + size, series && "pictures" in series ? series.pictures.length : 0), Math.round(Math.max(...stats.map(({ mtimeMs }) => mtimeMs)))];
+}
