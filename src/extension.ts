@@ -35,6 +35,7 @@ import { SkillsProvider } from "./skills-provider.js";
 import { PlanningProvider } from "./planning-provider.js";
 import { LibraryProvider } from "./library/library-provider.js";
 import { createDataWorkbench, DataProvider } from "./data-provider.js";
+import { AgentDatabaseTools } from "./database/agent-tools.js";
 import { ExternalDataProvider } from "./external-data-provider.js";
 import { ExtensionUpdater } from "./update-service.js";
 import { buildWorkspaceRoots, GraphIndexer, ProjectBook, HierarchySnapshot, RelationshipSnapshot, resolveToNodeId, StructuralSnapshot, toNodeId } from "@blacksite-agent/map-core";
@@ -600,6 +601,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   dataProvider.connect({ draft: dataChat.createQueryDraft("SQLite"), attach });
   const externalDataProvider = new ExternalDataProvider(context, { draft: dataChat.createQueryDraft("PostgreSQL"), attach });
   context.subscriptions.push(externalDataProvider);
+  dataChat.setDatabases(new AgentDatabaseTools(externalDataProvider.service.agent), (target) => externalDataProvider.show(target));
 
   // ── Webview panel ──────────────────────────────────────────
   /* One icon and one view, which shows one page at a time under a row of tabs. Each page keeps

@@ -570,7 +570,7 @@ function handleIncoming(msg: IncomingMessage): void {
           String(msg.rationale || ""),
           String(msg.browserProposalId || ""),
           Array.isArray(msg.previews) ? msg.previews : [],
-          { irreversible: msg.irreversible === true, similar: String(msg.similar || ""), rule: String(msg.rule || "") },
+          { irreversible: msg.irreversible === true, similar: String(msg.similar || ""), rule: String(msg.rule || ""), only: String(msg.only || "") },
         );
       }
       break;

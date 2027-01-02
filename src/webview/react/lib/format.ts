@@ -547,7 +547,8 @@ export const TOOL_GROUPS: ToolGroupDef[] = [
   { label: "Codebase Map", tools: ["map_overview", "map_find", "map_relationships", "map_impact", "map_path", "map_project_set", "map_note_add", "map_note_list", "map_note_update", "map_note_remove"] },
   { label: "Memory", tools: ["memory_append", "memory_read", "memory_search"] },
   { label: "Skills", tools: ["skill_read", "skill_list", "skill_write"] },
-  { label: "Data", tools: ["db_list_objects", "db_describe_object", "db_preview_rows", "db_run_read_query", "db_preview_write_query", "db_vector_search", "db_list_saved_queries"] },
+  { label: "External databases", tools: ["database_list", "database_schema", "database_query"] },
+  { label: "Blacksite's own store", tools: ["db_list_objects", "db_describe_object", "db_preview_rows", "db_run_read_query", "db_preview_write_query", "db_vector_search", "db_list_saved_queries"] },
   { label: "Reference", tools: ["reference_list", "reference_read", "reference_search", "reference_query_spreadsheet", "reference_zoom_image", "reference_vector_search", "reference_context_read", "reference_context_write"] },
   { label: "Transcript", tools: ["transcript_read", "transcript_document"] },
   { label: "Diagrams", tools: ["diagram_check", "diagram_read", "diagram_save", "diagram_edit"] },
@@ -571,6 +572,9 @@ export const ALL_TOOL_NAMES: string[] = TOOL_GROUPS.flatMap((g) => g.tools);
 
 export const TOOL_LABELS: Record<string, string> = {
   antigravity_tool: "Antigravity",
+  database_list: "List Databases",
+  database_schema: "Database Tables",
+  database_query: "Database Query",
   work_graph: "Work Graph",
   map_overview: "Map Overview",
   map_find: "Map Search",

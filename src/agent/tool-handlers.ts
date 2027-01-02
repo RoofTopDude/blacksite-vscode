@@ -57,6 +57,29 @@ const graph = provided("graphProvider", "The Codebase Map is not available in th
   (provider, call, host) => provider.dispatch(operation(call), call.payload, { sessionId: host.sessionId }));
 const data = provided("dataProvider", "The local database is not available in this context.",
   (provider, call, host) => provider.dispatch(operation(call), call.payload, { signal: host.signal }));
+/** Reads from a database the user shared. Where the user wants to be asked, once in each chat. */
+async function* database(host: ToolHost, call: ToolCall): AsyncGenerator<AgentEvent, unknown> {
+  const provider = host.opts.databaseProvider;
+  if (!provider) return fail("The user's databases are not available in this context.");
+  const op = operation(call);
+  const title = host.chatTitle();
+  const about = { chat: host.sessionId, toolCallId: call.tc.id, ...(title ? { title } : {}), ...(host.signal ? { signal: host.signal } : {}) };
+  const asks = provider.asks(op, call.payload, host.sessionId);
+  if (asks) {
+    const outcome = yield* host.approve(
+      call.tc, { category: "database", tier: "read", family: asks.connection }, asks.description, undefined, call.payload, undefined, { only: "Allow in this chat" },
+    );
+    if (!outcome.granted) {
+      if (!outcome.deferredMessage && !outcome.deniedByPolicy) provider.refused(asks.connection, call.payload, about);
+      return refusal(outcome,
+        "Reading this database needs the user's approval, but this run has no interactive approver, so it was denied.",
+        "The user said no to reading this database. Carry on without it, or ask them what they would prefer.");
+    }
+    provider.allowed(asks.connection, host.sessionId);
+  }
+  return provider.dispatch(op, call.payload, about);
+}
+
 const reference = provided("referenceProvider", "Reference files are not available in this context.",
   (provider, call, host) => provider.dispatch(operation(call), call.payload, { sessionId: host.sessionId, signal: host.signal }));
 const loops = provided("loopProvider", "Ticket Loops are not available in this workspace.",
@@ -360,6 +383,7 @@ const FAMILIES: Readonly<Record<string, ToolHandler>> = {
   work: workGraph,
   graph,
   data,
+  database,
   skill: skills,
   reference,
   loop: loops,

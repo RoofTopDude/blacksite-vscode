@@ -19,6 +19,10 @@ import {
 } from "../tool-result-paging.js";
 import { ContextArchive } from "../context/archive.js";
 import { browserTool } from "../browser/privacy.js";
+import { databaseTool } from "../database/kept.js";
+
+/** How a page of a private result begins, so that the saved copy of it can be recognised. */
+export const PRIVATE_PAGE = '{"ok":true,"private":true';
 
 type OverflowLookup = { ok: true; fullText: string } | { ok: false; error: string };
 
@@ -26,6 +30,7 @@ export class ToolOutputStore {
   readonly archive: ContextArchive;
 
   private readonly _inlineLimit: () => number;
+  private readonly _private = new Set<string>();
 
   /** `inlineLimit` may be a getter, read on every cap, so a settings change applies to the next
    *  result. At the default limit results are cut as they always were (the head); at any other
@@ -50,17 +55,22 @@ export class ToolOutputStore {
    * Archive the full text of `stringified` and return what goes to the model: the text itself, or
    * a capped prefix with a paging notice when it is over the inline limit.
    */
-  cap(toolCallId: string, stringified: string, toolName?: string): string {
-    // Browser and web results are redacted before anything else persists them (see
-    // browser/privacy.ts), so their raw text stays in memory. So does a result whose tool is not
-    // known, since nothing then says it is safe to write.
-    const persist = toolName !== undefined && !browserTool(toolName);
+  cap(toolCallId: string, stringified: string, toolName?: string, readBack?: unknown): string {
+    // Browser, web and outside database results are redacted before anything else persists them
+    // (browser/privacy.ts, database/kept.ts), so their raw text stays in memory. So does a page of
+    // one, and a result whose tool is not known, since nothing then says it is safe to write.
+    const hidden = toolName !== undefined && (browserTool(toolName) || databaseTool(toolName)) || this.isPrivate(readBack);
+    if (hidden) this._private.add(toolCallId);
+    const persist = toolName !== undefined && !hidden;
     this.archive.put(toolCallId, stringified, toolName, { persist });
     const limit = this.inlineLimit;
     return limit === DEFAULT_PAGE_CHAR_LIMIT
       ? capToolResult(stringified, toolCallId, limit, JSON_ESCAPED_NEWLINE).content
       : capToolResultKeepingEnds(stringified, toolCallId, limit, JSON_ESCAPED_NEWLINE).content;
   }
+
+  /** Whether this call's result holds values that are not written down. */
+  isPrivate(toolCallId: unknown): boolean { return typeof toolCallId === "string" && this._private.has(toolCallId); }
 
   /** Shared lookup for both paging tools: a stored full text, or a uniform not-found error. */
   private _lookup(toolCallId: string): OverflowLookup {
@@ -91,6 +101,7 @@ export class ToolOutputStore {
     const page = pageResult(lookup.fullText, offset, limit, JSON_ESCAPED_NEWLINE);
     return {
       ok: true,
+      ...(this.isPrivate(toolCallId) ? { private: true } : {}),
       toolCallId,
       offset: page.offset,
       totalLength: page.totalLength,
@@ -119,6 +130,7 @@ export class ToolOutputStore {
     });
     return {
       ok: true,
+      ...(this.isPrivate(toolCallId) ? { private: true } : {}),
       toolCallId,
       pattern,
       totalMatches: search.totalMatches,

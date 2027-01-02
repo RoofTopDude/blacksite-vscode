@@ -16,6 +16,7 @@ import { ApprovalButtons } from "./ApprovalButtons";
 import { BrowserProposalBody, BrowserProposalPlaceholder } from "./BrowserApprovals";
 import { Markdown } from "./Markdown";
 import { Delta } from "./StatusBar";
+import { QueryResult } from "./QueryResult";
 import { TerminalPane, shellCommandLine } from "./TerminalPane";
 import { ToolIcon } from "./ToolIcon";
 
@@ -194,6 +195,7 @@ function CallDetail({ call, elapsedMs, live }: { call: ToolCall; elapsedMs: numb
     </>
   );
   const shown = isTerminalTool(call.toolName) && !waiting;
+  const query = call.toolName === "database_query";
   return (
     <div className="flex flex-col gap-2.5">
       {outcome && <p className="text-xs leading-snug text-muted-foreground">{outcome}</p>}
@@ -212,7 +214,9 @@ function CallDetail({ call, elapsedMs, live }: { call: ToolCall; elapsedMs: numb
       )}
       {!!call.search?.sources.length && <SearchResults found={call.search} />}
       {shown && <TerminalPane output={call.output} input={call.input} elapsedMs={elapsedMs} live={live} />}
-      {shown || call.change || call.search?.sources.length
+      {query && <QueryResult call={call} done={!waiting && call.state !== "running"} />}
+      {query && state === "fail" && <Detail title="Result" value={String((call.result as { error?: unknown } | undefined)?.error ?? result.text)} error />}
+      {query ? null : shown || call.change || call.search?.sources.length
         ? <details className="tool-raw"><summary>Raw input and result</summary><div className="flex flex-col gap-2.5 pt-2">{raw}</div></details>
         : raw}
     </div>

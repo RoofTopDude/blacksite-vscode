@@ -19,6 +19,7 @@ function mcpApprovalLabel(rule: string): string {
  * follows from what the runtime said about the call:
  *
  *  - cannot be undone: Allow once or Deny, nothing that would cover a later call;
+ *  - something with an answer of its own, such as reading a database in this chat: that, or Deny;
  *  - the project's own checks: one click runs them without asking from now on;
  *  - everything else: this call, similar calls until the turn ends, or a saved rule.
  */
@@ -35,6 +36,14 @@ export function ApprovalButtons({ turnId, toolCallId, rule, choices }: { turnId:
         <span className="text-xs text-muted-foreground" title="Commands like this are always asked about, whatever you allowed before.">
           This can't be undone.
         </span>
+      </div>
+    );
+  }
+  if (choices.only) {
+    return (
+      <div className="flex flex-wrap gap-1.5">
+        <Button type="button" size="sm" onClick={() => answer("allow")}>{choices.only}</Button>
+        {deny}
       </div>
     );
   }

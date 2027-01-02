@@ -41,6 +41,8 @@ export interface ToolHost {
   readonly requestMode: ActiveRequestMode;
   readonly runtimeState: SessionRuntimeState;
   readonly toolOutput: ToolOutputStore;
+  /** What the user calls this chat: how it began. */
+  chatTitle(): string | undefined;
 
   // Approvals and questions
   /** The turn's standing permission to edit files, given by an "allow all" on an edit. */

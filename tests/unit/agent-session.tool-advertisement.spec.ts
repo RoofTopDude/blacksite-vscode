@@ -62,6 +62,7 @@ function fullyWiredOverrides(): Partial<Opts> {
     freshLookProvider: { enabled: () => true } as unknown as Opts["freshLookProvider"],
     referenceProvider: stub(),
     skillProvider: stub(),
+    databaseProvider: { available: () => true } as unknown as Opts["databaseProvider"],
     dataProvider: stub(),
     sequenceProvider: stub(),
     researchProvider: stub(),

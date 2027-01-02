@@ -652,6 +652,12 @@ export function toolResultPresentation(toolName: string, rawResult: any): ToolPr
     case "subagent_followup":
       // A failed follow-up still carries partialAnswer, which is the part worth previewing.
       return { label: result?.ok ? "Lane follow-up complete" : "Lane follow-up failed", preview: joinParts([result?.subRequestId || "", result?.toolRounds != null ? countLabel(result.toolRounds, "tool round") : "", shortText(result?.answer || result?.partialAnswer || result?.error || "", 90)]), state: result?.ok ? "ok" : "fail", ...none };
+    case "database_list":
+      return { label: countLabel(Array.isArray(result?.connections) ? result.connections.length : 0, "connection"), preview: shortText((result?.connections ?? []).map((entry: any) => readStr(entry?.name)).filter(Boolean).join(", "), 90), state: "ok", ...none };
+    case "database_schema":
+      return { label: result?.table ? countLabel(Array.isArray(result.columns) ? result.columns.length : 0, "column") : countLabel(Array.isArray(result?.tables) ? result.tables.length : 0, "table"), preview: readStr(result?.connection), state: "ok", ...none };
+    case "database_query":
+      return { label: countLabel(readNum(result?.rowCount) ?? 0, "row"), preview: joinParts([countLabel(readNum(result?.rowCount) ?? 0, "row"), result?.more ? "may be more" : "", readStr(result?.savedAs) ? `saved as ${result.savedAs}` : ""]), state: "ok", ...none };
     case "mcp_list_tools":
       return { label: Array.isArray(result?.tools) ? countLabel(result.tools.length, "tool") : "Tools listed", preview: shortText(result?.server?.url || "", 70), state: "ok", ...none };
     case "mcp_call_tool":
@@ -996,6 +1002,9 @@ export function toolIntentPhrase(toolName: string, input: any): { verb: string; 
     case "memory_append": return { verb: "Remembering", target: shortText(data.note, 40) };
     case "memory_search": case "memory_read": return { verb: "Recalling", target: shortText(data.query, 40) };
     case "mcp_call_tool": return { verb: "Calling", target: readStr(data.toolName) };
+    case "database_list": return { verb: "Listing", target: "your databases" };
+    case "database_schema": return { verb: "Looking up", target: readStr(data.table) ? shortText(data.table, 48) : `tables${readStr(data.connection) ? ` in ${data.connection}` : ""}` };
+    case "database_query": return { verb: "Querying", target: shortText(readStr(data.connection) || "your database", 40) };
     case "mcp_list_tools": return { verb: "Listing", target: hostLabel(data.server?.url) };
     case "mcp_list_resources": return { verb: "Listing resources", target: readStr(data.serverId) };
     case "mcp_read_resource": return { verb: "Reading", target: shortText(data.uri, 40) };

@@ -40,6 +40,9 @@ export interface ReadResult {
   ms: number;
 }
 
+/** What the agent ran and got, whole, for as long as the window is open. It is never written anywhere. */
+export interface LiveResult { connection: string; name: string; sql: string; result?: ReadResult }
+
 export interface ReadLimits {
   rows: number;
   /** Characters across the whole result. */

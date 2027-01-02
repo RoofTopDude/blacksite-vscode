@@ -2,6 +2,7 @@
    went. Never what came back. */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { withoutValues } from "./kept.js";
 import { statementShape } from "./statement-shape.js";
 import type { ActivityEntry, Failure } from "./types.js";
 
@@ -9,8 +10,7 @@ const KEPT = 500;
 
 /** Why it failed, without the value that Postgres quotes when one does not fit. */
 export function problemText(failure: Failure): string {
-  if (failure.code && /^2[23]/.test(failure.code)) return "A value did not fit.";
-  return (failure.kind === "permission" ? failure.detail : undefined) ?? failure.message;
+  return withoutValues((failure.kind === "permission" ? failure.detail : undefined) ?? failure.message, failure.code);
 }
 
 export class ActivityLog {

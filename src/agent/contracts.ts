@@ -16,6 +16,7 @@ import type { ResearchContext } from "../browser/approval-types.js";
 import type { QCardQuestion, QuestionAnswer } from "../shared/questions.js";
 import type { PreviewProblem } from "../question-previews.js";
 import type { UiPreferenceRecord } from "./question-card.js";
+import type { DatabaseToolProvider } from "../database/agent-tools.js";
 import type { ContextReport } from "../context/report.js";
 import type { WorkspaceContextParts } from "../context/layout.js";
 import type { ContextFlags } from "../context/flags.js";
@@ -111,6 +112,8 @@ export interface ApprovalChoices {
   similar?: string;
   /** The rule "always allow" saves. */
   rule?: string;
+  /** The one answer besides Deny, in words, when it covers neither this call alone nor the turn. */
+  only?: string;
 }
 
 /** One piece of a running command's output, for AgentSessionOptions.onToolOutput. */
@@ -562,6 +565,8 @@ export interface AgentSessionOptions {
   refreshToolchains?: () => Promise<void>;
   /** Backs the db_* tools with the embedded database surface (read-only + classify). */
   dataProvider?: DataToolProvider;
+  /** Databases outside the project that the user shared with the agent (src/database). */
+  databaseProvider?: DatabaseToolProvider;
   /** Backs the reference_* tools with permanent per-conversation attachment storage. */
   referenceProvider?: ReferenceToolProvider;
   /** Backs the skill_* tools with the workspace/user/bundled skill catalog. */

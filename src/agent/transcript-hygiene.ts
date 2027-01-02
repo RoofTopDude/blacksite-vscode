@@ -6,6 +6,8 @@
 */
 import { sanitizeOversizedToolInputs, type AgentMessage, type ContentBlock, type MediaBlock } from "@blacksite-agent/llm";
 import { browserTool, redactBrowserPayload } from "../browser/privacy.js";
+import { databaseTool, keptInput, keptResultText } from "../database/kept.js";
+import { PRIVATE_PAGE } from "./tool-output-store.js";
 import type { PendingGateState } from "../session-state.js";
 
 
@@ -89,11 +91,31 @@ export function sanitizePendingGateForPersistence(gate: PendingGateState | undef
 /** The text {@link stripMediaForPersistence} leaves where a picture, sound or video was. */
 export const persistedStub = (type: MediaBlock["type"]): string => `[${type} omitted from persisted transcript]`;
 
+const READS_BACK: ReadonlySet<string> = new Set(["tool_output_page", "tool_output_search"]);
+export const PAGE_NOT_KEPT = "[Part of an earlier result, omitted from the saved transcript. Ask for it again if you need it.]";
+
+/** What was searched for in a result can be a value from it. */
+export function withoutPattern(input: unknown): Record<string, unknown> {
+  const { pattern, ...rest } = (input ?? {}) as Record<string, unknown>;
+  return pattern === undefined ? rest : { ...rest, pattern: "[not kept]" };
+}
+
 export function stripMediaForPersistence(messages: AgentMessage[]): AgentMessage[] {
   const browserIds = new Set<string>();
+  const databaseCalls = new Map<string, string>();
+  /** Calls that read one of the above back, a page at a time. */
+  const readBack = new Set<string>();
   for (const message of messages) {
     if (Array.isArray(message.content)) for (const block of message.content) {
-      if (block.type === "tool_use" && browserTool(block.name)) browserIds.add(block.id);
+      // The call it reads may have been compacted away, so a page also says so itself.
+      if (block.type === "tool_result" && typeof block.content === "string" && block.content.startsWith(PRIVATE_PAGE)) readBack.add(block.tool_use_id);
+      if (block.type !== "tool_use") continue;
+      if (browserTool(block.name)) browserIds.add(block.id);
+      else if (databaseTool(block.name)) databaseCalls.set(block.id, block.name);
+      else if (READS_BACK.has(block.name)) {
+        const from = String((block.input as Record<string, unknown>)?.["toolCallId"] ?? "");
+        if (browserIds.has(from) || databaseCalls.has(from) || readBack.has(from)) readBack.add(block.id);
+      }
     }
   }
   return sanitizeOversizedToolInputs(messages).map((msg) => {
@@ -104,6 +126,10 @@ export function stripMediaForPersistence(messages: AgentMessage[]): AgentMessage
         if (isMedia(b)) return { type: "text", text: persistedStub(b.type) };
         if (b.type === "tool_use" && browserTool(b.name)) return { ...b, input: redactBrowserPayload(b.input) as Record<string, unknown> };
         if (b.type === "tool_result" && browserIds.has(b.tool_use_id)) return { ...b, content: "[Browser/research result omitted from persisted transcript. Inspect current state and request fresh approval before entry.]" };
+        if (b.type === "tool_use" && databaseTool(b.name)) return { ...b, input: keptInput(b.input) };
+        if (b.type === "tool_result" && databaseCalls.has(b.tool_use_id)) return { ...b, content: keptResultText(databaseCalls.get(b.tool_use_id)!, b.content) };
+        if (b.type === "tool_use" && readBack.has(b.id)) return { ...b, input: withoutPattern(b.input) };
+        if (b.type === "tool_result" && readBack.has(b.tool_use_id)) return { ...b, content: PAGE_NOT_KEPT };
         return b;
       }),
     };

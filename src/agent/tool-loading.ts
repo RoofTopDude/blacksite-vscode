@@ -20,7 +20,7 @@
 
 import type { ToolDefinition } from "../tools/definitions.js";
 import {
-  CODE_INTEL_TOOLS, DATA_TOOLS, DIAGNOSTICS_TOOLS, DIAGRAM_TOOLS, GIT_TOOLS, GRAPH_TOOLS, LOOP_TOOLS, MEMORY_TOOLS, WORK_GRAPH_TOOLS,
+  CODE_INTEL_TOOLS, DATABASE_TOOLS, DATA_TOOLS, DIAGNOSTICS_TOOLS, DIAGRAM_TOOLS, GIT_TOOLS, GRAPH_TOOLS, LOOP_TOOLS, MEMORY_TOOLS, WORK_GRAPH_TOOLS,
   AGENT_MEMORY_TOOLS, PLANNING_TOOLS, REFERENCE_TOOLS, RESEARCH_TOOLS, RESULT_PAGING_TOOLS, SEQUENCE_TOOLS,
   SERVICE_TOOLS, SKILL_TOOLS, SUBAGENT_TOOLS, BACKGROUND_TOOLS, TEST_TOOLS, TICKET_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS,
   TRANSCRIPT_TOOLS, UI_TOOLS, WORKSPACE_TOOLS, WORKTREE_TOOLS, BROWSER_TOOLS, CONTEXT_TOOLS, FRESH_LOOK_TOOLS,
@@ -62,7 +62,8 @@ const TOOL_FAMILIES: ReadonlyArray<{ label: string; tools: readonly ToolDefiniti
   { label: "Large-result paging", tools: RESULT_PAGING_TOOLS },
   { label: "Working memory (what your context holds; set results aside)", tools: CONTEXT_TOOLS },
   { label: "Attached references and documents", tools: REFERENCE_TOOLS },
-  { label: "Data workbench (SQLite and vector search)", tools: DATA_TOOLS },
+  { label: "The user's databases (PostgreSQL connections they shared with you: list them, look up tables, run a read)", tools: DATABASE_TOOLS },
+  { label: "Blacksite's own local store for this project (SQLite: chats, files it has read, and search over them)", tools: DATA_TOOLS },
   { label: "Execution Runs (recorded browser and local tool sequences)", tools: SEQUENCE_TOOLS },
   { label: "Ticket Loops", tools: LOOP_TOOLS },
   { label: "Browser automation", tools: BROWSER_TOOLS },

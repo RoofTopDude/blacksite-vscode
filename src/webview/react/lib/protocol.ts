@@ -440,7 +440,7 @@ export type IncomingMessage =
   | { type: "stream_tool_output"; id: string; toolCallId?: string; chunks?: Array<{ stream: "stdout" | "stderr"; text: string }>; capped?: boolean; laneId?: string }
   | { type: "stream_approval_pending"; id: string; toolCallId?: string; description?: string; tier?: string; unrecognizedCommand?: boolean; laneId?: string; rationale?: string; browserProposalId?: string; previews?: DiffPreview[];
       /** Which answers the card offers (ApprovalChoices in agent-session.ts). */
-      irreversible?: boolean; similar?: string; rule?: string }
+      irreversible?: boolean; similar?: string; rule?: string; only?: string }
   | { type: "stream_approval_result"; id: string; toolCallId?: string; granted?: boolean; decision?: ApprovalDecision; laneId?: string }
   /** The approval mode's decision on a gated call: auto mode "allowed" it or "escalated" it to the
    *  user, or it ran because permissions are "bypassed". */

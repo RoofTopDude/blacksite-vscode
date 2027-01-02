@@ -183,6 +183,7 @@ const UNTRUSTED_LABELS: Record<string, string> = {
   browser: "pages in the browser",
   mcp: "MCP tool results",
   service: "issue tracker, wiki or repository-host content",
+  database: "rows from an outside database",
 };
 
 export function describeUntrustedSources(sources: readonly string[]): string {

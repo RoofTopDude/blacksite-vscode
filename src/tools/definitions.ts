@@ -930,24 +930,56 @@ export const MEMORY_TOOLS: ToolDefinition[] = [
   ),
 ];
 
+export const DATABASE_TOOLS: ToolDefinition[] = [
+  tool(
+    "database_list",
+    "database.list",
+    "List the outside databases the user has connected and shared with you: name, version, environment, how many tables you may read, and saved queries. Names only; you are never given an address or a password.",
+    {},
+  ),
+  tool(
+    "database_schema",
+    "database.schema",
+    "Look up tables in one of the user's databases. With `table`: its columns, types, keys, links to other tables, indexes and estimated row count. Without: the tables you may read. Look here before writing a query. You only see what the user shared; if something you need is missing, say so.",
+    {
+      connection: str("The connection's name from database_list. Leave out when there is only one"),
+      table: str("One table or view to describe, such as orders or billing.invoices"),
+      search: str("List only tables with this text in their name or comment"),
+    },
+  ),
+  tool(
+    "database_query",
+    "database.query",
+    "Run one read on one of the user's databases (PostgreSQL) and get the rows back: a SELECT, WITH, VALUES, TABLE, SHOW, or EXPLAIN of one. It runs in a read-only transaction that is always rolled back, with a 30 second limit, and the user can see it in External Data. Nothing can be changed from here: when data or a schema has to change, write a migration or a script for the user to run. Pass values through `params`, name the columns you need, and prefer totals over long lists; this may be a live system.",
+    {
+      connection: str("The connection's name from database_list. Leave out when there is only one"),
+      sql: str("One statement, with $1, $2 where values go"),
+      params: arr({ type: ["string", "number", "boolean", "null"] }, "The values for $1, $2, in order"),
+      max_rows: num("Maximum rows to return (default 200, max 1000)"),
+      save_as: str("Also save the query under this name, so the user finds it in External Data. Only when they would want to run it again"),
+    },
+    ["sql"],
+  ),
+];
+
 export const DATA_TOOLS: ToolDefinition[] = [
   tool(
     "db_list_objects",
     "data.list_objects",
-    "List the local database catalog: tables, views, vector collections, saved queries, and jobs. Inspect this before proposing SQL so you use real object names.",
+    "List what is in Blacksite's own local store for this project (SQLite: chats, files it has read, and search over them): tables, views, search collections, and saved queries. It is not the user's application database; those are the database_* tools. Inspect this before proposing SQL so you use real object names.",
     {},
   ),
   tool(
     "db_describe_object",
     "data.describe_object",
-    "Describe a table or view: columns, types, indexes, row count, and DDL. Use to ground SQL in the real schema.",
+    "Describe a table or view in Blacksite's own local store: columns, types, indexes, row count, and DDL. Use to ground SQL in the real schema.",
     { name: str("Table or view name") },
     ["name"],
   ),
   tool(
     "db_preview_rows",
     "data.preview_rows",
-    "Preview rows from a table or view with pagination and an optional case-insensitive text filter. Read-only.",
+    "Preview rows from a table or view in Blacksite's own local store with pagination and an optional case-insensitive text filter. Read-only.",
     {
       name: str("Table or view name"),
       limit: num("Max rows to return (default 50, max 1000)"),
@@ -959,7 +991,7 @@ export const DATA_TOOLS: ToolDefinition[] = [
   tool(
     "db_run_read_query",
     "data.run_read_query",
-    "Run a read-only SQL statement (SELECT / WITH / EXPLAIN / read PRAGMA) and return rows. Write or destructive statements are rejected — use db_preview_write_query for those.",
+    "Run a read-only SQLite statement on Blacksite's own local store (SELECT / WITH / EXPLAIN / read PRAGMA) and return rows. Write or destructive statements are rejected — use db_preview_write_query for those.",
     {
       sql: str("A single read-only SQL statement"),
       maxRows: num("Maximum rows to return (default 200)"),
@@ -970,16 +1002,16 @@ export const DATA_TOOLS: ToolDefinition[] = [
   tool(
     "db_preview_write_query",
     "data.preview_write_query",
-    "Classify a write/DDL statement WITHOUT executing it, returning whether it is a write or destructive and what confirmation it needs. The agent never executes writes directly; surface this to the user for approval.",
+    "Classify a write/DDL statement for Blacksite's own local store WITHOUT executing it, returning whether it is a write or destructive and what confirmation it needs. The agent never executes writes directly; surface this to the user for approval.",
     { sql: str("A single SQL statement to classify") },
     ["sql"],
   ),
   tool(
     "db_vector_search",
     "data.vector_search",
-    "Semantic nearest-neighbour search over the local vector store. Provide query text (embedded locally) or a raw vector.",
+    "Search the files Blacksite has read for this project by meaning. Give query text, or a raw vector. Falls back to matching words when no embedding model is set up, and says so.",
     {
-      text: str("Query text to embed and search with"),
+      text: str("What to look for"),
       vector: arr({ type: "number" }, "Optional precomputed query vector (overrides text)"),
       topK: num("Number of results (default 10)"),
       collection: str("Optional collection name to scope the search"),
@@ -988,7 +1020,7 @@ export const DATA_TOOLS: ToolDefinition[] = [
   tool(
     "db_list_saved_queries",
     "data.list_saved_queries",
-    "List saved queries with their names and SQL so you can reuse or continue prior analysis.",
+    "List the saved queries of Blacksite's own local store with their names and SQL so you can reuse or continue prior analysis.",
     {},
   ),
 ];
@@ -2714,6 +2746,7 @@ export const ALL_TOOLS: ToolDefinition[] = [
   ...WORK_GRAPH_TOOLS,
   ...DIAGNOSTICS_TOOLS,
   ...MEMORY_TOOLS,
+  ...DATABASE_TOOLS,
   ...DATA_TOOLS,
   ...REFERENCE_TOOLS,
   ...GIT_TOOLS,

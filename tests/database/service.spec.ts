@@ -5,6 +5,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ActivityLog } from "../../src/database/activity-log.js";
+import { AgentDatabaseTools } from "../../src/database/agent-tools.js";
 import { DatabaseClient } from "../../src/database/connection-client.js";
 import { ConnectionStore, type Memory, type Secrets } from "../../src/database/connection-store.js";
 import { DatabaseService, type ServiceHost } from "../../src/database/database-service.js";
@@ -182,6 +183,28 @@ describe("the agent's side", () => {
     // Nothing the agent can ask for opens the user's login.
     expect(new Set(at.opened)).toEqual(new Set(["agent"]));
     expect((await at.service.activity({ id })).slice(0, 2)).toMatchObject([{ who: "agent", refused: true, problem: "permission denied for table customers" }, { who: "agent", rows: 1, chat: "Who buys most?" }]);
+  });
+
+  it("finds its way with its tools, and corrects itself from what Postgres says", async () => {
+    const tools = new AgentDatabaseTools(at.service.agent);
+    const call = { chat: "chat", title: "Who buys most?", toolCallId: "t1" };
+    expect(await tools.dispatch("list", {}, call)).toMatchObject({ connections: [{ name: "shop", access: "read only", sharedTables: 2, savedQueries: [{ name: "Best customer" }] }] });
+    expect(await tools.dispatch("schema", {}, call)).toMatchObject({ ok: true, tables: [{ name: "customers" }, { name: "orders" }] });
+    expect(await tools.dispatch("schema", { search: "ord" }, call)).toMatchObject({ tables: [{ name: "orders" }] });
+    const described = await tools.dispatch("schema", { table: "public.customers" }, call);
+    expect(described).toMatchObject({ table: "customers", primaryKey: ["id"], referencedBy: ["orders(customer_id) -> id"], notShared: expect.stringContaining("2 more columns are not shared") });
+    expect(JSON.stringify(described)).not.toMatch(/"email"|"api_token"/);
+    expect(await tools.dispatch("schema", { table: "orders" }, call)).toMatchObject({ foreignKeys: ["customer_id -> customers(id)"] });
+    expect(await tools.dispatch("schema", { table: "notes" }, call)).toMatchObject({ ok: false, error: expect.stringContaining("is shared with you") });
+    expect(await tools.dispatch("query", { sql: "select nmae from customers" }, call)).toMatchObject({ ok: false, code: "42703", error: expect.stringContaining("nmae"), position: 8 });
+    expect(await tools.dispatch("query", { sql: "select * from customers" }, call)).toMatchObject({ ok: false, code: "42501" });
+    expect(await tools.dispatch("query", { sql: "delete from orders" }, call)).toMatchObject({ ok: false });
+    const result = await tools.dispatch("query", { sql: "select id, name from customers where id <= $1 order by id", params: [3], max_rows: 2 }, call);
+    expect(result).toMatchObject({ ok: true, rowCount: 2, columns: ["id integer", "name text"], rows: [[1, "Customer 1"], [2, "Customer 2"]], more: expect.stringContaining("first 2 rows") });
+    // The user can open exactly what was run.
+    const live = tools.live("t1")!;
+    expect(live).toMatchObject({ connection: id, sql: "select id, name from customers where id <= 3 order by id" });
+    expect((await at.service.query({ id, as: "owner", sql: live.sql })).rows).toHaveLength(3);
   });
 
   it("can be looked through by the user", async () => {

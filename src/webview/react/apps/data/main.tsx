@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 
 import "@/theme.core.css";
 import "@/theme.shared.css";
+import "@/theme.grid.css";
 import "@/theme.data.css";
 import { DataApp } from "./DataApp";
 

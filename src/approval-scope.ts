@@ -17,7 +17,7 @@
 import { inlineCodeSnippet, normalizeCommandName, type CommandFamily, type CommandLevel } from "@blacksite/local-runtime";
 
 /** `scope`: a write outside a delegated lane's work contract (src/orchestration). */
-export type ApprovalCategory = "edit" | "command" | "service" | "sequence" | "mcp" | "scope";
+export type ApprovalCategory = "edit" | "command" | "service" | "sequence" | "mcp" | "database" | "scope";
 
 /** Runtime-backed file operations. They reach the gate through the same confirmation protocol as
  *  shell commands, but approving them is approving an edit, so they share the edit grants. */
@@ -28,6 +28,7 @@ export function approvalCategory(toolName: string, runtimeType: string): Approva
   if (runtimeType.startsWith("service.")) return "service";
   if (runtimeType.startsWith("sequence.")) return "sequence";
   if (runtimeType.startsWith("mcp.")) return "mcp";
+  if (runtimeType.startsWith("database.")) return "database";
   if (RUNTIME_FILE_TOOLS.has(toolName)) return "edit";
   return "command";
 }

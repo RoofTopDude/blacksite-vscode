@@ -145,6 +145,8 @@ import { pickRestoreState } from "./session-restore.js";
 import { draftQuery } from "./database/draft-prompt.js";
 import type { DataSurfaceProvider } from "./data/data-surface-provider.js";
 import { renderWebviewHtml } from "./webview-html.js";
+import { serveCalls } from "./webview-calls.js";
+import type { AgentDatabaseTools, DatabaseToolProvider } from "./database/agent-tools.js";
 import type { ApprovalDecision } from "./approval-gate.js";
 import { resolveExistingWorkspaceFile } from "./workspace-paths.js";
 import { QuestionPanel } from "./question-panel.js";
@@ -416,6 +418,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   private _planContinuation?: PlanContinuationService;
   /** Wired after the loop supervisor is created; only parent sessions receive this provider. */
   private _loopTools?: LoopToolProvider;
+  private _databases?: { tools: AgentDatabaseTools; open: (target: { connection: string; sql?: string }) => Promise<void> };
   /**
    * Live delegated subagent sessions, so a mid-run tool toggle reaches lanes already in
    * flight — the whole point of live updates is cutting off token spend NOW, and a parent
@@ -721,6 +724,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     webviewView.webview.html = this._loadHtml(webviewView.webview);
     this._viewSubscriptions.push(
       bindWorkspaceUi(webviewView.webview, this._context),
+      serveCalls(webviewView.webview, {
+        database_result: async ({ toolCallId }: { toolCallId: string }) => this._databases?.tools.live(toolCallId) ?? null,
+        database_open: async (target: { connection: string; sql?: string }) => this._databases?.open(target),
+      }),
       webviewView.webview.onDidReceiveMessage((msg: Record<string, unknown>) => {
         this._onMessage(msg).catch((err) => {
           // Top-level guard: prevents silent rejection swallow from `void` pattern.
@@ -1167,6 +1174,23 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   /** Attach the parent-only Ticket Loop proposal/control surface during activation. */
   setLoopToolProvider(provider: LoopToolProvider): void {
     this._loopTools = provider;
+  }
+
+  /** Attach the databases the user shares with the agent, and the page that shows them. */
+  setDatabases(tools: AgentDatabaseTools, open: (target: { connection: string; sql?: string }) => Promise<void>): void {
+    this._databases = { tools, open };
+  }
+
+  /** Looked up on each call: a session can be made before the databases are attached. */
+  private _databaseTools(): DatabaseToolProvider {
+    return {
+      available: () => this._databases?.tools.available() ?? false,
+      asks: (op, payload, chat) => this._databases?.tools.asks(op, payload, chat),
+      // With permissions bypassed nobody was asked, so there is no answer to remember.
+      allowed: (connection, chat) => { if (this._approvalMode() !== "bypass") this._databases?.tools.allowed(connection, chat); },
+      refused: (connection, payload, call) => this._databases?.tools.refused(connection, payload, call),
+      dispatch: async (op, payload, call) => this._databases?.tools.dispatch(op, payload, call) ?? { ok: false, error: "No database is connected." },
+    };
   }
 
   /**
@@ -1713,6 +1737,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       graphProvider: this._graphAnnotations,
       ...(this._workGraph ? { workGraphProvider: this._workGraph } : {}),
       claims: this._mainClaims(),
+      databaseProvider: this._databaseTools(),
       dataProvider: this._buildDataToolProvider(),
       referenceProvider: this._buildReferenceToolProvider(),
       skillProvider: this._buildSkillToolProvider(),
@@ -4965,6 +4990,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
           ...(event.irreversible ? { irreversible: true } : {}),
           ...(event.similar ? { similar: event.similar } : {}),
           ...(event.rule ? { rule: event.rule } : {}),
+          ...(event.only ? { only: event.only } : {}),
           ...laneMeta,
         };
         this._liveGates.set(event.toolCallId, { kind: "approval", payload });

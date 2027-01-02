@@ -58,13 +58,13 @@ export class AgentDatabasePort {
     return readTables((await client.lookup([tablesStatement()], LOOKUP_MS, signal))[0]!).filter((table) => table.readable);
   }
 
-  /** Only the columns it may read. Undefined when it may read none, or there is no such table. */
-  async table(connection: AgentConnection, schema: string, name: string, signal?: AbortSignal): Promise<TableDetail | undefined> {
+  /** Only the columns it may read, and how many it may not. Undefined when it may read none, or there is no such table. */
+  async table(connection: AgentConnection, schema: string, name: string, signal?: AbortSignal): Promise<(TableDetail & { hidden: number }) | undefined> {
     const client = await this._options.client(connection.id);
     const detail = readDetail(schema, name, await client.lookup(detailStatements(schema, name), LOOKUP_MS, signal));
     if (!detail) return undefined;
     const columns = detail.columns.filter((column) => column.readable);
-    return columns.length ? { ...detail, columns } : undefined;
+    return columns.length ? { ...detail, columns, hidden: detail.columns.length - columns.length } : undefined;
   }
 
   async query(

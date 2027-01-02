@@ -9,7 +9,8 @@
  *  - **Commands go to the reviewer**, the same no-tools model the Ticket Loops use, with the user's
  *    own words in front of it. It allows only what is clearly part of the request; anything else
  *    escalates to the user. It never denies: refusing is the user's call.
- *  - **Some things always ask**: destructive operations, external-service mutations, sequences, and
+ *  - **Some things always ask**: destructive operations, external-service mutations, sequences,
+ *    reading an outside database that is set to ask, and
  *    anything touching a protected path. Browser input and web-domain access have their own gates
  *    and are untouched by auto mode.
  *
@@ -68,6 +69,9 @@ export function triageAutoApproval(request: AutoApprovalRequest, workspaceRoot?:
   }
   if (request.category === "service") {
     return { action: "escalate", reason: "Auto mode never approves changes to external services." };
+  }
+  if (request.category === "database") {
+    return { action: "escalate", reason: "Auto mode never decides what may be read from your databases." };
   }
   if (request.category === "sequence") {
     return { action: "escalate", reason: "Auto mode never approves recorded sequences." };

@@ -5,6 +5,7 @@ import { toolRoundFingerprint } from "./orchestration/tool-round-fingerprint.js"
 import { ProgressMonitor, progressPrompt, type ProgressFacts } from "./orchestration/progress-monitor.js";
 import type { HookInput, HookOutcome } from "./hooks.js";
 import { browserTool, redactBrowserPayload } from "./browser/privacy.js";
+import { databaseTool, keptInput, keptResult, summaryOf } from "./database/kept.js";
 import type { ResearchContext } from "./browser/approval-types.js";
 import {
   type AgentMessage,
@@ -58,7 +59,7 @@ import {
   type TransportContext,
 } from "@blacksite-agent/llm";
 import {
-  CONTEXT_TOOLS, WORKSPACE_TOOLS, MEMORY_TOOLS, DIAGNOSTICS_TOOLS, CODE_INTEL_TOOLS, GIT_TOOLS, TEST_TOOLS, WORKTREE_TOOLS, SUBAGENT_TOOLS, SERVICE_TOOLS, BROWSER_TOOLS, RESEARCH_TOOLS, SEQUENCE_TOOLS, LOOP_TOOLS, UI_TOOLS, PLANNING_TOOLS, TICKET_TOOLS, GRAPH_TOOLS, WORK_GRAPH_TOOLS, DATA_TOOLS, TRANSCRIPT_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS, DIAGRAM_TOOLS, AGENT_MEMORY_TOOLS, RESULT_PAGING_TOOLS, REFERENCE_TOOLS, SKILL_TOOLS, BACKGROUND_TOOLS, FRESH_LOOK_TOOLS,
+  CONTEXT_TOOLS, DATABASE_TOOLS, WORKSPACE_TOOLS, MEMORY_TOOLS, DIAGNOSTICS_TOOLS, CODE_INTEL_TOOLS, GIT_TOOLS, TEST_TOOLS, WORKTREE_TOOLS, SUBAGENT_TOOLS, SERVICE_TOOLS, BROWSER_TOOLS, RESEARCH_TOOLS, SEQUENCE_TOOLS, LOOP_TOOLS, UI_TOOLS, PLANNING_TOOLS, TICKET_TOOLS, GRAPH_TOOLS, WORK_GRAPH_TOOLS, DATA_TOOLS, TRANSCRIPT_TOOLS, TRANSCRIPT_DOCUMENT_TOOLS, DIAGRAM_TOOLS, AGENT_MEMORY_TOOLS, RESULT_PAGING_TOOLS, REFERENCE_TOOLS, SKILL_TOOLS, BACKGROUND_TOOLS, FRESH_LOOK_TOOLS,
   canRunInBackground,
   withoutBackground,
   resolveToolDispatch,
@@ -157,7 +158,7 @@ import { saveReceived, type ReceivedFile } from "./agent/received-files.js";
 import { chatFingerprint, chatTranscript, runExternalTurn, type HostToolRun } from "./agent/external-turn.js";
 import type { ExternalAgent, ExternalTurn } from "./external-agent/external-agent.js";
 import { offeredTools } from "./external-agent/offered-tools.js";
-import { sanitizePendingGateForPersistence, stripMediaForPersistence, wrapAttachedContext, wrapHeldContext, wrapStableAttachedContext } from "./agent/transcript-hygiene.js";
+import { sanitizePendingGateForPersistence, stripMediaForPersistence, PAGE_NOT_KEPT, withoutPattern, wrapAttachedContext, wrapHeldContext, wrapStableAttachedContext } from "./agent/transcript-hygiene.js";
 
 
 export { stripMediaForPersistence };
@@ -1037,7 +1038,8 @@ export class AgentSession {
       : runtimeType.startsWith("browser.") ? "browser"
         : runtimeType.startsWith("mcp.") ? "mcp"
           : runtimeType.startsWith("service.") ? "service"
-            : undefined;
+            : runtimeType === "database.schema" || runtimeType === "database.query" ? "database"
+              : undefined;
     if (source) this._untrustedSources.add(source);
   }
 
@@ -2587,6 +2589,7 @@ export class AgentSession {
     if (this.opts.freshLookProvider?.enabled()) all.push(...FRESH_LOOK_TOOLS);
     all.push(...WORKTREE_TOOLS);
     if (this.opts.referenceProvider) all.push(...REFERENCE_TOOLS);
+    if (this.opts.databaseProvider?.available()) all.push(...DATABASE_TOOLS);
     if (this.opts.dataProvider) all.push(...DATA_TOOLS);
     if (this.opts.sequenceProvider) all.push(...SEQUENCE_TOOLS);
     if (this.opts.loopProvider) all.push(...LOOP_TOOLS);
@@ -2690,6 +2693,24 @@ export class AgentSession {
   private _hidesValues(toolName: string): boolean {
     if (!browserTool(toolName)) return false;
     return !(toolName === "web_search" && this._hostedSearchRoute()?.separate && !this.opts.researchProvider?.searchesWithBrave?.());
+  }
+
+  /** A call's input as it is shown and logged. What it holds from a page or a database stays out. */
+  private _shownInput({ name, input }: ToolUseBlock): Record<string, unknown> {
+    if (databaseTool(name)) return keptInput(input);
+    if (this._hidesValues(name)) return redactBrowserPayload(input) as Record<string, unknown>;
+    return this._readsPrivate(name, input) ? withoutPattern(input) : input as Record<string, unknown>;
+  }
+
+  /** And its result. */
+  private _shownResult({ name, input }: ToolUseBlock, result: unknown): unknown {
+    if (databaseTool(name)) return keptResult(name, result);
+    if (this._hidesValues(name)) return redactBrowserPayload(result, { keepErrors: name.startsWith("web_") });
+    return this._readsPrivate(name, input) && isOk(result) ? { ok: true, note: PAGE_NOT_KEPT } : result;
+  }
+
+  private _readsPrivate(name: string, input: unknown): boolean {
+    return (name === "tool_output_page" || name === "tool_output_search") && this._toolOutput.isPrivate((input as Record<string, unknown> | undefined)?.["toolCallId"]);
   }
 
   /** The Anthropic API can defer definitions itself (see agent/tool-loading.ts). Direct API only:
@@ -3537,8 +3558,8 @@ export class AgentSession {
     };
   }
 
-  private _capToolResult(toolCallId: string, stringified: string, toolName?: string): string {
-    return this._toolOutput.cap(toolCallId, stringified, toolName);
+  private _capToolResult(toolCallId: string, stringified: string, toolName?: string, readBack?: unknown): string {
+    return this._toolOutput.cap(toolCallId, stringified, toolName, readBack);
   }
 
   private async _compressHistory(
@@ -4069,6 +4090,7 @@ export class AgentSession {
       get requestMode() { return session._activeRequestMode; },
       get runtimeState() { return session.runtimeState; },
       get toolOutput() { return session._toolOutput; },
+      chatTitle: () => session._userPrompts[0]?.replace(/\s+/g, " ").trim().slice(0, 80) || undefined,
       editsAllowed: () => this._approvalGrants.has(EDIT_WRITE_SCOPE),
       allowEdits: () => this._approvalGrants.grant(EDIT_WRITE_SCOPE),
       approve: (...args) => this._approvalGate(...args),
@@ -4495,7 +4517,7 @@ export class AgentSession {
   }
 
   private _resultBlock(tc: ToolUseBlock, result: unknown): ToolResultBlock {
-    return { type: "tool_result", tool_use_id: tc.id, content: this._capToolResult(tc.id, JSON.stringify(result), tc.name) };
+    return { type: "tool_result", tool_use_id: tc.id, content: this._capToolResult(tc.id, JSON.stringify(result), tc.name, this._readsPrivate(tc.name, tc.input) ? tc.input["toolCallId"] : undefined) };
   }
 
   /** A call that never ran: the model and the transcript are both told why. */
@@ -4546,7 +4568,8 @@ export class AgentSession {
     if (refused) return yield* this._refuseCall(tc, refused, startedAt);
 
     this._noteToolUse(tc.name);
-    const similarCalls = this.opts.agentMemoryIndex?.similarToolCalls(tc.name, tc.input, this.sessionId).catch(() => []);
+    // A database's values are not for the index, which is a file, or for whoever makes its embeddings.
+    const similarCalls = databaseTool(tc.name) ? undefined : this.opts.agentMemoryIndex?.similarToolCalls(tc.name, tc.input, this.sessionId).catch(() => []);
 
     let mcpDestructive = false;
     if (runtimeType.startsWith("mcp.")) {
@@ -4605,9 +4628,11 @@ export class AgentSession {
     const searched = !this._hidesValues(tc.name) && tc.name === "web_search" ? result as { hosted?: string; results?: unknown[] } | undefined : undefined;
     const summary = searched?.hosted
       ? hostedSearchSummary(searched.hosted, searched.results?.length ?? 0)
+      : databaseTool(tc.name)
+      ? summaryOf(tc.name, result, ok)
       : browserTool(tc.name)
       ? `${tc.name}: ${ok ? "completed" : String((result as Record<string, unknown> | undefined)?.["code"] ?? "failed")}`
-      : describeOutcome(result, ok);
+      : describeOutcome(ok && this._readsPrivate(tc.name, tc.input) ? this._shownResult(tc, result) : result, ok);
     const block = this._resultBlock(tc, forModel.model);
 
     // Pair the before-snapshots with the files' current bytes. Reports the files whose content
@@ -4620,7 +4645,7 @@ export class AgentSession {
       toolName: tc.name,
       ok,
       summary,
-      result: this._hidesValues(tc.name) ? redactBrowserPayload(result, { keepErrors: tc.name.startsWith("web_") }) : result,
+      result: this._shownResult(tc, result),
       elapsedMs: Math.max(Date.now() - startedAt, 0),
       ...(diffs.length ? { diffs } : {}),
     };
@@ -4667,7 +4692,7 @@ export class AgentSession {
    *  never waits for it beyond this moment: it is a hint, not part of the answer. */
   private async _withSimilarCalls(tc: ToolUseBlock, result: unknown, lookup: ReturnType<AgentMemoryIndex["similarToolCalls"]> | undefined): Promise<unknown> {
     const index = this.opts.agentMemoryIndex;
-    if (!index || !isOk(result)) return result;
+    if (!index || !isOk(result) || databaseTool(tc.name) || this._readsPrivate(tc.name, tc.input)) return result;
     void index.indexToolCall(this.sessionId, tc.name, tc.input, result, this._iteration);
     const similar = await Promise.race([
       lookup ?? [],
@@ -4857,12 +4882,14 @@ export class AgentSession {
     }
   }
 
-  private _toolCallStart({ id, name, input }: ToolUseBlock): AgentEvent {
+  private _toolCallStart(tc: ToolUseBlock): AgentEvent {
+    const { id, name } = tc;
+    const input = this._shownInput(tc);
     const hidden = this._hidesValues(name);
     return {
       type: "tool_call_start", toolCallId: id, toolName: name,
       inputPreview: hidden ? "Browser/research parameters (exact values shown only during review)" : JSON.stringify(input).slice(0, 120),
-      input: (hidden ? redactBrowserPayload(input) : input) as Record<string, unknown>,
+      input,
     };
   }
 

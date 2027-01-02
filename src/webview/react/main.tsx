@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 
 import "./theme.core.css";
 import "./theme.shared.css";
+import "./theme.grid.css";
 import "./theme.chat.css";
 import "./theme.run.css";
 import { App } from "./App";

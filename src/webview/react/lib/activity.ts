@@ -108,7 +108,7 @@ const PAST: Record<string, string> = {
   Refreshing: "Refreshed", Delegating: "Delegated", Following: "Followed",
   Saving: "Saved", Remembering: "Remembered", Recalling: "Recalled", Calling: "Called", Continuing: "Read more",
   Loading: "Loaded", Reviewing: "Reviewed", Setting: "Set", Noting: "Noted", Browsing: "Browsed", Executing: "Ran",
-  Comparing: "Compared", Asking: "Asked",
+  Comparing: "Compared", Asking: "Asked", Querying: "Queried",
 };
 const PAST_VERBS = new Set(Object.values(PAST));
 
@@ -116,7 +116,7 @@ const PAST_VERBS = new Set(Object.values(PAST));
 const PLURAL: Record<string, string> = {
   Read: "files", Wrote: "files", Edited: "files", Deleted: "files", Moved: "files", Copied: "files", Formatted: "files",
   Created: "folders", Listed: "folders", Searched: "patterns", Ran: "commands", Started: "processes", Traced: "symbols",
-  Scanned: "files", Inspected: "places", Browsed: "sites", Called: "tools", Replaced: "symbols",
+  Queried: "databases", Scanned: "files", Inspected: "places", Browsed: "sites", Called: "tools", Replaced: "symbols",
   "Found uses of": "symbols", "Looked up": "symbols", "Checked connections of": "files", "Traced the impact of": "files",
 };
 

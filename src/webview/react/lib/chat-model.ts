@@ -26,6 +26,8 @@ export interface ApprovalChoices {
   similar: string;
   /** The rule "always allow" saves. "@project" is the project's own checks. */
   rule: string;
+  /** The one answer besides Deny, in words. Empty for the usual ones. */
+  only?: string;
 }
 
 const NO_CHOICES: ApprovalChoices = { irreversible: false, similar: "", rule: "" };
