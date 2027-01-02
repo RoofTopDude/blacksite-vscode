@@ -1,148 +1,63 @@
-# Data Workbench
+# Data
 
-The Data view is an embedded database workbench with an unusual property: **the agent can use it
-too.** It explores the catalog, grounds its SQL in the real schema, runs read queries, and searches
-vectors — through the same layer you do, under the same rules.
+Blacksite keeps a small database for each project: your chats, the files it has read, and what makes them
+searchable. The Data page lets you look inside, search it, and query it. Most people never need to.
+
+To browse a database of your **own**, use [External Data](external-data.html).
 
 Open it with **Blacksite: Open Data Workbench**, or from the **Data** page under Library in the sidebar.
 
-This view is optional. If your work does not involve the local Blacksite database or embedded
-reference collections, you can ignore it without losing any Chat, Plan, Ticket, or Map features.
-
 ---
 
-## Five tabs
+## The pages
 
-| Tab | What it does |
+| Page | What it does |
 | --- | --- |
-| **Explorer** | Browse the catalog — tables, views, columns, types, indexes, row counts, DDL |
-| **Query** | Write and run SQL, with results in a paged grid |
-| **Assistant** | Ask questions in natural language and get SQL back |
-| **Vectors** | Manage collections and run semantic nearest-neighbour search |
-| **RAG** | Retrieval over embedded content |
+| **Overview** | What is stored, how big it is, your recent chats, and anything that failed to be indexed |
+| **Browse** | The tables and their rows. Sort, filter, open a row, save to CSV |
+| **Query** | Write SQL (SQLite) with suggestions, or describe what you want and let a model draft it. Save queries |
+| **Search** | Find a passage in the files Blacksite has read, by meaning, or by words when no embedding model is set up |
 
-The engine is SQLite, persisted in `.blacksite/`. Nothing is sent anywhere; the workbench is local.
+The store is a single SQLite file on your computer, normally in VS Code's storage for the workspace rather
+than in the project folder. **Overview** shows where.
 
----
-
-## Explorer
-
-Pick a table or view and see its structure: columns and types, indexes, row count, and the DDL that
-created it. Preview rows with pagination and a case-insensitive text filter across text columns.
-
-Preview page size is `blacksite.data.previewPageSize` (default 50).
-
-Click any row to open a detail drawer, which is where you want to be when a row has thirty columns
-and the grid has become unreadable.
+"Write it for me" sends your model provider table and column names and your question, never rows. Turn it
+off with `blacksite.data.enableAssistant`.
 
 ---
 
-## Query
+## Reading and changing
 
-A SQL editor with a results grid. Read queries return up to `blacksite.data.maxQueryRows` rows
-(default 500).
+Reads run at once. If you run a statement that changes something, you are asked first.
 
-Queries can be **saved**, and saved queries are visible to the agent — it can list them and continue
-prior analysis rather than reinventing a join you already worked out.
-
-### Reads and writes are not the same thing
-
-This is the central design decision of the workbench:
-
-- **Read statements** — `SELECT`, `WITH`, `EXPLAIN`, read `PRAGMA` — execute directly.
-- **Write and DDL statements** are *classified, not executed*, when they come from the agent. The
-  agent gets back whether a statement is a write or destructive and what confirmation it needs, and
-  surfaces that to you.
-
-**The agent never executes a write against your database.** It can propose one, explain what it
-would do, and hand it to you. Running it is your action.
-
-You, working in the Query tab yourself, are not restricted this way. The gate is on the agent.
+**The agent can only read.** It can check what a write would do with `db_preview_write_query`, and show it
+to you. Running it is your action.
 
 ---
 
-## Assistant
-
-Natural-language questions against your schema. It reads the real catalog first, so the SQL it
-produces references columns that exist.
-
-Toggle with `blacksite.data.enableAssistant` (on by default).
-
-Treat generated SQL the way you would treat any generated code: read it before you trust its output.
-A query that runs is not a query that answers your question, and a subtly wrong join produces a
-plausible number.
-
----
-
-## Vectors and RAG
-
-Blacksite embeds content locally and stores vectors alongside your data, so semantic search is
-available without an external service.
-
-**Vectors** manages collections and runs nearest-neighbour search — by query text (embedded on the
-spot) or by a raw vector, scoped to a collection or across all of them.
-
-**RAG** is retrieval over that embedded content: the pattern where instead of stuffing documents into
-a prompt, you retrieve the relevant fragments at question time. This is the same machinery that lets
-an attached 200-page PDF be searchable rather than context-consuming.
-
-### Two backends
-
-`blacksite.data.backendMode`:
-
-- **`exact_local`** (default) — exact vector search persisted in SQLite. Zero dependencies, exact
-  results, fine up to a large number of vectors.
-- **`pgvector_container`** — an optional local PostgreSQL + pgvector sidecar, for higher-scale
-  retrieval.
-
-Start with `exact_local`. Move to pgvector when exact search becomes the bottleneck, which for most
-projects is never.
-
----
-
-## What the agent can do here
-
-Its data tools, and what each is for:
+## What the agent uses
 
 | Tool | Purpose |
 | --- | --- |
-| `db_list_objects` | List the catalog — tables, views, vector collections, saved queries, jobs |
-| `db_describe_object` | Columns, types, indexes, row count, DDL for one object |
-| `db_preview_rows` | Paginated, filterable row preview. Read-only |
-| `db_run_read_query` | Execute one read-only statement |
-| `db_preview_write_query` | **Classify** a write without executing it |
-| `db_vector_search` | Semantic nearest-neighbour search |
-| `db_list_saved_queries` | List saved queries and their SQL |
-
-The instruction the agent operates under is to inspect the catalog before proposing SQL, so that it
-uses real object names rather than plausible ones. When it gets that wrong, it is usually because the
-catalog is stale — **Blacksite: Refresh Data Catalog** fixes it.
+| `db_list_objects` | List tables, views, search collections and saved queries |
+| `db_describe_object` | Columns, types, indexes, row count and definition of one table |
+| `db_preview_rows` | A page of rows, with a text filter |
+| `db_run_read_query` | One read-only statement |
+| `db_preview_write_query` | Says what a write would do, without running it |
+| `db_vector_search` | Search the files it has read |
+| `db_list_saved_queries` | Your saved queries |
 
 ---
 
-## Using it well
+## When it is not available
 
-**Ask questions about data the way you ask questions about code.** "How many subscriptions churned
-last month, and is that unusual?" is a reasonable request. The agent will look at the schema, write
-the query, run it, and interpret the result — and you can read every step.
-
-**Save the queries that turn out to matter.** They become a shared vocabulary between you and the
-agent for the next session.
-
-**Keep the destructive work manual.** The agent proposing a migration and you running it is the right
-division of labour, and the workbench is built to enforce it rather than rely on good intentions.
-
----
-
-## When the engine is unavailable
-
-If a SQLite binding is not present, the Data view says so and the rest of Blacksite continues to work
-normally. Chat, the map, plans, and context do not depend on the database.
+If the store cannot be opened, the page says so and the rest of Blacksite works normally. Chat, the map,
+plans and context do not depend on it.
 
 ---
 
 ## Related
 
-- [Settings & Commands](settings-and-commands.html) — every `blacksite.data.*` setting
-- [Tool Reference](tool-reference.html) — the full tool surface
-- [Approvals & Safety](approvals-and-safety.html) — where the other gates sit
+- [External Data](external-data.html): your own databases
+- [Settings & Commands](settings-and-commands.html): the `blacksite.data.*` settings
+- [Tool Reference](tool-reference.html)

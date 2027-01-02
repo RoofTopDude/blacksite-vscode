@@ -181,11 +181,24 @@ Context and project memory.
 
 ---
 
-## Data
+## Your databases
+
+Offered only while you share a PostgreSQL connection with the agent in this project. See
+[External Data](external-data.html).
+
+| Tool | Purpose |
+| --- | --- |
+| `database_list` | The connections you shared, by name. Never an address, user or password |
+| `database_schema` | Find tables, or describe one: columns, types, keys, links, indexes, estimated rows. Only what you shared |
+| `database_query` | Run one read and get its rows, 200 by default and 1,000 at most. `save_as` keeps the query for you in External Data |
+
+---
+
+## Blacksite's own store
 
 `db_list_objects`, `db_describe_object`, `db_preview_rows`, `db_run_read_query`,
 `db_preview_write_query`, `db_vector_search`, `db_list_saved_queries` — see
-[Data Workbench](data-workbench.html).
+[Data](data-workbench.html).
 
 ---
 

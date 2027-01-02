@@ -87,9 +87,16 @@ const PUBLISHED = [
     icon: "ticket-check",
   },
   {
+    file: "guide/external-data.md",
+    title: "External Data",
+    blurb: "Connect your own PostgreSQL databases, browse them beside your code, and choose which tables and columns the agent may read.",
+    group: "Using Blacksite",
+    icon: "database",
+  },
+  {
     file: "guide/data-workbench.md",
-    title: "Data Workbench",
-    blurb: "An embedded SQLite workbench the agent can use too — reading through the same layer you do, and never executing a write.",
+    title: "Data",
+    blurb: "What Blacksite stores for a project: browse it, query it, and search the files it has read.",
     group: "Using Blacksite",
     icon: "database",
   },

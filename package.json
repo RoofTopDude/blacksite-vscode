@@ -234,6 +234,11 @@
         "category": "Blacksite"
       },
       {
+        "command": "blacksite.openExternalData",
+        "title": "Open External Data",
+        "category": "Blacksite"
+      },
+      {
         "command": "blacksite.openPau",
         "title": "Open PAU Panel (Beta)",
         "category": "Blacksite"

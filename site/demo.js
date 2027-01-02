@@ -201,7 +201,7 @@
           "Two findings, ordered by severity.<br><br>" +
           "<strong>High —</strong> <code>query-service.ts:214</code>. The row cap is applied after the result set is materialised, so a query returning a million rows still allocates them all before being truncated. Reproduces with any unbounded <code>SELECT</code>. Apply the limit in the statement.<br><br>" +
           "<strong>Low —</strong> <code>grid.tsx:88</code>. The paging effect re-runs on every render because its dependency array holds a fresh object literal. Visible as a duplicate fetch on first paint.<br><br>" +
-          "No defects found in the other seven files. I did not exercise the pgvector path — the sidecar isn't running here, so that branch is unproven rather than clean.",
+          "No defects found in the other seven files. I did not run it against a live server, so the reconnect path is unproven rather than clean.",
       },
     ],
 

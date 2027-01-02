@@ -26,6 +26,11 @@ const required = [
   "extension/out/search-worker.js",
   // The process the agent's database queries run in; without it a slow one freezes the editor.
   "extension/out/read-query-process.js",
+  // The process each connection to a user's database runs in, and the parser it checks statements with.
+  "extension/out/database-process.js",
+  "extension/out/libpg-query.wasm",
+  "extension/out/webview/data.js",
+  "extension/out/webview/external-data.js",
   "extension/out/webview/shell.html",
   "extension/out/webview/diagram.js",
   // The Hooks page ("Blacksite: Manage Hooks"); its command answered "not found" before 1.32.0.

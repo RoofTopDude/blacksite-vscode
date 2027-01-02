@@ -114,6 +114,29 @@ jobs:
           npm run build:map
           node scripts/map-cli-smoke.mjs
 
+  # The limits on the agent's login, tried against real servers: the oldest PostgreSQL we support, the
+  # newest, and the newest through a connection pooler.
+  database:
+    name: PostgreSQL 14, 16 and 18
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Database boundary and access
+        run: npm run test:database -- 14,16,18
+
   # Everything drawn in a browser: previews, scenes, presentations and video. Fonts, graphics and the
   # encoders for sound come from the system, so each of them draws for itself. Linux is held to every
   # limit at the first attempt. The Mac and Windows machines are several times slower at 3D than a

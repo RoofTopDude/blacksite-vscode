@@ -111,7 +111,7 @@ backed by durable state in your workspace:
 | **Chat** | The agent conversation, tool log, approvals, and settings | [Working with Chat](working-with-chat.html) |
 | **Map** | The rendered codebase graph, with search, filters, and live agent traces | [Using the Codebase Map](map-guide.html) |
 | **Work** | **Plans** that survive session boundaries, **Tickets** to triage and discuss, ticket **Loops**, and execution **Runs** | [Plans & Context](plans-and-context.html), [Tickets & the Board](tickets-and-board.html) |
-| **Library** | **Skills**, the base **Context** that rides along in every request, the **Data** workbench, and **PAU** (Beta) | [Plans & Context](plans-and-context.html), [Data Workbench](data-workbench.html) |
+| **Library** | **Skills**, the base **Context** that rides along in every request, **Data** (what Blacksite stores), **External Data** (your own databases), and **PAU** (Beta) | [Plans & Context](plans-and-context.html), [External Data](external-data.html), [Data](data-workbench.html) |
 
 Work and Library have a second row for the pages inside them, and reopen on the one you left. Each
 page's own buttons are at the right of its row. Every page also has a **Blacksite: Open …** command.

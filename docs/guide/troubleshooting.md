@@ -176,26 +176,31 @@ Turn it on if you want symbol-level precision and can afford the indexing cost.
 
 ---
 
-## Data workbench
+## Data and External Data
 
 ### "Database engine unavailable"
 
-A SQLite binding isn't present. The rest of Blacksite works normally — chat, map, plans, and context
-don't depend on the database. The Data view reconnects once a binding is available.
+Blacksite's own store could not be opened. The rest works normally: chat, the map, plans and context do not
+depend on it. The Data page connects again once it can.
 
-### The agent references tables that don't exist
+### A connection to your own database fails
 
-Its catalog is stale. Run **Blacksite: Refresh Data Catalog**.
+The page says what went wrong in plain words, with the server's own message below. The
+[External Data](external-data.html) page lists the usual ones and what to do.
+
+### The agent says a table or column does not exist
+
+It may exist without being shared with the agent. Look with **View as agent** in External Data, then tick it
+under **Agent access**.
 
 ### A query returns fewer rows than expected
 
-Read queries are capped by `blacksite.data.maxQueryRows` (default 500), and previews by
-`blacksite.data.previewPageSize` (default 50). Raise either, or narrow the query.
+On the Data page, `blacksite.data.maxQueryRows` (default 500) is the limit. In External Data your own queries
+stop at 1,000 rows and the agent's at 200 unless it asks for more; **save to a file** to get them all.
 
 ### The agent won't run a write
 
-By design. The agent classifies write and DDL statements without executing them and hands the result
-to you. Run it yourself in the Query tab.
+By design. It writes a migration or shows you the statement, and you run it.
 
 ---
 

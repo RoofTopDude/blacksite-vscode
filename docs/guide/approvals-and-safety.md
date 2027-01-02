@@ -318,12 +318,19 @@ Two settings adjust this, both in the settings reference:
 
 ## Databases: reads and writes are different
 
-The agent **cannot execute a write against your database.** It can classify one — `db_preview_write_query`
-returns whether a statement is a write or destructive and what confirmation it needs — and surface
-that to you. Executing it is your action, in the Query tab.
+The agent's database tools **only read.** When something has to change, it writes a migration or shows you
+the statement, and running it is your action.
 
-Read queries (`SELECT`, `WITH`, `EXPLAIN`, read `PRAGMA`) run directly, and are capped by
-`blacksite.data.maxQueryRows`.
+**Your own databases** ([External Data](external-data.html)). The agent knows of a connection only after you
+share it, and then only the tables and columns you ticked. It has a login of its own with just those
+rights, so your database enforces the limit. Where you chose **Ask once per chat**, the first read in each
+chat waits for you. Auto-approve never answers that question; with permissions bypassed it is not asked.
+The rows go to your model provider, and are left out of saved chats and logs.
+
+This limits the agent's database tools. A shell command uses whatever logins are on your computer, so keep
+strong ones out of the project, and read commands before you approve them.
+
+**Blacksite's own store** ([Data](data-workbench.html)). Reads run directly.
 
 ---
 

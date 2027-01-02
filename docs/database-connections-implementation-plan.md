@@ -1,9 +1,17 @@
 # External Data and the Data page: implementation plan
 
-Status: **proposed, nothing built** · Prepared 2027-01-01 against 2.5.0 (`d2f4bf9`, `origin/main`).
+Status: **phases 0, 1 and 2 built, first released in 2.6.0. Phase 3 (approved writes) not started.** · Prepared 2027-01-01
+against 2.5.0 (`d2f4bf9`).
 Clickable mockup with sample data: [external-data-mockup.html](external-data-mockup.html).
-Build on a new branch from `origin/main`. Files are named without line numbers; re-read each before
-editing.
+What was built differs from the plan in these ways:
+
+- An agent login that can write or owns tables is refused everywhere, also on a local server. The plan only
+  warned there.
+- There is no switch yet to keep rows in saved chats for a Development connection. They are always left out.
+- The chat's card gets its rows from the extension's memory, so they are in none of the chat's events.
+- A page of a large result, read back with `tool_output_page` or `tool_output_search`, is treated like the
+  result itself.
+- The owner agreed to all five recommendations at the end.
 
 ## Goal
 
@@ -108,7 +116,7 @@ through roles it belongs to.
 | Found | Result |
 | --- | --- |
 | Superuser, can create roles, skips row security, or can read server files or run server programs | Agent access refused |
-| Can write, or owns tables, on a read login | Agent access refused for a remote host. A warning for a local one |
+| Can write, or owns tables, on a read login | Agent access refused |
 | Can run `SECURITY DEFINER` functions, or `dblink`, foreign servers or untrusted languages are usable | Warning that lists them |
 | Can read everything | Allowed, and labelled "Can read every table" |
 

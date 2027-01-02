@@ -1,5 +1,5 @@
-/* Runs tests/database against real Postgres servers in Docker, every version at the same time, and
-   takes the servers down again. Usage: node scripts/database-tests.mjs [versions, such as 15,18] [filter] */
+/* Runs tests/database against real Postgres servers in Docker, two versions at a time, and takes the
+   servers down again. Five at once took Docker's whole virtual machine down with them. Usage: node scripts/database-tests.mjs [versions, such as 15,18] [filter] */
 import { execFile, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -88,11 +88,20 @@ try {
     esbuild.build(databaseProcessBuildOptions(work)), docker("network", "create", id), certificates(),
   ]);
   copySqlParser(work);
-  const servers = await Promise.all(versions.map(server));
-  const pooled = servers[servers.length - 1];
-  const poolPort = await pooler(pooled);
-  await Promise.all(servers.map(({ name }) => ready(name)));
-  passed = (await Promise.all(servers.map((entry) => suite(entry, entry === pooled ? poolPort : undefined)))).every(Boolean);
+  // The last version is also tried through a pooler.
+  const waiting = versions.map((version, at) => ({ version, pooled: at === versions.length - 1 }));
+  const results = [];
+  const takeTurns = async () => {
+    for (let next = waiting.shift(); next; next = waiting.shift()) {
+      const entry = await server(next.version);
+      const poolPort = next.pooled ? await pooler(entry) : undefined;
+      await ready(entry.name);
+      results.push(await suite(entry, poolPort));
+      await docker("rm", "-f", "-v", entry.name);
+    }
+  };
+  await Promise.all([takeTurns(), takeTurns()]);
+  passed = results.length === versions.length && results.every(Boolean);
 } catch (error) {
   console.error(error);
 } finally {

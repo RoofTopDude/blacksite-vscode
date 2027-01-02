@@ -129,14 +129,15 @@ not give you what you need.
 
 ---
 
-## Data workbench
+## Data
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `blacksite.data.previewPageSize` | `50` | Rows per page in the table preview |
-| `blacksite.data.maxQueryRows` | `500` | Max rows returned by a read query |
-| `blacksite.data.enableAssistant` | `true` | Enable the natural-language database assistant |
-| `blacksite.data.backendMode` | `exact_local` | Vector backend: `exact_local` (SQLite, zero dependencies) or `pgvector_container` (local Postgres + pgvector sidecar) |
+| `blacksite.data.previewPageSize` | `50` | Rows per page on the Data page |
+| `blacksite.data.maxQueryRows` | `500` | Most rows a query on the Data page returns |
+| `blacksite.data.enableAssistant` | `true` | Let a model draft a query from a question on the Data page |
+
+Connections to your own databases are not settings. Manage them on the [External Data](external-data.html) page.
 
 ---
 

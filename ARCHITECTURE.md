@@ -254,7 +254,8 @@ index generation rather than per consumer.
 | `src/sequences/` | ~4.7k | Bounded browser/local tool sequences |
 | `src/runs/` | ~3.8k | Execution Run capture and retention |
 | `src/loops/` | ~3.2k | Ticket Loops — supervised unattended queue execution |
-| `src/data/` | ~2.8k | SQLite workbench, migrations, pgvector sidecar |
+| `src/data/` | ~2.5k | Blacksite's own store for a project (SQLite), its migrations, and the Data page's host |
+| `src/database/` | ~2.5k | The user's PostgreSQL connections: one process per login, the agent's role, and the port its `database_*` tools use |
 | `src/tools/` | ~2.6k | Tool definitions |
 | `packages/llm/` | ~9.5k | Model transport (`@blacksite-agent/llm`) |
 | `packages/` (others) | ~9k | Local runtime, file-content extraction, browser-bridge protocol, the `blacksite-llm` CLI |

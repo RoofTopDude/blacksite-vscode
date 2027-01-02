@@ -31,7 +31,9 @@ see the affected territory on the map.
 
 **Base Context** — curated topics and file snippets that ride along in every request, for the project knowledge that doesn't live in any one file.
 
-**Data** — an embedded SQLite workbench with a query editor, table preview, and vector search, with an optional pgvector sidecar.
+**External Data** — connect your own PostgreSQL databases, browse and query them, and choose which tables and columns the agent may read. Your database enforces it, and the agent never sees a password.
+
+**Data** — browse, query, and search what Blacksite stores for the project.
 
 **Map Notes** — durable annotations on files and relationships, with git history and diffs.
 

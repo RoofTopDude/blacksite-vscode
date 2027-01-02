@@ -1148,6 +1148,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
 
   // ── Data workbench commands ────────────────────────────────
   context.subscriptions.push(
+    vscode.commands.registerCommand("blacksite.openExternalData", () => vscode.commands.executeCommand("blacksite.externalData.focus")),
     vscode.commands.registerCommand("blacksite.openData", () => {
       void vscode.commands.executeCommand("blacksite.data.focus");
     }),
