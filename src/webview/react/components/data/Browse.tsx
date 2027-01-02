@@ -144,7 +144,8 @@ export function Browse(props: BrowseProps) {
   const { source, place, onPlace, onToast, agentSees, tableActions, rowActions, onOpenQuery, notice, emptyDatabase, onFailure, pageSize = 50, version } = props;
   const tables = useTask<BrowseTable[]>();
   const detail = useTask<TableDetail>();
-  const page = useTask<RowsPage>();
+  /** With how many rows come before it, so what the footer says is about the rows being shown. */
+  const page = useTask<RowsPage & { begun: number }>();
   const total = useTask<{ rows: number; exact: boolean } | undefined>();
   const whole = useTask<ReadResult>();
   const saving = useTask<void>();
@@ -187,7 +188,8 @@ export function Browse(props: BrowseProps) {
   useEffect(() => {
     setSelected(undefined);
     if (!ready || structure || !table) return;
-    void runPage((signal) => source.rows(table, { filters, limit: pageSize, ...(sort ? { sort } : {}), ...(after ? { after } : {}) }, signal));
+    const begun = trail.length * pageSize;
+    void runPage(async (signal) => ({ ...await source.rows(table, { filters, limit: pageSize, ...(sort ? { sort } : {}), ...(after ? { after } : {}) }, signal), begun }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `filterKey` stands for `filters`
   }, [ready, filterKey, sort?.column, sort?.descending, after, structure, pageSize]);
 
@@ -208,7 +210,7 @@ export function Browse(props: BrowseProps) {
     [page.value, ready, agentSees, table],
   );
   const rows = page.value?.result.rows ?? [];
-  const begun = trail.length * pageSize;
+  const begun = page.value?.begun ?? 0;
 
   // The list shows the start of a long value, and the panel the whole of it.
   const row = selected === undefined ? undefined : rows[selected];

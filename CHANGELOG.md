@@ -99,6 +99,8 @@ projects. Several things that wasted usage or hid results are fixed.
 - **The Map no longer answers "nothing depends on this" for files it does not know.**
 - **A wrong path to a program is reported as a wrong path**, not as a program that is not installed or, when
   the path has a space in it, as a command that worked.
+- **On macOS and Linux, a folder, or a file without permission to run, is no longer reported as a command
+  that worked.**
 
 ## 2.5.0
 

@@ -158,6 +158,26 @@ describe("External Data", () => {
     await page.close();
   });
 
+  it("says which rows are shown, not which are on their way", async () => {
+    const at = shop();
+    const rows = at.operations.rows!;
+    let arrive = (): void => undefined;
+    at.operations.rows = async (input: never, signal) => {
+      if ((input as { request: RowsRequest }).request.after) await new Promise<void>((done) => { arrive = done; });
+      return rows(input, signal);
+    };
+    const page = await pages.open("external-data", at.answer, { width: 1362 });
+    await page.getByText("1–50 of 120").waitFor();
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect.poll(() => (at.last("rows") as { request: RowsRequest }).request.after).toBeTruthy();
+    expect(await cell(page, 0, 0).textContent()).toBe("1");
+    expect(await page.getByText("1–50 of 120").isVisible()).toBe(true);
+    arrive();
+    await page.getByText("51–100 of 120").waitFor();
+    expect(await cell(page, 0, 0).textContent()).toBe("51");
+    await page.close();
+  });
+
   it("does not open on a table that looks like secrets, pages through rows and sorts", async () => {
     const at = shop();
     const page = await pages.open("external-data", at.answer, { width: 1362 });

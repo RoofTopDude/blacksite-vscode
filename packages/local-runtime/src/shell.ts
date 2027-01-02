@@ -53,6 +53,15 @@ function isCommandNotFoundExit(exitCode: number | null): boolean {
   return exitCode === null || exitCode === 127 || exitCode === 9009;
 }
 
+/** What is at a path that could not be started. */
+function whyNotStarted(typed: string, cwd: string): string {
+  const stat = fs.statSync(path.resolve(cwd, typed), { throwIfNoEntry: false });
+  if (!stat) return `There is no file at ${typed}, so nothing ran. The program may be installed somewhere else.`;
+  if (stat.isDirectory()) return `${typed} is a folder, not a program, so nothing ran. List it to find the executable inside.`;
+  const permission = process.platform !== "win32" && (stat.mode & 0o111) === 0 ? " It is not marked as executable: run it with its interpreter, or use chmod +x." : "";
+  return `${typed} exists but could not be started as a program, so nothing ran.${permission}`;
+}
+
 /** The runtime's "ask first" reply for a command that needs an answer. */
 export function confirmationReply(outcome: CommandConfirmation, description = outcome.description): ConfirmationRequired {
   const { tier, unrecognizedCommand, level, family, rule } = outcome;
@@ -165,18 +174,17 @@ export async function handleShell(
   if (missing) {
     // A path that is wrong says nothing about whether the program is installed.
     const typed = named!;
-    if (/[\\/]/.test(typed)) {
-      const stat = fs.statSync(path.resolve(cwd, typed), { throwIfNoEntry: false });
-      return { ok: false, error: stat?.isDirectory()
-        ? `${typed} is a folder, not a program, so nothing ran. List it to find the executable inside.`
-        : stat ? `${typed} exists but could not be started as a program.` : `There is no file at ${typed}, so nothing ran. The program may be installed somewhere else.` };
-    }
+    if (/[\\/]/.test(typed)) return { ok: false, error: whyNotStarted(typed, cwd) };
     const base = installHintFor(missing);
     // Often nothing is missing at all, just named differently here: `python` on a Mac that only
     // has `python3`, or on Windows where `py` is the launcher.
     const alternative = findInstalledAlternative(base, (name) => locateInstalled(name, cwd, workspaceRoot, env));
     const hint = alternative ? { ...base, alternative } : base;
     return { ok: false, error: describeMissingCommand(hint), missingCommand: hint };
+  }
+  // macOS and Linux refuse a folder, or a file that is not marked as a program, without running anything.
+  if (result.spawnError) {
+    return { ok: false, error: /[\\/]/.test(command) ? whyNotStarted(command, cwd) : `${command} could not be started, so nothing ran: ${result.spawnError.message}` };
   }
 
   return {

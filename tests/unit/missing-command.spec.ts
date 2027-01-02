@@ -141,6 +141,12 @@ describe("handleShell missing-command gating", () => {
     expect(folder.error).toContain("is a folder, not a program");
     expect(folder.missingCommand).toBeUndefined();
   });
+
+  it.skipIf(process.platform === "win32")("does not report a file without execute permission as a run that passed", async () => {
+    const plain = await handleShell({ command: "./package.json", args: [], confirmed: true }, cwd, { allowedCommands: ["./package.json"] }) as { ok: boolean; error?: string };
+    expect(plain.ok).toBe(false);
+    expect(plain.error).toContain("not marked as executable");
+  });
 });
 
 /* Backs the session-level loop guard: once a tool is known missing, a retry that invokes it

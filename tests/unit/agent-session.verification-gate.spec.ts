@@ -168,7 +168,7 @@ async function multiProject(
     isMapIndexable: () => true,
   };
   const session = new AgentSession({
-    apiKey: "key", model: "claude-sonnet-4-6", systemPrompt: "test", workspaceRoot: "C:/workspace",
+    apiKey: "key", model: "claude-sonnet-4-6", systemPrompt: "test", workspaceRoot: path.resolve("/workspace"),
     runtime: runtime as any, context: context() as any, provider: "anthropic", maxIterations: 12,
     checkpointingEnabled: false, editProvider, graphProvider: graphProvider as any, mapNotes: "off",
     lspProvider: options.lsp ? { dispatch: vi.fn(async () => options.lsp) } as any : undefined,
