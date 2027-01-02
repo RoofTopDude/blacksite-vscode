@@ -2,6 +2,7 @@ import * as esbuild from "esbuild";
 import { resolve, dirname } from "path";
 import { fileURLToPath } from "url";
 import { cpSync, mkdirSync } from "fs";
+import { copySqlParser, databaseProcessBuildOptions } from "./scripts/database-process-build.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const packages = resolve(__dirname, "packages");
@@ -235,12 +236,14 @@ if (watchMode) {
   await searchWorkerCtx.watch();
   const readQueryProcessCtx = await esbuild.context(readQueryProcessBuildOptions);
   await readQueryProcessCtx.watch();
+  await (await esbuild.context(databaseProcessBuildOptions())).watch();
   for (const options of previewRuntimeBuilds) await (await esbuild.context(options)).watch();
   copyWebviewAssets();
   copyMarkdownPreviewAssets();
   copyBundledSkills();
   copyPdfWorker();
   copyImageDecoders();
+  copySqlParser();
   console.log("Watching for changes...");
 } else {
   await esbuild.build(buildOptions);
@@ -249,10 +252,12 @@ if (watchMode) {
   await esbuild.build(diagramCheckWorkerBuildOptions);
   await esbuild.build(searchWorkerBuildOptions);
   await esbuild.build(readQueryProcessBuildOptions);
+  await esbuild.build(databaseProcessBuildOptions());
   for (const options of previewRuntimeBuilds) await esbuild.build(options);
   copyWebviewAssets();
   copyMarkdownPreviewAssets();
   copyBundledSkills();
   copyPdfWorker();
   copyImageDecoders();
+  copySqlParser();
 }
