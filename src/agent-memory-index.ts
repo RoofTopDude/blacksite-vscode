@@ -1,4 +1,6 @@
-import type { VectorStore } from "./vector-store.js";
+import * as fs from "fs";
+import * as path from "path";
+import { VectorStore } from "./vector-store.js";
 import type { EmbeddingService } from "./embedding-service.js";
 
 // ── Collection namespaces ──────────────────────────────────────────────────────
@@ -6,6 +8,25 @@ import type { EmbeddingService } from "./embedding-service.js";
 const COL_TOOL   = "tc";  // indexed tool calls
 const COL_CHUNK  = "ch";  // compressed transcript chunks
 const COL_MEMORY = "mm";  // agent-written memory notes
+
+/**
+ * Where the index lives. Its folder ignores itself: the entries quote commands and conversation,
+ * which should not be committed with the project.
+ */
+export function memoryIndexPaths(workspaceRoot: string): { folder: string; file: string; legacyFile: string } {
+  const folder = path.join(workspaceRoot, ".blacksite", "memory-index");
+  return { folder, file: path.join(folder, "entries.jsonl"), legacyFile: path.join(workspaceRoot, ".blacksite", "memory-index.json") };
+}
+
+export function openMemoryStore(workspaceRoot: string): VectorStore {
+  const paths = memoryIndexPaths(workspaceRoot);
+  try {
+    fs.mkdirSync(paths.folder, { recursive: true });
+    fs.writeFileSync(path.join(paths.folder, ".gitignore"), "# Blacksite's semantic memory index.\n*\n", { flag: "wx" });
+  } catch { /* already there, or the folder cannot be written */ }
+  // Tool calls are by far the most numerous, so notes and history chunks outlast them.
+  return new VectorStore(paths.file, { legacyPath: paths.legacyFile, evictFirst: (payload) => payload["_col"] === COL_TOOL });
+}
 
 // ── Similarity config ──────────────────────────────────────────────────────────
 
@@ -76,8 +97,8 @@ export class AgentMemoryIndex {
     private readonly embedding: EmbeddingService,
   ) {}
 
+  /** The store reads itself on first use, so an unused index costs nothing at startup. */
   init(): void {
-    this.store.load();
     this.ready = true;
   }
 

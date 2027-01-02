@@ -45,6 +45,18 @@ projects. Several things that wasted usage or hid results are fixed.
   replaced. Have a look through it before you send it.
 - Logs now record versions, edit approvals and the scripts a ChatGPT model ran.
 
+### Semantic memory
+
+- **On by default.** It stays off if you turned it off. With a key for an embedding provider, short summaries of
+  edits and commands, compacted history and memory notes are sent to that provider. For a chat provider with no
+  embeddings (Anthropic), that is your OpenAI or OpenRouter key, if you have saved one. Without a key, matching
+  is done on your computer.
+- **The index no longer grows into a problem.** The whole file was rewritten after each change, and at a few
+  thousand entries that was hundreds of megabytes written from the extension host. A save now adds one line,
+  vectors are stored compactly, and the oldest entries are dropped past a fixed size.
+- **It moved to `.blacksite/memory-index/`**, which git ignores. An existing `memory-index.json` is read into it
+  and removed the first time it is used.
+
 ### Fixed
 
 - **With ChatGPT sign-in, pictures the agent opened often never reached the model**, or arrived as long
