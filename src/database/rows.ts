@@ -13,6 +13,8 @@ export interface RowsRequest {
   limit: number;
   /** Where the page before this one ended (`RowsPlan.keys`), or how many rows to pass over. */
   after?: { keys: (string | null)[] } | { skip: number };
+  /** Every value as it is, for saving to a file. */
+  whole?: boolean;
 }
 
 export interface RowsPlan {
@@ -84,8 +86,8 @@ export function rowsStatement(table: TableDetail, request: RowsRequest): RowsPla
     ? keys.map((name) => `${quote(name)} ${direction}`)
     : request.sort ? [`${quote(request.sort.column)} ${direction} nulls last`, ...table.primaryKey.filter((name) => name !== request.sort!.column && column(table, name).readable).map(quote)] : [];
   const fields = [
-    ...(keys ?? []).map((name, index) => `${quote(name)}::text as "key ${index}"`),
-    ...shown.map((entry) => SHORT.test(entry.type) ? quote(entry.name) : `left(${quote(entry.name)}::text, ${PREVIEW + 1}) as ${quote(entry.name)}`),
+    ...(request.whole ? [] : keys ?? []).map((name, index) => `${quote(name)}::text as "key ${index}"`),
+    ...shown.map((entry) => request.whole || SHORT.test(entry.type) ? quote(entry.name) : `left(${quote(entry.name)}::text, ${PREVIEW + 1}) as ${quote(entry.name)}`),
   ];
   const skip = after && "skip" in after ? Math.max(0, Math.floor(after.skip)) : 0;
   return {
@@ -93,7 +95,7 @@ export function rowsStatement(table: TableDetail, request: RowsRequest): RowsPla
       sql: `select ${fields.join(", ")} from ${quoteTable(table)}${where(conditions)}${order.length ? ` order by ${order.join(", ")}` : ""} limit ${Math.floor(request.limit) + 1}${skip ? ` offset ${skip}` : ""}`,
       params,
     },
-    keys: keys?.length ?? 0,
+    keys: request.whole ? 0 : keys?.length ?? 0,
   };
 }
 

@@ -128,3 +128,17 @@ export function readDetail(schema: string, name: string, results: readonly ReadR
     indexes: indexes!.rows.map((cells) => ({ name: String(cells[0]), definition: String(cells[1]) })),
   };
 }
+
+/** Every table with its columns, for choosing what the agent may read. */
+export const choicesStatement = (): Statement => ({
+  sql: `select n.nspname, c.relname, ${KINDS}, c.relrowsecurity, json_agg(json_build_array(a.attname, format_type(a.atttypid, a.atttypmod)) order by a.attnum)::text
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+    where ${OURS} and not c.relispartition group by 1, 2, 3, 4 order by (n.nspname <> 'public'), 1, 2 limit ${MAX_TABLES}`,
+});
+
+export interface TableChoice { schema: string; name: string; kind: TableKind; rowSecurity: boolean; columns: { name: string; type: string }[] }
+
+export const readChoices = (result: ReadResult): TableChoice[] => result.rows.map((cells) => ({
+  schema: String(cells[0]), name: String(cells[1]), kind: cells[2] as TableKind, rowSecurity: cells[3] === true,
+  columns: (JSON.parse(String(cells[4])) as [string, string][]).map(([name, type]) => ({ name, type })),
+}));

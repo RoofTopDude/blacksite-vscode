@@ -18,13 +18,6 @@ export interface RoleCheck {
   tables: number;
 }
 
-/** Columns that start unticked. */
-export function looksPrivate(column: string): boolean {
-  const words = column.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
-  return /(?:^|_)(?:pass(?:word|wd|code|phrase)?|pwd|secret|token|api_?key|private_?key|salt|hash|digest|credentials?|otp|totp|mfa|recovery|session|cookie|e_?mail|phone|mobile|ssn|social_security|tax_?id|passport|national_id|dob|birth(?:day|date)?|date_of_birth|address|street|postal|postcode|zip|iban|account_number|routing|card|cvv|cvc|ip|ip_address|latitude|longitude)(?:_|$|\d)/.test(words)
-    || /(?:password|secret|token|apikey|privatekey|encrypted)/.test(words.replace(/_/g, ""));
-}
-
 export const newRoleName = (): string => `blacksite_agent_${randomBytes(4).toString("hex")}`;
 export const newPassword = (): string => randomBytes(24).toString("base64url");
 
@@ -189,18 +182,20 @@ export function readCheck(results: readonly ReadResult[]): RoleCheck {
   return { user, refused, warnings, readable, tables: total };
 }
 
-/** What the agent's login can read although it was not ticked, because everyone can. */
+/** Everything the login can read, apart from what an extension such as PostGIS shares with everyone. */
 export const openColumnsStatement = (): Statement => ({
   sql: `select n.nspname, c.relname, json_agg(a.attname order by a.attnum)::text from pg_class c join pg_namespace n on n.oid = c.relnamespace join pg_attribute a on a.attrelid = c.oid
-    where ${THEIRS} and a.attnum > 0 and not a.attisdropped and has_schema_privilege(n.oid, 'USAGE') and has_column_privilege(c.oid, a.attnum, 'SELECT') group by 1, 2`,
+    where ${THEIRS} and not exists (select 1 from pg_depend d where d.classid = 'pg_class'::regclass and d.objid = c.oid and d.deptype = 'e') and a.attnum > 0 and not a.attisdropped and has_schema_privilege(n.oid, 'USAGE') and has_column_privilege(c.oid, a.attnum, 'SELECT') group by 1, 2`,
 });
 
-/** Columns readable by the login that are not in `access`. */
+export const readOpenColumns = (result: ReadResult): TableAccess[] =>
+  result.rows.map((cells) => ({ schema: String(cells[0]), name: String(cells[1]), columns: names(cells[2]) }));
+
+/** Columns readable by the login that are not in `access`, because everyone can read them. */
 export function unexpected(result: ReadResult, access: readonly TableAccess[]): TableAccess[] {
-  return result.rows.flatMap((cells) => {
-    const [schema, name] = [String(cells[0]), String(cells[1])];
+  return readOpenColumns(result).flatMap(({ schema, name, columns: open }) => {
     const ticked = new Set(access.find((table) => table.schema === schema && table.name === name)?.columns ?? []);
-    const columns = names(cells[2]).filter((column) => !ticked.has(column));
+    const columns = open.filter((column) => !ticked.has(column));
     return columns.length ? [{ schema, name, columns }] : [];
   });
 }
