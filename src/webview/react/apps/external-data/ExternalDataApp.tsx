@@ -8,7 +8,7 @@ import { FailureNote } from "@/components/data/FailureNote";
 import { QueryPane, type QuerySource } from "@/components/data/QueryPane";
 import { useToast } from "@/components/data/use-toast";
 import { asQuery } from "@/components/data/values";
-import { onMessage, readUiState, writeUiState } from "@/lib/bridge";
+import { onMessage, post, readUiState, writeUiState } from "@/lib/bridge";
 import { useTask } from "@/lib/host-call";
 import { cn } from "@/lib/utils";
 import { AccessPage } from "./AccessPage";
@@ -170,7 +170,7 @@ export function ExternalDataApp() {
   const { run } = connections;
   const load = useCallback(() => run(async (signal) => (await ask("state", undefined, signal)).connections), [run]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => onMessage((message: { type: string; connection?: string; sql?: string }) => {
+  useEffect(() => { const off = onMessage((message: { type: string; connection?: string; sql?: string }) => {
     if (message.type === "external_changed") { setVersion((before) => before + 1); void load(); }
     if (message.type === "external_show" && message.connection) {
       const id = message.connection;
@@ -178,7 +178,7 @@ export function ExternalDataApp() {
       setAs("owner");
       change(({ queries }) => ({ current: id, tab: message.sql ? "query" : "browse", ...(message.sql ? { queries: { ...queries, [id]: { sql: message.sql } } } : {}) }));
     }
-  }), [load, change]);
+  }); post({ type: "page_ready" }); return off; }, [load, change]);
 
   const all = connections.value;
   const current = all?.find((entry) => entry.id === kept.current) ?? all?.find((entry) => entry.here);

@@ -1,15 +1,12 @@
 // Default vector backend: exact cosine search over vectors persisted in SQLite.
 //
 // Zero external dependencies — vectors live in `core_embeddings` as L2-normalised
-// JSON arrays, and search is an exact dot-product scan. This is the correct default
-// for single-user, local, small-to-medium corpora; the `pgvector_container` provider
-// is the scaling escape hatch when ANN indexing is actually needed.
+// JSON arrays, and search is an exact dot-product scan.
 
 import type { DatabaseManager } from "./database-manager.js";
 import {
   dot,
   normalize,
-  type VectorBackendMode,
   type VectorProvider,
   type VectorRecord,
   type VectorSearchHit,
@@ -42,8 +39,6 @@ function parsePayload(raw: string | null): Record<string, unknown> {
 }
 
 export class ExactLocalVectorProvider implements VectorProvider {
-  readonly mode: VectorBackendMode = "exact_local";
-
   constructor(private readonly db: DatabaseManager) {}
 
   async upsert(record: VectorRecord): Promise<void> {
@@ -131,7 +126,6 @@ export class ExactLocalVectorProvider implements VectorProvider {
     );
     const total = rows.reduce((sum, row) => sum + Number(row.count), 0);
     return {
-      backend: this.mode,
       total,
       collections: rows.map((row) => ({
         name: row.collection,
@@ -140,10 +134,5 @@ export class ExactLocalVectorProvider implements VectorProvider {
         model: row.model ?? undefined,
       })),
     };
-  }
-
-  async rebuild(): Promise<void> {
-    // Exact search holds no derived index — nothing to rebuild. Provided so callers
-    // can treat every backend uniformly.
   }
 }

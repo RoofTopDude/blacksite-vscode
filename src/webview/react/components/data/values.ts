@@ -59,15 +59,16 @@ const plainName = (name: string): string => /^[a-z_][a-z0-9_]*$/.test(name) ? na
 export const sqlName = (table: { schema: string; name: string }, usual: string): string => table.schema === usual || !table.schema ? plainName(table.name) : `${plainName(table.schema)}.${plainName(table.name)}`;
 
 /** The statement someone would write for what Browse is showing, to carry on from in Query. */
-export function asQuery(table: { schema: string; name: string }, usual: string, filters: readonly RowFilter[], sort?: { column: string; descending: boolean }): string {
+export function asQuery(table: { schema: string; name: string }, usual: string, filters: readonly RowFilter[], sort?: { column: string; descending: boolean }, dialect: "postgres" | "sqlite" = "postgres"): string {
   const text = (value: string): string => `'${value.replace(/'/g, "''")}'`;
   const conditions = filters.map(({ column, operator, value = "" }) => {
     const name = plainName(column);
     const pattern = value.replace(/[\\%_]/g, "\\$&");
     if (!needsValue(operator)) return `${name} ${operator}`;
-    if (operator === "contains") return `${name}::text ilike ${text(`%${pattern}%`)}`;
-    if (operator === "starts with") return `${name}::text ilike ${text(`${pattern}%`)}`;
-    return `${name} ${operator === "is" ? "=" : operator === "is not" ? "is distinct from" : operator} ${text(value)}`;
+    const like = (given: string): string => dialect === "sqlite" ? `${name} like ${text(given)}${given.includes("\\") ? " escape '\\'" : ""}` : `${name}::text ilike ${text(given)}`;
+    if (operator === "contains") return like(`%${pattern}%`);
+    if (operator === "starts with") return like(`${pattern}%`);
+    return `${name} ${operator === "is" ? "=" : operator === "is not" ? (dialect === "sqlite" ? "is not" : "is distinct from") : operator} ${text(value)}`;
   });
   return [`select *`, `from ${sqlName(table, usual)}`, ...(conditions.length ? [`where ${conditions.join("\n  and ")}`] : []), ...(sort ? [`order by ${plainName(sort.column)}${sort.descending ? " desc" : ""}`] : []), "limit 100"].join("\n");
 }

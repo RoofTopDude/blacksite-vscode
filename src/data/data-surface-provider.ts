@@ -1,20 +1,19 @@
 // The one adapter every Data consumer goes through.
 //
-// Both the webview (`data-provider.ts`) and the agent tools (`data.*`) call this
-// surface — never the stores directly — so embedded SQLite and the optional pgvector
-// sidecar present one identical product API. Switching vector backends swaps the
-// injected `VectorProvider` and nothing else.
+// Both the Data page (`data-page-service.ts`) and the agent tools (`data.*`) call this
+// surface, never the stores directly.
 
 import type { DatabaseManager } from "./database-manager.js";
 import { CatalogStore, type CatalogTree, type ObjectDescription, type PreviewOptions, type PreviewResult } from "./catalog-store.js";
 import { QueryService, type ReadRunner, type QueryResult, type RunQueryOptions, type SavedQuery } from "./query-service.js";
+import type { SearchAnswer } from "./data-page-protocol.js";
+import { searchStore } from "./store-search.js";
 import type { VectorProvider, VectorSearchHit, VectorStats } from "./vector-provider.js";
 
 export interface DataSurfaceStatus {
   available: boolean;
   engine: string | null;
   schemaVersion: number;
-  vectorBackend: string;
   reason?: string;
 }
 
@@ -31,19 +30,20 @@ export interface VectorSearchInput {
 export class DataSurfaceProvider {
   private readonly catalog: CatalogStore;
   private readonly queries: QueryService;
+  private embed: (text: string) => Promise<number[]> = async () => [];
 
   constructor(
     private readonly db: DatabaseManager,
-    private vectors: VectorProvider,
+    private readonly vectors: VectorProvider,
     readElsewhere?: ReadRunner,
   ) {
     this.catalog = new CatalogStore(db);
     this.queries = new QueryService(db, readElsewhere);
   }
 
-  /** Swap the active vector backend (exact_local ⇄ pgvector_container). */
-  setVectorProvider(provider: VectorProvider): void {
-    this.vectors = provider;
+  /** How text becomes a vector. Set once the chat's providers and keys are there. */
+  setEmbedder(embed: (text: string) => Promise<number[]>): void {
+    this.embed = embed;
   }
 
   status(): DataSurfaceStatus {
@@ -51,7 +51,6 @@ export class DataSurfaceProvider {
       available: this.db.isOpen,
       engine: this.db.engine,
       schemaVersion: this.db.migrationResult?.toVersion ?? 0,
-      vectorBackend: this.vectors.mode,
     };
   }
 
@@ -109,7 +108,8 @@ export class DataSurfaceProvider {
     return this.vectors.stats();
   }
 
-  vectorRebuild(): Promise<void> {
-    return this.vectors.rebuild();
+  /** Passages of the files the user attached, found by meaning or by their words. */
+  searchFiles(text: string, limit?: number, collection?: string): Promise<SearchAnswer> {
+    return searchStore(this.db, this.vectors, this.embed, text, limit, collection);
   }
 }

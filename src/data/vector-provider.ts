@@ -1,11 +1,5 @@
-// Pluggable vector backend abstraction.
-//
-// The product never bets on one vector engine (BLA-80): the default is `exact_local`
-// (vectors persisted in SQLite, exact cosine search), with `pgvector_container` as an
-// optional advanced backend. The UI and retrieval flows talk only to this interface,
-// so switching backends does not touch the Data surface.
-
-export type VectorBackendMode = "exact_local" | "pgvector_container" | "qdrant_container";
+// What the search index offers. The only one is `exact-local-vector-provider.ts`: vectors kept in
+// SQLite and compared one by one.
 
 export interface VectorRecord {
   id: string;
@@ -34,20 +28,16 @@ export interface VectorSearchOptions {
 }
 
 export interface VectorStats {
-  backend: VectorBackendMode;
   total: number;
   collections: Array<{ name: string; count: number; dims: number; model?: string }>;
 }
 
 export interface VectorProvider {
-  readonly mode: VectorBackendMode;
   upsert(record: VectorRecord): Promise<void>;
   upsertBatch(records: VectorRecord[]): Promise<void>;
   delete(id: string): Promise<boolean>;
   search(query: number[], options?: VectorSearchOptions): Promise<VectorSearchHit[]>;
   stats(): Promise<VectorStats>;
-  /** Drop and recompute backend-side indexes/structures. No-op for exact search. */
-  rebuild(): Promise<void>;
 }
 
 // ── Shared vector math ───────────────────────────────────────────────────────

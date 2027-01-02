@@ -832,30 +832,17 @@
         "blacksite.data.previewPageSize": {
           "type": "number",
           "default": 50,
-          "description": "Number of rows per page in the Data workbench table preview."
+          "description": "How many rows the Data page shows at a time."
         },
         "blacksite.data.maxQueryRows": {
           "type": "number",
           "default": 500,
-          "description": "Maximum rows returned by a read query in the Data workbench Query tab."
+          "description": "The most rows a query on the Data page returns."
         },
         "blacksite.data.enableAssistant": {
           "type": "boolean",
           "default": true,
-          "description": "Enable the natural-language database assistant in the Data workbench."
-        },
-        "blacksite.data.backendMode": {
-          "type": "string",
-          "default": "exact_local",
-          "enum": [
-            "exact_local",
-            "pgvector_container"
-          ],
-          "enumDescriptions": [
-            "Embedded exact vector search persisted in SQLite (default, zero dependencies)",
-            "Optional local PostgreSQL + pgvector sidecar for higher-scale retrieval"
-          ],
-          "description": "Vector backend for the Data workbench."
+          "description": "Offer \"Write it for me\" on the Data page, which asks your chat model to draft a query."
         },
         "blacksite.browserHeadless": {
           "type": "boolean",

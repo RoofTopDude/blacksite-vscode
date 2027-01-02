@@ -398,7 +398,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     vscode.commands.registerCommand("blacksite.revealPlan", (planId: string) => planningProvider.reveal(planId)),
     vscode.commands.registerCommand("blacksite.revealTicket", (ticketId: string) => ticketProvider.reveal(ticketId)),
   );
-  const dataProvider = new DataProvider(context, workspaceRoot, dataWorkbench);
+  const dataProvider = new DataProvider(context, dataWorkbench);
   // Every update check writes one line here, including the automatic ones that never show a
   // failure on screen.
   const updatesLog = vscode.window.createOutputChannel("Blacksite Updates", { log: true });
@@ -593,19 +593,12 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   context.subscriptions.push(baseContextProvider, skillsProvider, libraryProvider, planningProvider, ticketProvider, dataProvider, graphIndexer, graphProvider);
   if (runProvider) context.subscriptions.push(runProvider);
 
-  // The database assistant reuses the chat provider's configured model + secrets.
-  if (dataWorkbench.surface) {
-    dataProvider.setAssistant(chatProvider.createDataAssistant(dataWorkbench.surface));
-  }
-  // The Data workbench's vector search reuses the unified embedding-model setting.
-  dataProvider.setEmbedder(chatProvider.createEmbedder());
-
-  // ── External Data ──────────────────────────────────────────
-  const externalChat = chatProvider;
-  const externalDataProvider = new ExternalDataProvider(context, {
-    draft: externalChat.createQueryDraft("PostgreSQL"),
-    attach: (text, label) => externalChat.injectContext(text, label),
-  });
+  // ── Data and External Data ─────────────────────────────────
+  const dataChat = chatProvider;
+  const attach = (text: string, label: string): void => dataChat.injectContext(text, label);
+  dataWorkbench.surface?.setEmbedder(dataChat.createEmbedder());
+  dataProvider.connect({ draft: dataChat.createQueryDraft("SQLite"), attach });
+  const externalDataProvider = new ExternalDataProvider(context, { draft: dataChat.createQueryDraft("PostgreSQL"), attach });
   context.subscriptions.push(externalDataProvider);
 
   // ── Webview panel ──────────────────────────────────────────
@@ -1165,12 +1158,11 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     vscode.commands.registerCommand("blacksite.runQuery", async () => {
       const sql = await vscode.window.showInputBox({
         title: "Blacksite: Run Database Query",
-        prompt: "Enter SQL to load into the Data workbench Query tab",
-        placeHolder: "SELECT * FROM v_recent_agent_activity LIMIT 50",
+        prompt: "SQL to put on the Data page's Query tab. You run it from there.",
+        placeHolder: "SELECT title, message_count FROM core_agent_sessions ORDER BY started_at DESC LIMIT 20",
       });
       if (!sql) return;
-      await vscode.commands.executeCommand("blacksite.data.focus");
-      dataProvider.loadQueryIntoEditor(sql);
+      await dataProvider.showQuery({ sql });
     }),
     vscode.commands.registerCommand("blacksite.openSavedQuery", async () => {
       const surface = dataWorkbench.surface;
@@ -1190,8 +1182,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
       if (!pick) return;
       const query = surface.getSavedQuery(pick.id);
       if (query) {
-        await vscode.commands.executeCommand("blacksite.data.focus");
-        dataProvider.loadQueryIntoEditor(query.sql);
+        await dataProvider.showQuery({ sql: query.sql, id: query.id, name: query.name });
       }
     }),
   );

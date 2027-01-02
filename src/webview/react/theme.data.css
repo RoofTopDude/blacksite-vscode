@@ -142,11 +142,16 @@
 .dx-choice { display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); padding: 7px 11px; }
 .dx-choice:last-child { border-bottom: 0; }
 .dx-choice.is-column { padding-left: 42px; background: rgba(255, 255, 255, 0.015); }
+.dx-choice.is-link { width: 100%; text-align: left; transition: background-color var(--dur-1) var(--ease-out); }
+.dx-choice.is-link:hover { background: var(--secondary); }
+.dx-sub { margin-bottom: 8px; font-weight: 600; }
+.dx-link-plain { display: inline-flex; min-width: 0; align-items: center; gap: 6px; font-weight: 500; text-align: left; }
+.dx-link-plain:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dx-choice > button { min-width: 0; flex: 1; text-align: left; }
 .dx-choice input, .dx-check input { width: 15px; height: 15px; flex: none; accent-color: var(--primary); }
 .dx-check { display: flex; align-items: center; gap: 9px; }
 .dx-sql { overflow: auto; border: 1px solid var(--border); border-radius: 7px; background: rgba(0, 0, 0, 0.3); padding: 11px 13px; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.6; white-space: pre; }
-.dx-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 12px 0 22px; }
+.dx-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 12px 0 22px; }
 .dx-stat { border: 1px solid var(--border); border-radius: 7px; padding: 11px 13px; text-align: left; transition: background-color var(--dur-1) var(--ease-out); }
 .dx-stat:hover { background: var(--secondary); }
 .dx-stat b { display: block; font-size: var(--text-xl); font-weight: 600; }

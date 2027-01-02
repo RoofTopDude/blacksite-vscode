@@ -132,7 +132,7 @@ import { ChatGptService, DEFAULT_CHATGPT_OPTIONS } from "@blacksite-agent/llm/no
 import { CodexAppServer, locateCodex } from "@blacksite-agent/llm/node";
 import { PlanningStore, type PlanningProvider } from "./planning-store.js";
 import type { TicketToolProvider } from "./ticket-store.js";
-import { EmbeddingService, sparseEmbed } from "./embedding-service.js";
+import { EmbeddingService } from "./embedding-service.js";
 import { AgentMemoryIndex, openMemoryStore } from "./agent-memory-index.js";
 import { ExecutionLogger, type LogEnvironment } from "./execution-logger.js";
 import { createSupportRedactor, exportLogs, logFilesFor } from "./log-export.js";
@@ -142,8 +142,6 @@ import type { LogStats } from "./execution-logger.js";
 import { readChatGptChatUsage, readSessionTokenTotals } from "./session-state.js";
 import type { ChatGptChatUsage, PersistedSessionState, SessionMessage, SessionRestoreState, SessionRuntimeState, SessionTokenTotals } from "./session-state.js";
 import { pickRestoreState } from "./session-restore.js";
-import type { DataAssistant } from "./data-provider.js";
-import { AssistantQueryPlanner } from "./data/assistant-query-planner.js";
 import { draftQuery } from "./database/draft-prompt.js";
 import type { DataSurfaceProvider } from "./data/data-surface-provider.js";
 import { renderWebviewHtml } from "./webview-html.js";
@@ -877,10 +875,6 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
   async closeBrowser(): Promise<void> {
     await this._chromium.dispose();
-  }
-
-  createDataAssistant(surface: DataSurfaceProvider): DataAssistant {
-    return new AssistantQueryPlanner(surface, (system, user) => this._generateAssistantText(system, user));
   }
 
   /** Drafts a query for the Data and External Data pages. The user runs it, or not. */
@@ -1828,15 +1822,14 @@ export class ChatProvider implements vscode.WebviewViewProvider {
               if (!Array.isArray(raw) && !text.trim()) {
                 return { ok: false, error: "vector_search requires either a 'vector' array or a non-empty 'text' field." };
               }
-              const vector = Array.isArray(raw)
-                ? raw.map((x) => Number(x))
-                : sparseEmbed(text);
+              const collection = typeof payload["collection"] === "string" && payload["collection"] ? payload["collection"] : undefined;
+              // Embedded the way the index was, or matched by words when that is no longer possible.
+              if (!Array.isArray(raw)) return { ok: true, ...await surface.searchFiles(text, typeof payload["topK"] === "number" ? payload["topK"] : 10, collection) };
+              const vector = raw.map((x) => Number(x));
               const hits = await surface.vectorSearch({
                 vector,
                 topK: typeof payload["topK"] === "number" ? payload["topK"] : 10,
-                collection: typeof payload["collection"] === "string" && payload["collection"]
-                  ? (payload["collection"] as string)
-                  : undefined,
+                collection,
               });
               return { ok: true, hits };
             }
@@ -2287,7 +2280,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
   // ── SQLite conversation log ─────────────────────────────────────────────────
   // Additive to the workspaceState-based history above, never a replacement for it —
   // the live transcript is still restored from SessionStore. This activates the
-  // previously-dormant core_agent_sessions/core_tool_events tables in the embedded
+  // core_agent_sessions table in the embedded
   // database and adds core_messages/core_message_attachments (schema v2) so
   // conversation logs reference which files were attached and where they live on disk.
 
@@ -2308,7 +2301,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     session: AgentSession,
     role: "user" | "assistant",
     content: string,
-    opts?: { attachmentDocumentIds?: string[]; provider?: ProviderName; model?: string; stopReason?: string },
+    opts?: { title?: string; attachmentDocumentIds?: string[]; provider?: ProviderName; model?: string; stopReason?: string },
   ): void {
     const db = this._database;
     if (!db) return;
@@ -2322,10 +2315,10 @@ export class ChatProvider implements vscode.WebviewViewProvider {
       void db.enqueueWrite((driver) => {
         driver.transaction(() => {
           driver.run(
-            `INSERT INTO core_agent_sessions (id, provider, model, status, message_count, started_at)
-             VALUES (?, ?, ?, 'active', 0, datetime('now'))
-             ON CONFLICT(id) DO NOTHING`,
-            [sessionId, provider, model],
+            `INSERT INTO core_agent_sessions (id, title, provider, model, status, message_count, started_at)
+             VALUES (?, ?, ?, ?, 'active', 0, datetime('now'))
+             ON CONFLICT(id) DO UPDATE SET title = COALESCE(title, excluded.title)`,
+            [sessionId, opts?.title?.replace(/\s+/g, " ").trim().slice(0, 80) || null, provider, model],
           );
           driver.run(
             `UPDATE core_agent_sessions
@@ -4043,11 +4036,9 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
       case "rebuild_embeddings": {
         // Clears dimension-mismatched vectors so search stays correct after a model
-        // change. The agent-memory index self-heals as new content is embedded; the
-        // data-workbench backend rebuilds any derived index it maintains.
+        // change. The agent-memory index self-heals as new content is embedded.
         try {
           this._memoryIndex?.clear();
-          await this._dataSurface?.vectorRebuild();
           void vscode.window.showInformationMessage(
             "Embedding index cleared. New content will be embedded with the selected model as the agent works.",
           );
@@ -4422,6 +4413,7 @@ export class ChatProvider implements vscode.WebviewViewProvider {
     const { fullContent, media, withheld, attachmentDocumentIds, attachmentNames } = await this._attachments.compose(session, content, context, mentions, attachmentIds);
 
     this._persistConversationLog(session, "user", fullContent, {
+      title: content.trim() || attachmentNames.join(", "),
       provider: settings.provider,
       model: pSettings.model,
       attachmentDocumentIds,
