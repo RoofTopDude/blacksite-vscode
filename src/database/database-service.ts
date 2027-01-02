@@ -5,7 +5,7 @@ import { ActivityLog, problemText } from "./activity-log.js";
 import { AgentDatabasePort, tableName, type AgentConnection } from "./agent-port.js";
 import {
   accessStatements, asScript, checkStatements, newPassword, newRoleName, openColumnsStatement, readCheck, readOpenColumns, readRoleState, removeStatements, roleStateStatements, scramVerifier, unexpected,
-  type RoleState, type TableAccess,
+  type RoleState,
 } from "./agent-role.js";
 import { choicesStatement, detailStatements, readChoices, readDetail, readTables, tablesStatement, type TableDetail } from "./catalog.js";
 import { DatabaseClient } from "./connection-client.js";
@@ -15,7 +15,7 @@ import type { AccessResult, AccessView, ConnectInput, ConnectionView, ExternalDa
 import { sameServer } from "./protocol.js";
 import { COUNT_LIMIT, countStatement, quoteTable, rowsStatement, rowStatement } from "./rows.js";
 import { toCsv } from "./csv.js";
-import { DatabaseError, type Endpoint, type Login, type ReadLimits, type ReadResult, type ServerInfo } from "./types.js";
+import { DatabaseError, type Endpoint, type Login, type ReadLimits, type ReadResult, type ServerInfo, type TableAccess } from "./types.js";
 
 export interface EnvFile { file: string; text: string }
 
@@ -147,6 +147,15 @@ export class DatabaseService implements Async<ExternalDataApi> {
     for (const key of this._details.keys()) if (key.startsWith(`${id} `)) this._details.delete(key);
     return as === "agent" ? tables.filter((table) => table.readable) : tables;
   }
+
+  async names({ id, as }: { id: string; as: Viewer }, signal?: AbortSignal): Promise<Record<string, string[]>> {
+    if (as === "agent") return Object.fromEntries(this._access(id).map((table) => [tableName(table), table.columns]));
+    const choices = readChoices((await (await this._client(id, "owner")).lookup([choicesStatement()], LOOKUP_MS, signal))[0]!);
+    return Object.fromEntries(choices.slice(0, 2_000).map((table) => [table.schema === "public" ? table.name : `${table.schema}.${table.name}`, table.columns.map((column) => column.name)]));
+  }
+
+  async agentAccess({ id }: { id: string }): Promise<TableAccess[]> { return this._access(id); }
+  private _access(id: string): TableAccess[] { return this._saved(id).agent?.access ?? []; }
 
   async detail({ id, as, table, opened }: Parameters<ExternalDataApi["detail"]>[0], signal?: AbortSignal): Promise<TableDetail> {
     const detail = await this._detail(id, as, table, signal, true);

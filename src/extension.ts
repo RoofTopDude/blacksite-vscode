@@ -35,6 +35,7 @@ import { SkillsProvider } from "./skills-provider.js";
 import { PlanningProvider } from "./planning-provider.js";
 import { LibraryProvider } from "./library/library-provider.js";
 import { createDataWorkbench, DataProvider } from "./data-provider.js";
+import { ExternalDataProvider } from "./external-data-provider.js";
 import { ExtensionUpdater } from "./update-service.js";
 import { buildWorkspaceRoots, GraphIndexer, ProjectBook, HierarchySnapshot, RelationshipSnapshot, resolveToNodeId, StructuralSnapshot, toNodeId } from "@blacksite-agent/map-core";
 import { defaultDeclarationsFile, fileProjectDeclarationStorage, nodeIndexerPorts } from "@blacksite-agent/map-node";
@@ -599,6 +600,14 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
   // The Data workbench's vector search reuses the unified embedding-model setting.
   dataProvider.setEmbedder(chatProvider.createEmbedder());
 
+  // ── External Data ──────────────────────────────────────────
+  const externalChat = chatProvider;
+  const externalDataProvider = new ExternalDataProvider(context, {
+    draft: externalChat.createQueryDraft("PostgreSQL"),
+    attach: (text, label) => externalChat.injectContext(text, label),
+  });
+  context.subscriptions.push(externalDataProvider);
+
   // ── Webview panel ──────────────────────────────────────────
   /* One icon and one view, which shows one page at a time under a row of tabs. Each page keeps
      its own provider and its own `blacksite.<name>.focus` command. */
@@ -616,6 +625,7 @@ export function activate(context: vscode.ExtensionContext): { extendMarkdownIt: 
     { id: "assets", label: "Assets", provider: libraryProvider },
     { id: "baseContext", label: "Base Context", provider: baseContextProvider },
     { id: "data", label: "Data", provider: dataProvider },
+    { id: "externalData", label: "External Data", provider: externalDataProvider },
     { id: "pau", label: "PAU (Beta)", provider: pauMetricsProvider },
   ], context.workspaceState);
   sidebarChat.setBadgeSink((badge) => sidebar.setBadge(badge));

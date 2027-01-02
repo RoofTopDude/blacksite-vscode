@@ -67,6 +67,18 @@ export function WorkspaceBar({ current, standalone = false, title }: { current: 
   const [density, setDensity] = useState<InterfaceDensity>(() => readUiState("interface", { density: "comfortable" as InterfaceDensity }).density);
   const [error, setError] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  /* In a narrow panel the row of pages scrolls, and the page you are on may be past its end. The
+     font changes the widths when it arrives. */
+  useEffect(() => {
+    const show = (): void => {
+      const row = tabsRef.current;
+      const tab = row?.querySelector<HTMLElement>(".is-on");
+      if (row && tab) row.scrollLeft = tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2;
+    };
+    show();
+    void document.fonts?.ready.then(show);
+  }, [current]);
   useEffect(() => {
     // Every surface mounts this bar, so it is also where the panel's tooltips are switched on.
     installTooltipLayer();
@@ -241,7 +253,7 @@ export function WorkspaceBar({ current, standalone = false, title }: { current: 
       </div>
       {tabs.length > 0 && (
         <div className="workspace-row is-sub">
-          <div className="workspace-tabs">
+          <div ref={tabsRef} className="workspace-tabs">
             {tabs.map((tab) => (
               <button
                 key={tab.id}

@@ -84,6 +84,7 @@ export default defineConfig(({ mode }) => ({
         planning: resolve(rootDir, "src/webview/react/apps/planning/main.tsx"),
         "base-context": resolve(rootDir, "src/webview/react/apps/base-context/main.tsx"),
         data: resolve(rootDir, "src/webview/react/apps/data/main.tsx"),
+        "external-data": resolve(rootDir, "src/webview/react/apps/external-data/main.tsx"),
         graph: resolve(rootDir, "src/webview/react/apps/graph/main.tsx"),
         notes: resolve(rootDir, "src/webview/react/apps/notes/main.tsx"),
         tickets: resolve(rootDir, "src/webview/react/apps/tickets/main.tsx"),
@@ -112,7 +113,8 @@ export default defineConfig(({ mode }) => ({
     emitPreviewStylesheet(),
     cssInjectedByJsPlugin({
       jsAssetsFilterFunction(outputChunk) {
-        return ["webview.js", "planning.js", "base-context.js", "data.js", "graph.js", "notes.js", "tickets.js", "skills.js", "library.js", "board.js", "runs.js", "loops.js", "run-theater.js", "pau.js", "diagram.js", "hooks.js", "question.js"].includes(outputChunk.fileName);
+        // Every page entry carries the styles. Listing them by name left a new page with none.
+        return outputChunk.isEntry;
       },
     }),
   ],

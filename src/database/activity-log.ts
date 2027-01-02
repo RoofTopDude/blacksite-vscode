@@ -3,23 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { statementShape } from "./statement-shape.js";
-import type { Failure } from "./types.js";
-
-export interface ActivityEntry {
-  at: number;
-  who: "you" | "agent";
-  /** The statement with its values taken out, or what was opened. */
-  what: string;
-  /** False for something that is not SQL, such as opening a table. */
-  sql: boolean;
-  chat?: string;
-  rows?: number;
-  ms?: number;
-  /** Set when it did not run. */
-  problem?: string;
-  refused?: boolean;
-  approved?: string;
-}
+import type { ActivityEntry, Failure } from "./types.js";
 
 const KEPT = 500;
 

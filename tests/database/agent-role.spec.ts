@@ -2,9 +2,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   accessStatements, asScript, checkStatements, newPassword, newRoleName, openColumnsStatement, readCheck, readRoleState, removeStatements, roleStateStatements, scramVerifier, unexpected,
-  type RolePlan, type TableAccess,
+  type RolePlan,
 } from "../../src/database/agent-role.js";
 import type { DatabaseClient } from "../../src/database/connection-client.js";
+import type { TableAccess } from "../../src/database/types.js";
 import { asAdmin, closeAll, failure, LIMITS, makeDatabase, open, server, serverLog } from "./server.js";
 
 const SCHEMA = `

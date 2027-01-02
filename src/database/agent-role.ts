@@ -3,10 +3,8 @@
  * The role is the boundary. Access is always given column by column, so a column added to a table later
  * stays hidden until somebody ticks it, and there is nothing in the harness to get around. */
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from "node:crypto";
-import type { Cell, ReadResult, Statement } from "./types.js";
+import type { Cell, ReadResult, Statement, TableAccess } from "./types.js";
 import { quote, quoteTable } from "./rows.js";
-
-export interface TableAccess { schema: string; name: string; columns: string[] }
 
 export interface RoleCheck {
   user: string;

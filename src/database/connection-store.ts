@@ -4,21 +4,8 @@
  * one. Passwords are only ever in VS Code's secret storage, each saved with the one destination it may
  * be sent to. */
 import { randomUUID } from "node:crypto";
-import type { TableAccess } from "./agent-role.js";
 import { endpointKey } from "./connection-string.js";
-import type { Endpoint, Environment, Login } from "./types.js";
-
-export interface AgentLogin {
-  user: string;
-  /** The role Blacksite made, or undefined for a login the user was given. */
-  role?: string;
-  access: TableAccess[];
-  everyRow: { schema: string; name: string }[];
-  warnings: string[];
-  readable: number;
-  tables: number;
-  checkedAt: number;
-}
+import type { AgentLogin, Endpoint, Environment, Login, SavedQuery } from "./types.js";
 
 export interface SavedConnection {
   id: string;
@@ -31,8 +18,6 @@ export interface SavedConnection {
   /** Whether the agent asks before it first reads in a chat. */
   agentReads: "ask" | "always";
 }
-
-export interface SavedQuery { id: string; name: string; sql: string; by: "you" | "agent"; at: number }
 
 export interface Memory { get<T>(key: string, fallback: T): T; update(key: string, value: unknown): Thenable<void> }
 export interface Secrets { get(key: string): Thenable<string | undefined>; store(key: string, value: string): Thenable<void>; delete(key: string): Thenable<void> }

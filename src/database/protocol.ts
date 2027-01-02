@@ -1,11 +1,8 @@
 /* What the External Data page can ask the extension to do. The page sends names and values, never the
    SQL for a change, so nothing that reaches it can ask for one. */
-import type { ActivityEntry } from "./activity-log.js";
-import type { TableAccess } from "./agent-role.js";
 import type { TableChoice, TableDetail, TableSummary } from "./catalog.js";
-import type { AgentLogin, SavedQuery } from "./connection-store.js";
 import type { RowFilter, RowSort, RowsRequest } from "./rows.js";
-import type { Cell, Encryption, Endpoint, Environment, ReadResult, ServerInfo } from "./types.js";
+import type { ActivityEntry, AgentLogin, Cell, Encryption, Endpoint, Environment, ReadResult, SavedQuery, ServerInfo, TableAccess } from "./types.js";
 
 export interface ConnectionView {
   id: string;
@@ -87,6 +84,8 @@ export interface ExternalDataApi {
   forget(input: { id: string }): { leftRole?: string; script?: string };
 
   tables(input: { id: string; as: Viewer }): TableSummary[];
+  /** Table names with their columns, for completing what is typed. */
+  names(input: { id: string; as: Viewer }): Record<string, string[]>;
   detail(input: { id: string; as: Viewer; table: TableRef; opened?: boolean }): TableDetail;
   rows(input: { id: string; as: Viewer; table: TableRef; request: RowsRequest }): RowsPage;
   count(input: { id: string; as: Viewer; table: TableRef; filters: RowFilter[] }): { rows: number; exact: boolean } | undefined;
@@ -102,6 +101,8 @@ export interface ExternalDataApi {
   draft(input: { id: string; question: string; sql: string }): { sql: string; note: string };
 
   access(input: { id: string }): AccessView;
+  /** What the agent was given, to mark the rest as hidden. */
+  agentAccess(input: { id: string }): TableAccess[];
   script(input: { id: string; access: TableAccess[]; everyRow: TableRef[] }): string;
   applyAccess(input: { id: string } & AccessInput): AccessResult;
   agentLogin(input: { id: string; user: string; password: string }): AccessResult;
@@ -116,6 +117,12 @@ export type AskAbout =
   | { kind: "table"; table: TableRef }
   | { kind: "row"; table: TableRef; columns: string[]; row: Cell[] }
   | { kind: "result"; sql: string; columns: string[]; rows: Cell[][]; total: number };
+
+/** The only names a page can call. */
+export const EXTERNAL_DATA_OPS = [
+  "state", "found", "connect", "check", "password", "useHere", "update", "forget", "tables", "names", "detail", "rows", "count", "row", "query", "saveFile",
+  "queries", "saveQuery", "deleteQuery", "activity", "draft", "access", "agentAccess", "script", "applyAccess", "agentLogin", "agentHere", "removeAgent", "ask",
+] as const satisfies readonly (keyof ExternalDataApi)[];
 
 export type ExternalDataOp = keyof ExternalDataApi;
 export type OpInput<K extends ExternalDataOp> = Parameters<ExternalDataApi[K]>[0];

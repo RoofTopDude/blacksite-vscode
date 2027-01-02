@@ -144,6 +144,7 @@ import type { ChatGptChatUsage, PersistedSessionState, SessionMessage, SessionRe
 import { pickRestoreState } from "./session-restore.js";
 import type { DataAssistant } from "./data-provider.js";
 import { AssistantQueryPlanner } from "./data/assistant-query-planner.js";
+import { draftQuery } from "./database/draft-prompt.js";
 import type { DataSurfaceProvider } from "./data/data-surface-provider.js";
 import { renderWebviewHtml } from "./webview-html.js";
 import type { ApprovalDecision } from "./approval-gate.js";
@@ -880,6 +881,11 @@ export class ChatProvider implements vscode.WebviewViewProvider {
 
   createDataAssistant(surface: DataSurfaceProvider): DataAssistant {
     return new AssistantQueryPlanner(surface, (system, user) => this._generateAssistantText(system, user));
+  }
+
+  /** Drafts a query for the Data and External Data pages. The user runs it, or not. */
+  createQueryDraft(engine: "PostgreSQL" | "SQLite"): (question: string, schema: string, sql: string) => Promise<{ sql: string; note: string }> {
+    return (question, schema, sql) => draftQuery((system, user) => this._generateAssistantText(system, user), engine, question, schema, sql);
   }
 
   /**
