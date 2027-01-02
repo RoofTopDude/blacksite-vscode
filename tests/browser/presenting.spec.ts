@@ -90,6 +90,9 @@ afterAll(async () => {
 });
 
 describe("something the agent made, in its reply", () => {
+  // The library outlives a failed attempt, so each one keeps its piece under a name of its own.
+  let attempts = 0;
+
   it("is there to use: a chart at once, a deck and a scene when they are asked for", async () => {
     const chart = await show({ type: "chart", title: "Weekly signups", content: JSON.stringify({ type: "bar", x: "week", y: "n", labels: true, data: [{ week: "W1", n: 12 }, { week: "W2", n: 19 }, { week: "W3", n: 31 }] }) });
     const deck = await show({ type: "deck", title: "Moving search", content: "review.deck.md", about: "Ten slides for the platform review" });
@@ -154,9 +157,10 @@ describe("something the agent made, in its reply", () => {
 
   it("has one card however often it is shown, and a new version takes its place while it is open", async () => {
     const walk = (color: string) => `${SCENE.replace("#0c1220", color)}\ndocument.body.dataset.version = "${color}";\n`;
-    const first = await show({ type: "script", name: "town-walk", title: "Town walk", content: walk("#204060") });
-    const again = await show({ library: "town-walk" });
-    for (const each of [first, again]) expect(each).toMatchObject({ ok: true, shown: true, library: "town-walk" });
+    const name = `town-walk-${(attempts += 1)}`;
+    const first = await show({ type: "script", name, title: "Town walk", content: walk("#204060") });
+    const again = await show({ library: name });
+    for (const each of [first, again]) expect(each).toMatchObject({ ok: true, shown: true, library: name });
 
     const page = await open("", { width: 420, height: 1_000 });
     await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
@@ -178,30 +182,38 @@ describe("something the agent made, in its reply", () => {
       await post(page, { type: "stream_tool_result", id: "turn", toolCallId: id, toolName: "ui_show", ok: true, result });
     };
     const cards = page.locator(".shown-card");
-    const version = (color: string) => cards.frameLocator("iframe").locator(`body[data-version="${color}"]`);
+    // A card can give up on a scene, and then it says why.
+    const version = async (color: string): Promise<void> => {
+      await cards.frameLocator("iframe").locator(`body[data-version="${color}"]`).waitFor({ state: "attached", timeout: 50_000 })
+        .catch(async (error: unknown) => { throw new Error(`No ${color} in the card, which says: ${await cards.innerText()}`, { cause: error }); });
+    };
 
-    await post(page, { type: "stream_start", id: "turn" });
-    await showing("show-1", first);
-    await cards.getByRole("button", { name: "Open Town walk live" }).click();
-    await version("#204060").waitFor({ state: "attached", timeout: 25_000 });
-    await cards.locator("iframe").evaluate((frame) => { (frame as HTMLElement).dataset.same = "yes"; });
+    try {
+      await post(page, { type: "stream_start", id: "turn" });
+      await showing("show-1", first);
+      await cards.getByRole("button", { name: "Open Town walk live" }).click();
+      await version("#204060");
+      // Without a graphics card a scene that goes on playing leaves next to no time for the one that replaces it.
+      await cards.getByRole("button", { name: /^Pause/ }).click({ timeout: 25_000 });
+      await cards.locator("iframe").evaluate((frame) => { (frame as HTMLElement).dataset.same = "yes"; });
 
-    await showing("show-2", again);
-    await page.waitForTimeout(600);
-    expect(await cards.count()).toBe(1);
-    // Nothing changed, so what the user has open is left alone.
-    expect(await cards.locator('iframe[data-same="yes"]').count()).toBe(1);
-    await picture(page, "card-once");
+      await showing("show-2", again);
+      await page.waitForTimeout(600);
+      expect(await cards.count()).toBe(1);
+      // Nothing changed, so what the user has open is left alone.
+      expect(await cards.locator('iframe[data-same="yes"]').count()).toBe(1);
+      await picture(page, "card-once");
 
-    await showing("show-3", await show({ type: "script", name: "town-walk", title: "Town walk, fitted", content: walk("#604020"), replace: true }));
-    await version("#604020").waitFor({ state: "attached", timeout: 25_000 });
-    expect(await cards.count()).toBe(1);
-    expect(await cards.getAttribute("aria-label")).toBe("Town walk, fitted");
-
-    answering = false;
-    await answer;
-    await page.close();
-  }, 120_000);
+      await showing("show-3", await show({ type: "script", name, title: "Town walk, fitted", content: walk("#604020"), replace: true }));
+      await version("#604020");
+      expect(await cards.count()).toBe(1);
+      expect(await cards.getAttribute("aria-label")).toBe("Town walk, fitted");
+    } finally {
+      answering = false;
+      await answer.catch(() => undefined);
+      await page.close();
+    }
+  }, 180_000);
 });
 
 async function present(name: string): Promise<Page> {
