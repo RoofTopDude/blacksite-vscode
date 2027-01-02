@@ -3,6 +3,22 @@
 All notable changes to the Blacksite VS Code extension are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## 2.7.0
+
+A scene, video, chart or presentation the agent shows you now has one card in its reply, however often it is
+shown.
+
+### Fixed
+
+- **The same scene or video could appear twice in one reply.** When a plan step was finished and waiting for your
+  opinion, Blacksite reminded the agent to show you the result without noticing that it already had, and the chat
+  added a card each time. Showing a piece again now keeps the one card, and leaves it playing if you have it open.
+  Chats you already have show one card too when you reopen them.
+- **A new version takes the place of the old one.** When the agent replaced a piece in the same reply, both cards
+  showed the new version. Now the card that is there updates.
+- **The reminder no longer asks for a repeat.** If the result is already in the reply, the agent goes straight to
+  its question.
+
 ## 2.6.0
 
 Connect your own PostgreSQL databases, browse them beside your code, and choose what the agent may read. The
